@@ -32,6 +32,7 @@
 
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -190,6 +191,10 @@ public:
             "/flyrat/odometry/odometry", 10);
         path_pub_ = create_publisher<nav_msgs::msg::Path>(
             "/flyrat/odometry/path", rclcpp::QoS(1).transient_local());
+        velocity_pub_ = create_publisher<geometry_msgs::msg::Vector3Stamped>(
+            "/flyrat/velocity", 10);
+        velocity_body_pub_ = create_publisher<geometry_msgs::msg::Vector3Stamped>(
+            "/flyrat/velocity_body", 10);
         status_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticStatus>(
             "/flyrat/odometry/status", 10);
 
@@ -357,6 +362,34 @@ private:
         odometry.pose.pose.orientation.y = packet.pose.orientation[1];
         odometry.pose.pose.orientation.z = packet.pose.orientation[2];
         odometry.pose.pose.orientation.w = packet.pose.orientation[3];
+
+        if (packet.pose.velocity_valid) {
+            const tf2::Quaternion orientation(packet.pose.orientation[0],
+                packet.pose.orientation[1], packet.pose.orientation[2],
+                packet.pose.orientation[3]);
+            const tf2::Vector3 world_velocity(packet.pose.velocity[0],
+                packet.pose.velocity[1], packet.pose.velocity[2]);
+            const tf2::Vector3 body_velocity
+                = tf2::quatRotate(orientation.inverse(), world_velocity);
+            odometry.twist.twist.linear.x = body_velocity.x();
+            odometry.twist.twist.linear.y = body_velocity.y();
+            odometry.twist.twist.linear.z = body_velocity.z();
+
+            geometry_msgs::msg::Vector3Stamped velocity;
+            velocity.header = odometry.header;
+            velocity.vector.x = world_velocity.x();
+            velocity.vector.y = world_velocity.y();
+            velocity.vector.z = world_velocity.z();
+            velocity_pub_->publish(velocity);
+
+            geometry_msgs::msg::Vector3Stamped body;
+            body.header = odometry.header;
+            body.vector.x = body_velocity.x();
+            body.vector.y = body_velocity.y();
+            body.vector.z = body_velocity.z();
+            velocity_body_pub_->publish(body);
+        }
+
         odom_pub_->publish(odometry);
 
         geometry_msgs::msg::PoseStamped pose;
@@ -457,6 +490,8 @@ private:
 
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+    rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr velocity_pub_;
+    rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr velocity_body_pub_;
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_pub_;
     std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
     std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_broadcaster_;

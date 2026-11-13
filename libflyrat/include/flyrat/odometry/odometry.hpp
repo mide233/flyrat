@@ -72,9 +72,19 @@ struct Pose {
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 };
 
+// World-frame and body-frame velocity from the estimator. The world frame is
+// gravity-aligned with an arbitrary yaw; body is FLU.
+struct Velocity {
+    Eigen::Vector3d world = Eigen::Vector3d::Zero();
+    Eigen::Vector3d body = Eigen::Vector3d::Zero();
+    bool valid = false;
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+};
+
 struct Result {
     State state = State::kNotInitialized;
     Pose pose;
+    Velocity velocity;
     double timestamp = 0.0;
 };
 

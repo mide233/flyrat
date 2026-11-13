@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+
+#include "flyrat/estimation/vertical_corrector.hpp"
+
+namespace {
+
+void check(bool condition, const char* message)
+{
+    if (!condition) {
+        std::cerr << "FAIL: " << message << "\n";
+        std::exit(1);
+    }
+}
+
+bool near(double a, double b, double tol = 1e-6)
+{
+    return std::fabs(a - b) <= tol;
+}
+
+flyrat::estimation::VerticalInput input(double stamp, double z, double vz, bool tof_valid,
+    double tof_height, double tof_stamp)
+{
+    flyrat::estimation::VerticalInput value;
+    value.stamp_s = stamp;
+    value.z = z;
+    value.vz = vz;
+    value.vio_valid = true;
+    value.tof.valid = tof_valid;
+    value.tof.height_m = tof_height;
+    value.tof.stamp_s = tof_stamp;
+    return value;
+}
+
+} // namespace
+
+int main()
+{
+    flyrat::estimation::VerticalCorrectorConfig config;
+    config.init_samples = 1;
+    config.kz = 0.5;
+    config.kv = 1.0;
+    flyrat::estimation::VerticalCorrector corrector(config);
+
+    auto out = corrector.update(input(0.0, 0.0, 0.0, true, 0.1, 0.0));
+    check(out.initialized, "initialised after one sample");
+    check(near(out.h0, 0.1), "h0 from first sample");
+    check(!out.vertical_valid, "not valid during initialisation");
+
+    out = corrector.update(input(0.1, 0.0, 0.0, true, 0.12, 0.1));
+    check(out.vertical_valid, "valid after update");
+    check(near(out.z, 0.01, 1e-4), "z correction");
+    check(near(out.vz, 0.02, 1e-4), "vz correction");
+
+    out = corrector.update(input(0.2, 0.0, 0.0, false, 0.0, 0.0));
+    check(out.vertical_valid, "holds through the short timeout");
+    check(out.degraded, "degraded during hold");
+    check(near(out.z, 0.01), "holds z correction");
+
+    out = corrector.update(input(2.2, 0.0, 0.0, false, 0.0, 0.0));
+    check(!out.vertical_valid, "invalid after the long timeout");
+    check(near(out.z, 0.0), "returns to raw VIO");
+
+    out = corrector.update(input(2.3, 0.0, 0.0, true, 0.1, 2.3));
+    check(out.vertical_valid, "recovers after ToF returns");
+    check(near(out.z, 0.0, 1e-6), "recovery is continuous");
+
+    std::cout << "vertical corrector tests passed\n";
+    return 0;
+}

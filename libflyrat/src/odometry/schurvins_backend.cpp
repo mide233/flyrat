@@ -377,6 +377,17 @@ struct SchurvinsBackend::Impl {
         result.pose.position = world_camera.translation();
         result.pose.orientation = Eigen::Quaterniond(world_camera.linear()).normalized();
         result.pose.valid = true;
+
+        const auto imu_state = frontend->getImuState();
+        if (imu_state.ts >= 0.0 && imu_state.quat.coeffs().allFinite()
+            && imu_state.vel.allFinite())
+        {
+            const Eigen::Quaterniond quat = imu_state.quat.normalized();
+            result.velocity.world = imu_state.vel;
+            result.velocity.body = quat.conjugate() * imu_state.vel;
+            result.velocity.valid = result.velocity.world.allFinite()
+                && result.velocity.body.allFinite();
+        }
         return result;
     }
 

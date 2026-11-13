@@ -186,6 +186,16 @@ FrameHandlerBase::~FrameHandlerBase()
 }
 
 //------------------------------------------------------------------------------
+schur_vins::SchurVINS::StateSnapshot FrameHandlerBase::getImuState() const
+{
+  if (!schur_vins_)
+  {
+    return {};
+  }
+  return schur_vins_->currentState();
+}
+
+//------------------------------------------------------------------------------
 bool FrameHandlerBase::addImageBundle(const std::vector<cv::Mat>& imgs, const uint64_t timestamp)
 {
   if (last_frames_)

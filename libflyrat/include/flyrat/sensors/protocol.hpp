@@ -285,30 +285,41 @@ inline bool decode_stereo_jpeg(const std::uint8_t* data, std::size_t size,
 struct PosePayload {
     std::array<double, 3> position {};
     std::array<double, 4> orientation { 0.0, 0.0, 0.0, 1.0 };
+    // World-frame velocity from the estimator (m/s).
+    std::array<double, 3> velocity {};
     std::uint8_t valid = 0;
     std::uint8_t state = 0;
-    std::array<std::uint8_t, 6> reserved {};
+    std::uint8_t velocity_valid = 0;
+    std::uint8_t vertical_valid = 0;
+    std::array<std::uint8_t, 4> reserved {};
 };
 
 inline std::vector<std::uint8_t> encode_pose(const PosePayload& pose)
 {
     std::vector<std::uint8_t> out;
-    out.reserve(64);
+    out.reserve(88);
     for (double value : pose.position) {
         put_f64(out, value);
     }
     for (double value : pose.orientation) {
         put_f64(out, value);
     }
+    for (double value : pose.velocity) {
+        put_f64(out, value);
+    }
     out.push_back(pose.valid);
     out.push_back(pose.state);
+    out.push_back(pose.velocity_valid);
+    out.push_back(pose.vertical_valid);
     out.insert(out.end(), pose.reserved.begin(), pose.reserved.end());
     return out;
 }
 
 inline bool decode_pose(const std::uint8_t* data, std::size_t size, PosePayload& pose)
 {
-    if (size != 64) {
+    // 64-byte poses predate the velocity field. Accept both so an old pilot or
+    // an old recording still decodes with zero velocity.
+    if (size != 64 && size != 88) {
         return false;
     }
     for (std::size_t i = 0; i < pose.position.size(); ++i) {
@@ -317,10 +328,24 @@ inline bool decode_pose(const std::uint8_t* data, std::size_t size, PosePayload&
     for (std::size_t i = 0; i < pose.orientation.size(); ++i) {
         pose.orientation[i] = get_f64(data + 24 + i * 8);
     }
-    pose.valid = data[56];
-    pose.state = data[57];
-    for (std::size_t i = 0; i < pose.reserved.size(); ++i) {
-        pose.reserved[i] = data[58 + i];
+    if (size == 88) {
+        for (std::size_t i = 0; i < pose.velocity.size(); ++i) {
+            pose.velocity[i] = get_f64(data + 56 + i * 8);
+        }
+        pose.valid = data[80];
+        pose.state = data[81];
+        pose.velocity_valid = data[82];
+        pose.vertical_valid = data[83];
+        for (std::size_t i = 0; i < pose.reserved.size(); ++i) {
+            pose.reserved[i] = data[84 + i];
+        }
+    } else {
+        pose.velocity = { 0.0, 0.0, 0.0 };
+        pose.valid = data[56];
+        pose.state = data[57];
+        pose.velocity_valid = 0;
+        pose.vertical_valid = 0;
+        pose.reserved = { 0, 0, 0, 0 };
     }
     return true;
 }

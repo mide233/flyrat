@@ -248,8 +248,8 @@ ros2 topic echo --once /flyrat/sensors/tof_0
 
 记录头仍是 24 字节，`stamp_s` 为 Unix 秒；ToF 的 steady_clock 时间戳在 pilot 内
 用同一 `ClockMapper` 转换，因此 IMU/相机/ToF 可在同一时间轴上对齐。旧
-`FLYRATB1` bag 只含 type 1/2，读取端自动兼容；回放目前只消费相机和 IMU，
-type 3/4/5 被跳过。
+`FLYRATB1` bag 只含 type 1/2，读取端自动兼容；回放消费相机、IMU 和下视 ToF
+（type 3），type 4/5 被跳过。
 
 采集示例：
 
@@ -261,6 +261,20 @@ type 3/4/5 被跳过。
 `--tof` 会让 pilot 初始化四颗 VL53L5CX（索引 0=下、1=前、2=右、3=左），
 初始化约 7.2 s。`--msp-raw-rc-hz` 控制 243 轮询率；本项目不再使用气压计。
 外参（ToF 安装位置和朝向）目前不在 bag 内，需要用卷尺/标定板另行测量。
+
+### 速度输出
+
+pilot 读取 SchurVINS 内部的 `ImuState.vel`，用下视 ToF 高度修正垂直分量后，
+把世界系速度放进 `PosePayload.velocity`。主机 `flyrat_pilot_bridge` 发布：
+
+| 话题 | 类型 | 坐标系 |
+|---|---|---|
+| `/flyrat/velocity` | `geometry_msgs/Vector3Stamped` | VIO world（重力对齐、z 向上、yaw 任意） |
+| `/flyrat/velocity_body` | `geometry_msgs/Vector3Stamped` | 机体系 FLU |
+| `/flyrat/odometry/odometry` | `nav_msgs/Odometry` | `twist` 为机体系 FLU |
+
+`/flyrat/velocity` 不是严格 ENU；在 VIO world 的 yaw 对齐之前不要直接送控制环。
+设计、失效策略和验收标准见 [`estimation/velocity.md`](../estimation/velocity.md)。
 
 ## 8. 已知限制
 

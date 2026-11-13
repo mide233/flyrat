@@ -46,6 +46,7 @@ add_executable(flyrat_pilot
 target_include_directories(flyrat_pilot PRIVATE src ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(flyrat_pilot PRIVATE
   flyrat::odometry
+  flyrat::estimation
   flyrat::flyrat_msp_interact
   flyrat::flyrat_hardware
   ${OpenCV_LIBS}

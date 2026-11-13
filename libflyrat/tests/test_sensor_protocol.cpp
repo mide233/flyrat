@@ -122,10 +122,13 @@ int main()
     PosePayload pose;
     pose.position = { 1.25, -2.5, 0.75 };
     pose.orientation = { 0.5, -0.5, 0.5, 0.5 };
+    pose.velocity = { 0.1, -0.2, 0.3 };
     pose.valid = 1;
     pose.state = 2;
+    pose.velocity_valid = 1;
+    pose.vertical_valid = 1;
     const std::vector<std::uint8_t> pose_payload = encode_pose(pose);
-    check(pose_payload.size() == 64, "pose payload size");
+    check(pose_payload.size() == 88, "pose payload size");
     PosePayload decoded_pose;
     check(decode_pose(pose_payload.data(), pose_payload.size(), decoded_pose),
         "decode pose");
@@ -136,10 +139,35 @@ int main()
     check(decoded_pose.orientation[0] == 0.5 &&
             decoded_pose.orientation[3] == 0.5,
         "pose orientation");
-    check(decoded_pose.valid == 1 && decoded_pose.state == 2, "pose flags");
+    check(decoded_pose.velocity[0] == 0.1 &&
+            decoded_pose.velocity[1] == -0.2 &&
+            decoded_pose.velocity[2] == 0.3,
+        "pose velocity");
+    check(decoded_pose.valid == 1 && decoded_pose.state == 2 &&
+            decoded_pose.velocity_valid == 1 &&
+            decoded_pose.vertical_valid == 1,
+        "pose flags");
     check(!decode_pose(pose_payload.data(), pose_payload.size() - 1,
               decoded_pose),
         "reject short pose");
+
+    std::vector<std::uint8_t> legacy_pose;
+    for (double value : pose.position) {
+        put_f64(legacy_pose, value);
+    }
+    for (double value : pose.orientation) {
+        put_f64(legacy_pose, value);
+    }
+    legacy_pose.push_back(1);
+    legacy_pose.push_back(2);
+    legacy_pose.insert(legacy_pose.end(), 6, 0);
+    check(legacy_pose.size() == 64, "legacy pose size");
+    PosePayload legacy_decoded;
+    check(decode_pose(legacy_pose.data(), legacy_pose.size(), legacy_decoded),
+        "decode legacy pose");
+    check(legacy_decoded.velocity[0] == 0.0 &&
+            legacy_decoded.velocity_valid == 0,
+        "legacy pose has no velocity");
 
     const std::vector<std::uint8_t> frame = encode_frame(
         MessageType::kImu, 42, 987654321, imu_payload);

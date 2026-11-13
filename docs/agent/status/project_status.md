@@ -150,9 +150,11 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 
 - `flyrat_pilot`：设备端解码双目 MJPEG（1280x480，默认交付 25 fps，左右各
   640x480），读取 200 Hz MSP IMU，在本地运行 SchurVINS。
-- 位姿语义为 `T_world_body`，body 为 `imu_link`；通过 TCP 5001 发送 64 字节
-  `kPose` 包（位置、四元数、valid、state、epoch 时间戳）。
-- 主机 ROS 2 包 `flyrat_pilot_bridge` 发布 `/flyrat/odometry/*` 话题及
+- 位姿语义为 `T_world_body`，body 为 `imu_link`；通过 TCP 5001 发送 88 字节
+  `kPose` 包（位置、四元数、世界系速度、valid/state/velocity/vertical 标志、
+  epoch 时间戳）。64 字节旧包仍可解码，速度按零处理。
+- 主机 ROS 2 包 `flyrat_pilot_bridge` 发布 `/flyrat/odometry/*` 话题、
+  `/flyrat/velocity`（VIO world）、`/flyrat/velocity_body`（FLU）及
   `odometry_map -> imu_link` 动态 TF 和相机静态 TF。
 - 已支持 `--decode cpu|mpp`（MPP 失败自动回退 CPU）、`--trace DIR`、
   `--record/--replay DIR`、`--msp-raw-rc-hz N` 等选项。
@@ -167,6 +169,21 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   推送二进制和标定、adb forward、启动设备 SLAM、主机 bridge 和可选
   Foxglove，退出时自动清理。
 - 验证范围：RK3566 静态桌面短时运行；尚未做飞行、长距离和长期漂移验证。
+
+### 2.7 下视 ToF + VIO 速度观测
+
+- `libflyrat` 新增 `flyrat_estimation`：`tof_height` 从下视 4x4 ToF 有效区
+  取中值，按姿态倾斜和安装杆臂补偿高度；`vertical_corrector` 用 ToF 高度
+  对 VIO 的 z/vz 做互补修正。
+- SchurVINS 新增只读 `StateSnapshot`，通过 `FrameHandlerBase::getImuState()`
+  暴露 `quat/pos/vel/ba/bg/ts`；`odometry::Result` 增加世界系/机体系速度。
+- pilot 在 `--tof` 时把 ToF 索引 0（下视）接入修正器；`--tof-lever-z`
+  （向下为负）和 `--tof-delay-ms` 处理安装与时间延迟；`--velocity-log PATH`
+  输出逐帧 `vio_z/vio_vz/tof_h/fused_z/fused_vz/error/tof_age/valid`。
+- ToF 失效策略：200 ms 内保持修正并降级，2 s 后 `vertical_valid=0`，
+  z/vz 退回原始 VIO；VIO 重定位时重置修正器。
+- 设计、公式和验收标准见 [`estimation/velocity.md`](../estimation/velocity.md)。
+- 已完成 host/ARM 编译与 12 项单测；真实静态/升降 bag 的精度验收待采集。
 
 ## 3. 实测指标
 
@@ -209,9 +226,10 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - `flyrat_pilot` 飞控主逻辑（MSP 指令、失效保护、位置控制）：**未开始**。
 - 跟踪失败后的自动重初始化：**未开始**。
 - 里程计参数 YAML 化、bag 自动校验与回放回归：**未开始**。
-- 下视 ToF + VIO 速度观测：**进行中，P0 数据链路已实现**（`FLYRATB2` 记录
-  ToF/VIO 位姿，四颗 ToF 接入 pilot）；垂直互补修正、VIO 内部速度输出和离线回放未开始。
-  设计见 [`estimation/velocity.md`](../estimation/velocity.md)。
+- 下视 ToF + VIO 速度观测：**实现完成，待实机数据验收**。VIO 内部速度已暴露，
+  垂直互补修正和 ROS 速度发布已接入；当前下视 ToF 贴桌面（0 mm），需要抬起
+  飞机重新录 bag 做静态漂移、升降和遮挡测试。设计见
+  [`estimation/velocity.md`](../estimation/velocity.md)。
 
 以下为其他已知限制：
 
@@ -278,5 +296,5 @@ c565858 refactor(odometry): decode MJPEG through Rockchip MPP directly
 5. 在 `flyrat_pilot` 中加入飞控主逻辑、失效保护、链路健康状态和位置控制（未开始）。
 6. 实现跟踪失败后的自动重初始化，减少对 `SIGUSR1` 人工干预的依赖（未开始）。
 7. 将里程计参数 YAML 化，并补充录制 bag 的自动校验与回放回归测试（未开始）。
-8. 下视 ToF 辅助 VIO 的垂直速度观测：P0 数据链路（进行中），随后 VIO 内部速度暴露、垂直互补修正、ROS 速度发布和离线回放；统一 ToF、双目、IMU 的时间戳策略。
+8. 下视 ToF 辅助 VIO 的垂直速度观测：代码与 ROS 发布已完成，待抬起飞机录 bag 做静态漂移、0.3–3.0 m 升降、±20° 倾斜和 ToF 遮挡验收。
 9. 根据暗光拖影和带宽测试结果，评估更高采集帧率、分辨率或硬件编码方案（未开始，按需）。

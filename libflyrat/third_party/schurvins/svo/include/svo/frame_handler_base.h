@@ -25,6 +25,7 @@
 #include "svo/common/frame.h"
 #include "svo/map.h"
 #include "svo/global.h"
+#include "svo/schur_vins.h"
 
 // forward declarations:
 namespace vk
@@ -291,6 +292,10 @@ public:
   bool addImageBundle(
         const std::vector<cv::Mat>& imgs,
         const uint64_t timestamp);
+
+  /// Read-only copy of the backend IMU state. Returns a default snapshot when
+  /// the SchurVINS backend is not available.
+  schur_vins::SchurVINS::StateSnapshot getImuState() const;
 
   void setRotationPrior(const Quaternion& R_imu_world);
   void setRotationIncrementPrior(const Quaternion& R_lastimu_newimu);

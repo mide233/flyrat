@@ -28,7 +28,21 @@ namespace schur_vins {
 class SchurVINS {
    public:
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+
+    // Read-only copy of the IMU state used by the backend. The world frame is
+    // gravity-aligned with an arbitrary yaw; pos/vel are the IMU body origin.
+    struct StateSnapshot {
+        Eigen::Quaterniond quat = Eigen::Quaterniond::Identity();
+        Eigen::Vector3d pos = Eigen::Vector3d::Zero();
+        Eigen::Vector3d vel = Eigen::Vector3d::Zero();
+        Eigen::Vector3d ba = Eigen::Vector3d::Zero();
+        Eigen::Vector3d bg = Eigen::Vector3d::Zero();
+        double ts = -1.0;
+    };
+
     SchurVINS();
+
+    StateSnapshot currentState() const;
 
     void InitImuModel(double acc_n, double acc_w, double gyr_n, double gyr_w);
     void InitExtrinsic(const svo::CameraBundle::Ptr camera_bundle);

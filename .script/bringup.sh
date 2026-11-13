@@ -65,6 +65,9 @@ Options:
                       <DIR>/sensor_bag.bin.
   replay:=DIR         Replay a recorded bag; skips camera and MSP.
   tof:=true           Start the four ToF sensors and record them (owns i2c-2).
+  tof_lever_z:=M      ToF z offset from IMU, down negative (default: 0).
+  tof_delay_ms:=MS    ToF timestamp delay compensation (default: 0).
+  velocity_log:=PATH  Write the per-frame VIO/ToF velocity CSV on the device.
   slam_cpu:=N         Ignored: parallel stereo reprojection needs more than one
                       core, and std::async workers inherit the SLAM affinity.
 
@@ -363,6 +366,9 @@ run_slam() {
     RECORD=""
     REPLAY=""
     TOF=0
+    TOF_LEVER_Z=0.0
+    TOF_DELAY_MS=0.0
+    VELOCITY_LOG=""
     STAMP_SOURCE=device
     TIME_OFFSET=0.0
     TRAJECTORY="/tmp/flyrat_pilot.tum"
@@ -384,6 +390,9 @@ run_slam() {
             replay:=*) REPLAY="${arg#replay:=}" ;;
             tof:=true|tof:=1) TOF=1 ;;
             tof:=*) TOF=0 ;;
+            tof_lever_z:=*) TOF_LEVER_Z="${arg#tof_lever_z:=}" ;;
+            tof_delay_ms:=*) TOF_DELAY_MS="${arg#tof_delay_ms:=}" ;;
+            velocity_log:=*) VELOCITY_LOG="${arg#velocity_log:=}" ;;
             stamp_source:=*) STAMP_SOURCE="${arg#stamp_source:=}" ;;
             time_offset:=*) TIME_OFFSET="${arg#time_offset:=}" ;;
             trajectory:=*) TRAJECTORY="${arg#trajectory:=}" ;;
@@ -404,6 +413,11 @@ run_slam() {
     case "${DECODE}" in
         cpu|mpp) ;;
         *) echo "error: decode must be 'cpu' or 'mpp'" >&2; exit 2 ;;
+    esac
+
+    case "${TOF_LEVER_Z}:${TOF_DELAY_MS}" in
+        *[!0-9eE+.-]*|:*|*:)
+            echo "error: tof_lever_z/tof_delay_ms must be numbers" >&2; exit 2 ;;
     esac
 
     if [ "${SLAM_CPU_SET}" -eq 1 ] && [ "${SLAM_CPU}" != "-1" ]; then
@@ -506,7 +520,10 @@ run_slam() {
         --trajectory "${TRAJECTORY}"
     )
     if [ "${TOF}" -eq 1 ]; then
-        DEVICE_ARGS+=(--tof)
+        DEVICE_ARGS+=(--tof --tof-lever-z "${TOF_LEVER_Z}" --tof-delay-ms "${TOF_DELAY_MS}")
+    fi
+    if [ -n "${VELOCITY_LOG}" ]; then
+        DEVICE_ARGS+=(--velocity-log "${VELOCITY_LOG}")
     fi
     if [ -n "${TRACE}" ]; then
         DEVICE_ARGS+=(--trace "${TRACE}")

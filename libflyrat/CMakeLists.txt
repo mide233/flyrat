@@ -181,6 +181,18 @@ if(FLYRAT_WITH_SCHURVINS)
   target_link_libraries(flyrat_odometry PRIVATE flyrat_schurvins)
 endif()
 
+# Down-facing ToF height extraction and the vertical corrector used by the
+# pilot. This target has no OSQP/OpenCV dependency.
+add_library(flyrat_estimation
+  src/estimation/tof_height.cpp
+  src/estimation/vertical_corrector.cpp)
+add_library(flyrat::estimation ALIAS flyrat_estimation)
+target_include_directories(flyrat_estimation PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries(flyrat_estimation PUBLIC Eigen3::Eigen flyrat_hardware)
+target_compile_options(flyrat_estimation PRIVATE -Wall -Wextra)
+
 # ST VL53L5CX user-space driver (ULD). The output is trimmed to the blocks the
 # flight stack needs: distance, target status, target count and temperature.
 # Four sensors on one 750 kHz bus cannot afford the full 532-byte result block.
@@ -233,7 +245,8 @@ target_compile_options(flyrat_msp_interact PRIVATE -Wall -Wextra)
 target_link_libraries(flyrat_hardware PUBLIC flyrat_msp_interact)
 
 set(FLYRAT_INSTALL_TARGETS
-  flyrat_odometry flyrat_hardware flyrat_msp_interact flyrat_vl53l5cx)
+  flyrat_odometry flyrat_estimation flyrat_hardware flyrat_msp_interact
+  flyrat_vl53l5cx)
 if(FLYRAT_BUILD_CORE)
   list(APPEND FLYRAT_INSTALL_TARGETS flyrat)
 endif()
@@ -328,6 +341,16 @@ if(FLYRAT_BUILD_TESTS)
   target_include_directories(test_sensor_protocol PRIVATE include)
   target_compile_options(test_sensor_protocol PRIVATE -Wall -Wextra)
   add_test(NAME test_sensor_protocol COMMAND test_sensor_protocol)
+
+  add_executable(test_tof_height tests/test_tof_height.cpp)
+  target_link_libraries(test_tof_height PRIVATE flyrat_estimation)
+  target_compile_options(test_tof_height PRIVATE -Wall -Wextra)
+  add_test(NAME test_tof_height COMMAND test_tof_height)
+
+  add_executable(test_vertical_corrector tests/test_vertical_corrector.cpp)
+  target_link_libraries(test_vertical_corrector PRIVATE flyrat_estimation)
+  target_compile_options(test_vertical_corrector PRIVATE -Wall -Wextra)
+  add_test(NAME test_vertical_corrector COMMAND test_vertical_corrector)
 
   add_executable(test_odometry_api tests/test_odometry_api.cpp)
   target_link_libraries(test_odometry_api PRIVATE flyrat_odometry)

@@ -206,7 +206,7 @@ z_corr  = z_vio + Kz * e
 
 - `odometry.twist.twist.linear`：机体系 FLU 速度。
 - `/flyrat/velocity`：`geometry_msgs/Vector3Stamped`，VIO world 速度。
-- 可选 `/flyrat/velocity_body`：机体系速度，便于调试。
+- `/flyrat/velocity_body`：机体系 FLU 速度，便于调试。
 - `frame_id` 使用 `map`，文档和日志明确标注：重力对齐、z 向上、yaw 任意，不是 ENU。
 
 ### 5.3 bag 与回放
@@ -221,6 +221,20 @@ time,vio_z,vio_vz,tof_h,fused_z,fused_vz,err,tof_age,vertical_valid,degraded
 
 - 运行时 pilot 每秒打印：
   `v_world`、`v_body`、`z`、`vz`、`tof_h`、`err`、`tof_age`、健康标志。
+
+### 5.4 pilot 参数
+
+```text
+--tof                 启用四颗 ToF，索引 0 为下视
+--tof-lever-z M       ToF 相对 IMU 的 z 偏移，向下为负
+--tof-delay-ms MS     ToF 时间戳延迟补偿
+--vertical-kz K       高度误差到 z 的增益
+--vertical-kv K       高度误差到 vz 的增益
+--velocity-log PATH   逐帧 CSV，含原始 VIO 与融合结果
+```
+
+回放带 ToF 记录的 `FLYRATB2` bag 时，pilot 会把 type 3 送入同一修正器，
+因此可以用 `--replay DIR --velocity-log out.csv` 离线调参。
 
 ## 6. 阶段与验收
 

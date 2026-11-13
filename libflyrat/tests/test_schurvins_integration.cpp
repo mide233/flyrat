@@ -89,6 +89,9 @@ int main()
         std::isfinite(result.pose.position.x()) && std::isfinite(result.pose.position.y())
             && std::isfinite(result.pose.position.z()),
         "tracking pose is finite");
+    check(result.velocity.valid, "tracking velocity is valid");
+    check(result.velocity.world.allFinite() && result.velocity.body.allFinite(),
+        "tracking velocity is finite");
 
     const std::string path = "/tmp/flyrat_schurvins_trajectory.tum";
     bool wrote = true;

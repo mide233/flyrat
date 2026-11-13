@@ -192,7 +192,7 @@ build/host/pilot/flyrat_raw_recorder
 ```sh
 # 录制到 <DIR>/sensor_bag.bin；--tof 会占用 i2c-2，先停掉传感器转发
 ./build/host/pilot/flyrat_pilot ... --tof --record /tmp/bag1 --max-frames 600
-# 回放：不打开相机和 MSP，按原始时间间隔重放（ToF/位姿记录被跳过）
+# 回放：不打开相机和 MSP，按原始时间间隔重放（ToF 送入垂直修正，位姿记录跳过）
 ./build/host/pilot/flyrat_pilot ... --replay /tmp/bag1
 ```
 
@@ -200,7 +200,9 @@ build/host/pilot/flyrat_raw_recorder
 最后一个图像帧后自动退出。`--record` 与 `--replay` 互斥。bringup 脚本可用
 `record:=DIR` / `replay:=DIR`。
 
-加 `--tof` 时四颗 VL53L5CX 都会写入 bag，初始化约 7.2 s。bag 格式见
+加 `--tof` 时四颗 VL53L5CX 都会写入 bag，初始化约 7.2 s。`--tof-lever-z`
+指定 ToF 相对 IMU 的 z 偏移（向下为负），`--tof-delay-ms` 补偿测距延迟，
+`--velocity-log PATH` 输出逐帧 VIO/ToF 融合 CSV。bag 格式见
 [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md#7-机载-sensor-bag与速度观测数据)。
 
 只校验标定、不打开硬件：

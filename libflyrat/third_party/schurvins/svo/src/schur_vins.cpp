@@ -29,6 +29,20 @@ SchurVINS::SchurVINS() : curr_state(new ImuState()) {
     // LOG(INFO) << "init begins";
 }
 
+SchurVINS::StateSnapshot SchurVINS::currentState() const {
+    StateSnapshot snapshot;
+    if (!curr_state) {
+        return snapshot;
+    }
+    snapshot.quat = curr_state->quat;
+    snapshot.pos = curr_state->pos;
+    snapshot.vel = curr_state->vel;
+    snapshot.ba = curr_state->ba;
+    snapshot.bg = curr_state->bg;
+    snapshot.ts = curr_state->ts;
+    return snapshot;
+}
+
 void SchurVINS::InitCov() {
     double quat_cov = 0.0001;
     double pos_cov = 0.001;

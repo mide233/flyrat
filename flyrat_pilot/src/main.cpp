@@ -42,6 +42,8 @@
 #include "flyrat/hardware/mpp_jpeg_decoder.hpp"
 #include "flyrat/hardware/serial_transport.hpp"
 #include "flyrat/hardware/stereo_jpeg_source.hpp"
+#include "flyrat/estimation/tof_height.hpp"
+#include "flyrat/estimation/vertical_corrector.hpp"
 #include "flyrat/hardware/tof.hpp"
 #include "flyrat/msp_interact.hpp"
 #include "flyrat/odometry/odometry.hpp"
@@ -81,6 +83,10 @@ struct Options {
     bool tof = false;
     std::string tof_i2c = "/dev/i2c-2";
     int tof_hz = 60;
+    double tof_lever_z = 0.0;
+    double tof_delay_ms = 0.0;
+    double vertical_kz = 0.25;
+    double vertical_kv = 0.8;
     std::string camera_device = "/dev/video10";
     int width = 1280;
     int height = 480;
@@ -98,6 +104,7 @@ struct Options {
     std::string trace_dir;
     std::string record_dir;
     std::string replay_dir;
+    std::string velocity_log;
     bool check_config = false;
 };
 
@@ -114,6 +121,11 @@ void printUsage(const char* program)
         << "                         stop flyrat_sensor_forwarder first)\n"
         << "  --tof-i2c DEV          ToF I2C device (default /dev/i2c-2)\n"
         << "  --tof-hz HZ            ToF ranging rate, 4x4 only (default 60)\n"
+        << "  --tof-lever-z M        ToF sensor z in body frame, down negative\n"
+        << "  --tof-delay-ms MS      ToF timestamp delay (default 0)\n"
+        << "  --vertical-kz K        height error to z gain (default 0.25)\n"
+        << "  --vertical-kv K        height error to vz gain (default 0.8)\n"
+        << "  --velocity-log PATH    write per-frame velocity CSV\n"
         << "  --camera-device DEV    V4L2 MJPEG device (default /dev/video10)\n"
         << "  --width N              side-by-side width (default 1280)\n"
         << "  --height N             image height (default 480)\n"
@@ -163,6 +175,16 @@ Options parseOptions(int argc, char** argv)
             options.tof_i2c = value("--tof-i2c");
         } else if (arg == "--tof-hz") {
             options.tof_hz = std::stoi(value("--tof-hz"));
+        } else if (arg == "--tof-lever-z") {
+            options.tof_lever_z = std::stod(value("--tof-lever-z"));
+        } else if (arg == "--tof-delay-ms") {
+            options.tof_delay_ms = std::stod(value("--tof-delay-ms"));
+        } else if (arg == "--vertical-kz") {
+            options.vertical_kz = std::stod(value("--vertical-kz"));
+        } else if (arg == "--vertical-kv") {
+            options.vertical_kv = std::stod(value("--vertical-kv"));
+        } else if (arg == "--velocity-log") {
+            options.velocity_log = value("--velocity-log");
         } else if (arg == "--camera-device") {
             options.camera_device = value("--camera-device");
         } else if (arg == "--width") {
@@ -223,6 +245,12 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.tof_hz < 1 || options.tof_hz > 60) {
         throw std::runtime_error("ToF rate must be between 1 and 60 Hz at 4x4");
+    }
+    if (options.tof_delay_ms < 0.0) {
+        throw std::runtime_error("ToF delay must be non-negative");
+    }
+    if (options.vertical_kz < 0.0 || options.vertical_kv < 0.0) {
+        throw std::runtime_error("vertical gains must be non-negative");
     }
     if (!options.record_dir.empty() && !options.replay_dir.empty()) {
         throw std::runtime_error("--record and --replay are mutually exclusive");
@@ -551,6 +579,34 @@ Eigen::Matrix4d toEigen(const cv::Matx44d& matrix)
     return result;
 }
 
+bool decode_tof_record(const std::vector<std::uint8_t>& payload,
+    flyrat::hardware::TofFrame& frame)
+{
+    if (payload.size() < 8) {
+        return false;
+    }
+    const int zone_count = payload[3];
+    if (zone_count < 0 || zone_count > flyrat::hardware::kTofMaxZones
+        || payload.size() != 8U + 4U * static_cast<std::size_t>(zone_count)) {
+        return false;
+    }
+    frame.sensor = payload[0];
+    frame.resolution = payload[1];
+    frame.silicon_temp_degc = static_cast<std::int8_t>(payload[2]);
+    std::uint32_t sequence = 0;
+    std::memcpy(&sequence, payload.data() + 4, sizeof(sequence));
+    frame.sequence = sequence;
+    for (int i = 0; i < zone_count; ++i) {
+        const std::size_t offset = 8U + 4U * static_cast<std::size_t>(i);
+        std::int16_t distance = 0;
+        std::memcpy(&distance, payload.data() + offset, sizeof(distance));
+        frame.zones[static_cast<std::size_t>(i)].distance_mm = distance;
+        frame.zones[static_cast<std::size_t>(i)].target_status = payload[offset + 2];
+        frame.zones[static_cast<std::size_t>(i)].nb_target = payload[offset + 3];
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -621,6 +677,29 @@ int main(int argc, char** argv)
         const bool replaying = !options.replay_dir.empty();
 
         std::atomic<std::uint64_t> tof_frames { 0 };
+        std::mutex tof_state_mutex;
+        std::optional<flyrat::hardware::TofFrame> latest_down_tof;
+        double latest_down_tof_stamp_s = 0.0;
+
+        flyrat::estimation::TofHeightConfig tof_height_config;
+        tof_height_config.lever_arm_z = options.tof_lever_z;
+        flyrat::estimation::VerticalCorrectorConfig vertical_config;
+        vertical_config.kz = options.vertical_kz;
+        vertical_config.kv = options.vertical_kv;
+        flyrat::estimation::VerticalCorrector vertical_corrector(vertical_config);
+        std::ofstream velocity_log;
+        if (!options.velocity_log.empty()) {
+            velocity_log.open(options.velocity_log, std::ios::trunc);
+            if (!velocity_log) {
+                throw std::runtime_error(
+                    "cannot open velocity log " + options.velocity_log);
+            }
+            velocity_log
+                << "time,vio_z,vio_vz,tof_h,fused_z,fused_vz,error,tof_age,"
+                   "vertical_valid,degraded\n"
+                << std::flush;
+        }
+
         std::unique_ptr<flyrat::hardware::TofArray> tof;
         if (!replaying && options.tof) {
             flyrat::hardware::TofConfig tof_config;
@@ -629,8 +708,14 @@ int main(int argc, char** argv)
             tof = std::make_unique<flyrat::hardware::TofArray>(tof_config);
             tof->set_callback([&](const flyrat::hardware::TofFrame& frame) {
                 ++tof_frames;
+                const double stamp_s = clock.toEpoch(frame.stamp);
                 if (bag) {
-                    bag->writeTof(clock.toEpoch(frame.stamp), frame);
+                    bag->writeTof(stamp_s, frame);
+                }
+                if (frame.sensor == 0) {
+                    std::lock_guard<std::mutex> lock(tof_state_mutex);
+                    latest_down_tof = frame;
+                    latest_down_tof_stamp_s = stamp_s;
                 }
             });
             const auto tof_start = Clock::now();
@@ -885,6 +970,18 @@ int main(int argc, char** argv)
                     sample.accel = Eigen::Vector3d(values[0], values[1], values[2]);
                     sample.gyro = Eigen::Vector3d(values[3], values[4], values[5]);
                     imu_buffer.push(sample);
+                } else if (record.type
+                    == static_cast<std::uint32_t>(BagReader::Type::kTof)) {
+                    flyrat::hardware::TofFrame tof_frame;
+                    if (!decode_tof_record(record.payload, tof_frame)) {
+                        continue;
+                    }
+                    ++tof_frames;
+                    if (tof_frame.sensor == 0) {
+                        std::lock_guard<std::mutex> lock(tof_state_mutex);
+                        latest_down_tof = tof_frame;
+                        latest_down_tof_stamp_s = stamp_s;
+                    }
                 }
             }
             // Let the SLAM loop consume the last decoded frame.
@@ -939,6 +1036,7 @@ int main(int argc, char** argv)
         while (!g_stop) {
             if (g_reset.exchange(false)) {
                 odometry.reset();
+                vertical_corrector.reset();
                 last_frame_s = -1.0;
                 last_pose_s = -1.0;
                 std::cerr << "flyrat_pilot: odometry reset\n";
@@ -1021,6 +1119,10 @@ int main(int argc, char** argv)
             flyrat::sensors::PosePayload payload;
             const auto publish_start = Clock::now();
             payload.state = stateCode(result.state);
+            double report_vz = 0.0;
+            double report_tof_h = 0.0;
+            double report_tof_age = 0.0;
+            bool report_vertical_valid = false;
             if (result.pose.valid) {
                 Eigen::Matrix4d T_world_camera = Eigen::Matrix4d::Identity();
                 T_world_camera.block<3, 3>(0, 0)
@@ -1030,16 +1132,78 @@ int main(int argc, char** argv)
                     = T_world_camera * T_body_camera.inverse();
                 Eigen::Quaterniond orientation(T_world_body.block<3, 3>(0, 0));
                 orientation.normalize();
+
+                const double raw_z = T_world_body(2, 3);
+                Eigen::Vector3d world_velocity = result.velocity.world;
+                double corrected_z = raw_z;
+                double corrected_vz = world_velocity.z();
+                double tof_height = 0.0;
+                double vertical_error = 0.0;
+                double tof_age = 0.0;
+                bool vertical_valid = false;
+                bool vertical_degraded = true;
+
+                std::optional<flyrat::hardware::TofFrame> tof_frame;
+                double tof_stamp_s = 0.0;
+                {
+                    std::lock_guard<std::mutex> lock(tof_state_mutex);
+                    tof_frame = latest_down_tof;
+                    tof_stamp_s = latest_down_tof_stamp_s;
+                }
+                flyrat::estimation::TofHeightSample height;
+                if (tof_frame) {
+                    height = flyrat::estimation::extract_downward_height(*tof_frame,
+                        orientation, tof_stamp_s - options.tof_delay_ms / 1000.0,
+                        tof_height_config);
+                    tof_height = height.height_m;
+                }
+
+                flyrat::estimation::VerticalInput vertical_input;
+                vertical_input.stamp_s = result.timestamp;
+                vertical_input.z = raw_z;
+                vertical_input.vz = world_velocity.z();
+                vertical_input.vio_valid = result.velocity.valid;
+                vertical_input.tof = height;
+                const auto vertical_output
+                    = vertical_corrector.update(vertical_input);
+                corrected_z = vertical_output.z;
+                corrected_vz = vertical_output.vz;
+                vertical_valid = vertical_output.vertical_valid;
+                vertical_degraded = vertical_output.degraded;
+                vertical_error = vertical_output.error_m;
+                tof_age = vertical_output.tof_age_s;
+                report_vz = corrected_vz;
+                report_tof_h = tof_height;
+                report_tof_age = tof_age;
+                report_vertical_valid = vertical_valid;
+
                 payload.position = { T_world_body(0, 3), T_world_body(1, 3),
-                    T_world_body(2, 3) };
+                    corrected_z };
                 payload.orientation = { orientation.x(), orientation.y(),
                     orientation.z(), orientation.w() };
+                if (result.velocity.valid) {
+                    payload.velocity = { world_velocity.x(), world_velocity.y(),
+                        corrected_vz };
+                    payload.velocity_valid = 1;
+                }
+                payload.vertical_valid = vertical_valid ? 1 : 0;
                 payload.valid = 1;
                 last_pose_s = result.timestamp;
                 ++published;
                 if (bag) {
+                    // Keep the raw VIO pose in the bag; the corrected output can
+                    // be reproduced offline with the recorded ToF stream.
                     bag->writePose(result.timestamp, T_world_body.block<3, 1>(0, 3),
                         orientation, true, stateCode(result.state));
+                }
+                if (velocity_log) {
+                    velocity_log << result.timestamp << "," << raw_z << ","
+                                 << world_velocity.z() << "," << tof_height << ","
+                                 << corrected_z << "," << corrected_vz << ","
+                                 << vertical_error << "," << tof_age << ","
+                                 << (vertical_valid ? 1 : 0) << ","
+                                 << (vertical_degraded ? 1 : 0) << "\n"
+                                 << std::flush;
                 }
             } else {
                 ++invalid;
@@ -1094,6 +1258,10 @@ int main(int argc, char** argv)
                           << " skipped=" << skipped
                           << " imu=" << imu_buffer.size()
                           << " tof=" << tof_frames.load()
+                          << " vz=" << report_vz
+                          << " tof_h=" << report_tof_h
+                          << " tof_age=" << report_tof_age
+                          << " vflag=" << (report_vertical_valid ? 1 : 0)
                           << " camera_drops=" << decode_errors.load()
                           << " decode_fallbacks=" << decode_fallbacks.load()
                           << " cam_frames=" << source_frames

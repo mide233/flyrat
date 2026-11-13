@@ -74,8 +74,11 @@ fps:=N             交付相机帧率，默认 25；采集始终为传感器最�
 decode:=cpu|mpp    解码器，脚本默认 mpp，失败自动回退 CPU
 max_frames:=N      处理 N 帧后退出，0 表示一直运行
 record:=DIR        同时录制相机 JPEG + IMU + ToF + VIO 位姿
-replay:=DIR        跳过相机/MSP，重放录制的 bag（ToF/位姿记录会被忽略）
+replay:=DIR        跳过相机/MSP，重放录制的 bag（ToF 用于垂直修正，位姿记录忽略）
 tof:=true          启动四颗 ToF 并写入 bag（占用 i2c-2）
+tof_lever_z:=M     ToF 相对 IMU 的 z 偏移，向下为负（默认 0）
+tof_delay_ms:=MS   ToF 时间戳延迟补偿（默认 0）
+velocity_log:=PATH 输出逐帧 VIO/ToF 融合速度 CSV
 trace:=DIR         写出逐帧耗时 CSV，退出时自动拉回主机
 ```
 
@@ -85,8 +88,9 @@ trace:=DIR         写出逐帧耗时 CSV，退出时自动拉回主机
 传感器录制与回放（`--record` / `--replay`）用于在设备上复现算法问题；bag 是
 `<DIR>/sensor_bag.bin`，回放自动重映射时间并退出。`FLYRATB2` 在相机和 IMU 之外
 还记录 ToF（四颗）和 VIO 机体位姿；`FLYRATB1` 旧 bag 仍可回放。加
-`--tof` 时 pilot 独占 `/dev/i2c-2`，必须先停止 `flyrat_sensor_forwarder`。格式和
-限制见
+`--tof` 时 pilot 独占 `/dev/i2c-2`，必须先停止 `flyrat_sensor_forwarder`。
+ToF 高度会与 VIO 内部 `vel.z` 做互补修正，修正后的 z/vz 通过位姿流发送；
+`--velocity-log PATH` 可把逐帧原始/融合值写成 CSV。格式和限制见
 [`docs/agent/hardware/sensor_forwarding.md`](../docs/agent/hardware/sensor_forwarding.md#7-机载-sensor-bag与速度观测数据)。
 
 主机话题：
