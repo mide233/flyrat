@@ -415,8 +415,12 @@ run_slam() {
         *) echo "error: decode must be 'cpu' or 'mpp'" >&2; exit 2 ;;
     esac
 
-    case "${TOF_LEVER_Z}:${TOF_DELAY_MS}" in
-        *[!0-9eE+.-]*|:*|*:)
+    case "${TOF_LEVER_Z}" in
+        ""|*[!0-9eE+.-]*)
+            echo "error: tof_lever_z/tof_delay_ms must be numbers" >&2; exit 2 ;;
+    esac
+    case "${TOF_DELAY_MS}" in
+        ""|*[!0-9eE+.-]*)
             echo "error: tof_lever_z/tof_delay_ms must be numbers" >&2; exit 2 ;;
     esac
 
