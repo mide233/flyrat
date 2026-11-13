@@ -6,6 +6,8 @@ milliseconds. SVO writes `trace_frontend.csv` with the same frame order but in
 seconds. Both files are read independently and aligned by row index.
 """
 import csv
+import math
+import statistics
 import sys
 from pathlib import Path
 
@@ -15,8 +17,15 @@ PILOT_COLUMNS = [
     "imu_wait_ms",
     "collect_ms",
     "track_ms",
+    "tof_ms",
+    "vertical_ms",
+    "pose_ms",
+    "bag_ms",
+    "csv_ms",
     "publish_ms",
+    "interval_ms",
     "age_ms",
+    "tof_age_ms",
 ]
 
 # Timers registered by FrameHandlerBase. `reproject_kfs`, `reproject_candidates`
@@ -53,9 +62,11 @@ def column(rows, name, scale=1.0):
     values = []
     for row in rows:
         try:
-            values.append(float(row[name]) * scale)
+            value = float(row[name]) * scale
         except (KeyError, TypeError, ValueError):
             continue
+        if math.isfinite(value):
+            values.append(value)
     return values
 
 
@@ -97,9 +108,18 @@ def main():
     for name in PILOT_COLUMNS:
         report(name, column(pilot, name))
 
+    intervals = column(pilot, "interval_ms")
+    if intervals:
+        print(f"  interval jitter    std={statistics.pstdev(intervals):8.3f} "
+              f"max_gap={max(intervals):8.3f} ms")
+
     if "valid" in pilot:
         valid = sum(1 for row in pilot if row.get("valid") == "1")
         print(f"  valid poses        {valid}/{len(pilot)}")
+    for name in ("tof_valid", "vertical_valid"):
+        if name in pilot:
+            count = sum(1 for row in pilot if row.get(name) == "1")
+            print(f"  {name:<18} {count}/{len(pilot)}")
 
     if not frontend_path.exists():
         print(f"missing {frontend_path}", file=sys.stderr)

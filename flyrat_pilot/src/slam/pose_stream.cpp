@@ -21,6 +21,8 @@
 #include <utility>
 #include <vector>
 
+#include "flyrat/thread_name.hpp"
+
 namespace flyrat::pilot {
 namespace {
 
@@ -139,6 +141,7 @@ struct PoseStream::Impl {
 
     void writer_loop()
     {
+        flyrat::setThreadName("pose-writer");
         while (running) {
             std::vector<std::uint8_t> frame;
             int fd = -1;
@@ -168,6 +171,7 @@ struct PoseStream::Impl {
 
     void accept_loop()
     {
+        flyrat::setThreadName("pose-accept");
         while (running) {
             pollfd pfd {};
             pfd.fd = listen_fd;

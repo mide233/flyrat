@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -39,6 +40,7 @@
 
 #include <Eigen/Geometry>
 
+#include "benchmark_monitor.hpp"
 #include "flyrat/hardware/mpp_jpeg_decoder.hpp"
 #include "flyrat/hardware/serial_transport.hpp"
 #include "flyrat/hardware/stereo_jpeg_source.hpp"
@@ -47,6 +49,7 @@
 #include "flyrat/hardware/tof.hpp"
 #include "flyrat/msp_interact.hpp"
 #include "flyrat/odometry/odometry.hpp"
+#include "flyrat/thread_name.hpp"
 
 #include "slam/imu_converter.hpp"
 #include "slam/pose_stream.hpp"
@@ -105,6 +108,9 @@ struct Options {
     std::string record_dir;
     std::string replay_dir;
     std::string velocity_log;
+    int benchmark_seconds = 0;
+    std::string benchmark_dir;
+    double benchmark_interval_s = 1.0;
     bool check_config = false;
 };
 
@@ -126,6 +132,9 @@ void printUsage(const char* program)
         << "  --vertical-kz K        height error to z gain (default 0.25)\n"
         << "  --vertical-kv K        height error to vz gain (default 0.8)\n"
         << "  --velocity-log PATH    write per-frame velocity CSV\n"
+        << "  --benchmark-seconds N  stop after N seconds of SLAM (0 disables)\n"
+        << "  --benchmark-dir DIR    write benchmark_system/threads CSVs to DIR\n"
+        << "  --benchmark-interval S system sample interval (default 1.0 s)\n"
         << "  --camera-device DEV    V4L2 MJPEG device (default /dev/video10)\n"
         << "  --width N              side-by-side width (default 1280)\n"
         << "  --height N             image height (default 480)\n"
@@ -185,6 +194,12 @@ Options parseOptions(int argc, char** argv)
             options.vertical_kv = std::stod(value("--vertical-kv"));
         } else if (arg == "--velocity-log") {
             options.velocity_log = value("--velocity-log");
+        } else if (arg == "--benchmark-seconds") {
+            options.benchmark_seconds = std::stoi(value("--benchmark-seconds"));
+        } else if (arg == "--benchmark-dir") {
+            options.benchmark_dir = value("--benchmark-dir");
+        } else if (arg == "--benchmark-interval") {
+            options.benchmark_interval_s = std::stod(value("--benchmark-interval"));
         } else if (arg == "--camera-device") {
             options.camera_device = value("--camera-device");
         } else if (arg == "--width") {
@@ -252,6 +267,13 @@ Options parseOptions(int argc, char** argv)
     if (options.vertical_kz < 0.0 || options.vertical_kv < 0.0) {
         throw std::runtime_error("vertical gains must be non-negative");
     }
+    if (options.benchmark_seconds < 0) {
+        throw std::runtime_error("benchmark seconds must be non-negative");
+    }
+    if (!(options.benchmark_interval_s > 0.0)
+        || options.benchmark_interval_s > 60.0) {
+        throw std::runtime_error("benchmark interval must be in (0, 60]");
+    }
     if (!options.record_dir.empty() && !options.replay_dir.empty()) {
         throw std::runtime_error("--record and --replay are mutually exclusive");
     }
@@ -269,6 +291,16 @@ Options parseOptions(int argc, char** argv)
         throw std::runtime_error("warmup must be between 0 and 5 seconds");
     }
     return options;
+}
+
+double processCpuTimeSeconds()
+{
+    timespec value {};
+    if (::clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &value) != 0) {
+        return 0.0;
+    }
+    return static_cast<double>(value.tv_sec)
+        + static_cast<double>(value.tv_nsec) * 1e-9;
 }
 
 void pinThread(int cpu)
@@ -430,10 +462,59 @@ struct TraceSamples {
         return sorted[lower] * (1.0 - weight) + sorted[upper] * weight;
     }
 
+    double mean() const
+    {
+        if (values.empty()) {
+            return 0.0;
+        }
+        double sum = 0.0;
+        for (double value : values) {
+            sum += value;
+        }
+        return sum / static_cast<double>(values.size());
+    }
+
+    double standard_deviation() const
+    {
+        if (values.size() < 2) {
+            return 0.0;
+        }
+        const double average = mean();
+        double sum = 0.0;
+        for (double value : values) {
+            const double delta = value - average;
+            sum += delta * delta;
+        }
+        return std::sqrt(sum / static_cast<double>(values.size() - 1));
+    }
+
     double maximum() const
     {
         return values.empty() ? 0.0 : *std::max_element(values.begin(), values.end());
     }
+};
+
+struct TraceRow {
+    std::uint64_t sequence = 0;
+    double stamp_s = 0.0;
+    double queue_ms = 0.0;
+    double decode_ms = 0.0;
+    double imu_wait_ms = 0.0;
+    double collect_ms = 0.0;
+    double track_ms = 0.0;
+    double tof_ms = 0.0;
+    double vertical_ms = 0.0;
+    double pose_ms = 0.0;
+    double bag_ms = 0.0;
+    double csv_ms = 0.0;
+    double publish_ms = 0.0;
+    double interval_ms = 0.0;
+    double age_ms = 0.0;
+    double tof_age_ms = 0.0;
+    int tof_valid = 0;
+    int vertical_valid = 0;
+    int state = 0;
+    int valid = 0;
 };
 
 class TraceWriter {
@@ -457,36 +538,52 @@ public:
             return false;
         }
         stream_ << "seq,stamp_s,queue_ms,decode_ms,imu_wait_ms,collect_ms,"
-                   "track_ms,publish_ms,age_ms,state,valid\n";
+                   "track_ms,tof_ms,vertical_ms,pose_ms,bag_ms,csv_ms,"
+                   "publish_ms,interval_ms,age_ms,tof_age_ms,tof_valid,"
+                   "vertical_valid,state,valid\n";
         stream_ << std::fixed;
         return true;
     }
 
     bool enabled() const { return stream_.is_open(); }
 
-    void row(std::uint64_t sequence, double stamp_s, double queue_ms,
-        double decode_ms, double imu_wait_ms, double collect_ms, double track_ms,
-        double publish_ms, double age_ms, int state, int valid)
+    void row(const TraceRow& row)
     {
         if (!enabled()) {
             return;
         }
         // Flush every row: the process exits through std::_Exit(0), which skips
         // ofstream destruction.
-        stream_ << sequence << ',' << std::setprecision(6) << stamp_s << ','
-                << std::setprecision(3) << queue_ms << ',' << decode_ms << ','
-                << imu_wait_ms << ',' << collect_ms << ',' << track_ms << ','
-                << publish_ms << ',' << age_ms << ',' << state << ',' << valid
-                << '\n';
+        stream_ << row.sequence << ',' << std::setprecision(6) << row.stamp_s
+                << ',' << std::setprecision(3) << row.queue_ms << ','
+                << row.decode_ms << ',' << row.imu_wait_ms << ',' << row.collect_ms
+                << ',' << row.track_ms << ',' << row.tof_ms << ','
+                << row.vertical_ms << ',' << row.pose_ms << ',' << row.bag_ms
+                << ',' << row.csv_ms << ',' << row.publish_ms << ','
+                << row.interval_ms << ',' << row.age_ms << ',' << row.tof_age_ms
+                << ',' << row.tof_valid << ',' << row.vertical_valid << ','
+                << row.state << ',' << row.valid << '\n';
         stream_.flush();
 
-        queue_.add(queue_ms);
-        decode_.add(decode_ms);
-        imu_wait_.add(imu_wait_ms);
-        collect_.add(collect_ms);
-        track_.add(track_ms);
-        publish_.add(publish_ms);
-        age_.add(age_ms);
+        queue_.add(row.queue_ms);
+        decode_.add(row.decode_ms);
+        imu_wait_.add(row.imu_wait_ms);
+        collect_.add(row.collect_ms);
+        track_.add(row.track_ms);
+        tof_.add(row.tof_ms);
+        vertical_.add(row.vertical_ms);
+        pose_.add(row.pose_ms);
+        bag_.add(row.bag_ms);
+        csv_.add(row.csv_ms);
+        publish_.add(row.publish_ms);
+        interval_.add(row.interval_ms);
+        age_.add(row.age_ms);
+        if (std::isfinite(row.tof_age_ms) && row.tof_age_ms >= 0.0) {
+            tof_age_.add(row.tof_age_ms);
+        }
+        ++rows_;
+        tof_valid_ += row.tof_valid;
+        vertical_valid_ += row.vertical_valid;
     }
 
     void summary() const
@@ -494,15 +591,28 @@ public:
         if (!enabled()) {
             return;
         }
-        std::cerr << "flyrat_pilot: trace rows=" << track_.values.size()
-                  << " file=" << path_ << "\n";
+        std::cerr << "flyrat_pilot: trace rows=" << rows_ << " file=" << path_
+                  << " tof_valid=" << tof_valid_ << "/" << rows_
+                  << " vertical_valid=" << vertical_valid_ << "/" << rows_
+                  << "\n";
         report("queue_ms", queue_);
         report("decode_ms", decode_);
         report("imu_wait_ms", imu_wait_);
         report("collect_ms", collect_);
         report("track_ms", track_);
+        report("tof_ms", tof_);
+        report("vertical_ms", vertical_);
+        report("pose_ms", pose_);
+        report("bag_ms", bag_);
+        report("csv_ms", csv_);
         report("publish_ms", publish_);
+        report("interval_ms", interval_);
         report("age_ms", age_);
+        if (!tof_age_.values.empty()) {
+            report("tof_age_ms", tof_age_);
+        }
+        std::cerr << "flyrat_pilot: trace interval std="
+                  << interval_.standard_deviation() << " ms\n";
     }
 
     void close() { stream_.close(); }
@@ -524,8 +634,18 @@ private:
     TraceSamples imu_wait_;
     TraceSamples collect_;
     TraceSamples track_;
+    TraceSamples tof_;
+    TraceSamples vertical_;
+    TraceSamples pose_;
+    TraceSamples bag_;
+    TraceSamples csv_;
     TraceSamples publish_;
+    TraceSamples interval_;
     TraceSamples age_;
+    TraceSamples tof_age_;
+    std::uint64_t rows_ = 0;
+    std::uint64_t tof_valid_ = 0;
+    std::uint64_t vertical_valid_ = 0;
 };
 
 cv::Matx44d loadBodyCamera(const std::string& path)
@@ -614,6 +734,7 @@ int main(int argc, char** argv)
     std::signal(SIGINT, handleSignal);
     std::signal(SIGTERM, handleSignal);
     std::signal(SIGUSR1, handleSignal);
+    flyrat::setThreadName("pilot-main");
 
     Options options;
     try {
@@ -877,6 +998,7 @@ int main(int argc, char** argv)
         };
 
         auto camera_loop = [&] {
+            flyrat::setThreadName("pilot-decode");
             const auto warmup_end = Clock::now()
                 + std::chrono::duration_cast<Clock::duration>(
                       std::chrono::duration<double>(options.warmup_s));
@@ -904,6 +1026,7 @@ int main(int argc, char** argv)
         };
 
         auto replay_loop = [&] {
+            flyrat::setThreadName("pilot-replay");
             BagReader reader;
             if (!reader.open(options.replay_dir)) {
                 std::cerr << "flyrat_pilot: " << reader.lastError() << "\n";
@@ -1029,9 +1152,24 @@ int main(int argc, char** argv)
         double age_ms_sum = 0.0;
         double age_ms_max = 0.0;
         std::uint64_t report_frames = 0;
-        struct rusage last_cpu {
-        };
-        getrusage(RUSAGE_SELF, &last_cpu);
+        double last_cpu_s = processCpuTimeSeconds();
+
+        std::unique_ptr<flyrat::pilot::BenchmarkMonitor> benchmark;
+        if (!options.benchmark_dir.empty()) {
+            benchmark = std::make_unique<flyrat::pilot::BenchmarkMonitor>();
+            flyrat::pilot::BenchmarkConfig benchmark_config;
+            benchmark_config.directory = options.benchmark_dir;
+            benchmark_config.interval_s = options.benchmark_interval_s;
+            if (!benchmark->start(benchmark_config)) {
+                benchmark.reset();
+            } else {
+                std::cerr << "flyrat_pilot: benchmark sampling to "
+                          << options.benchmark_dir << " every "
+                          << options.benchmark_interval_s << " s\n";
+            }
+        }
+        const auto benchmark_start = Clock::now();
+        double last_processed_wall_s = -1.0;
 
         while (!g_stop) {
             if (g_reset.exchange(false)) {
@@ -1122,7 +1260,12 @@ int main(int argc, char** argv)
             double report_vz = 0.0;
             double report_tof_h = 0.0;
             double report_tof_age = 0.0;
+            bool report_tof_valid = false;
             bool report_vertical_valid = false;
+            double tof_ms = 0.0;
+            double vertical_ms = 0.0;
+            double bag_ms = 0.0;
+            double csv_ms = 0.0;
             if (result.pose.valid) {
                 Eigen::Matrix4d T_world_camera = Eigen::Matrix4d::Identity();
                 T_world_camera.block<3, 3>(0, 0)
@@ -1143,6 +1286,7 @@ int main(int argc, char** argv)
                 bool vertical_valid = false;
                 bool vertical_degraded = true;
 
+                const auto tof_start = Clock::now();
                 std::optional<flyrat::hardware::TofFrame> tof_frame;
                 double tof_stamp_s = 0.0;
                 {
@@ -1157,6 +1301,9 @@ int main(int argc, char** argv)
                         tof_height_config);
                     tof_height = height.height_m;
                 }
+                tof_ms = std::chrono::duration<double, std::milli>(
+                    Clock::now() - tof_start)
+                             .count();
 
                 flyrat::estimation::VerticalInput vertical_input;
                 vertical_input.stamp_s = result.timestamp;
@@ -1164,8 +1311,12 @@ int main(int argc, char** argv)
                 vertical_input.vz = world_velocity.z();
                 vertical_input.vio_valid = result.velocity.valid;
                 vertical_input.tof = height;
+                const auto vertical_start = Clock::now();
                 const auto vertical_output
                     = vertical_corrector.update(vertical_input);
+                vertical_ms = std::chrono::duration<double, std::milli>(
+                    Clock::now() - vertical_start)
+                                  .count();
                 corrected_z = vertical_output.z;
                 corrected_vz = vertical_output.vz;
                 vertical_valid = vertical_output.vertical_valid;
@@ -1174,7 +1325,8 @@ int main(int argc, char** argv)
                 tof_age = vertical_output.tof_age_s;
                 report_vz = corrected_vz;
                 report_tof_h = tof_height;
-                report_tof_age = tof_age;
+                report_tof_age = std::isfinite(tof_age) ? tof_age : -1.0;
+                report_tof_valid = height.valid;
                 report_vertical_valid = vertical_valid;
 
                 payload.position = { T_world_body(0, 3), T_world_body(1, 3),
@@ -1193,10 +1345,15 @@ int main(int argc, char** argv)
                 if (bag) {
                     // Keep the raw VIO pose in the bag; the corrected output can
                     // be reproduced offline with the recorded ToF stream.
+                    const auto bag_start = Clock::now();
                     bag->writePose(result.timestamp, T_world_body.block<3, 1>(0, 3),
                         orientation, true, stateCode(result.state));
+                    bag_ms = std::chrono::duration<double, std::milli>(
+                        Clock::now() - bag_start)
+                                 .count();
                 }
                 if (velocity_log) {
+                    const auto csv_start = Clock::now();
                     velocity_log << result.timestamp << "," << raw_z << ","
                                  << world_velocity.z() << "," << tof_height << ","
                                  << corrected_z << "," << corrected_vz << ","
@@ -1204,37 +1361,66 @@ int main(int argc, char** argv)
                                  << (vertical_valid ? 1 : 0) << ","
                                  << (vertical_degraded ? 1 : 0) << "\n"
                                  << std::flush;
+                    csv_ms = std::chrono::duration<double, std::milli>(
+                        Clock::now() - csv_start)
+                                 .count();
                 }
             } else {
                 ++invalid;
             }
 
+            const auto pose_start = Clock::now();
             pose_stream.publish(payload,
                 static_cast<std::int64_t>(std::llround(
                     (result.pose.valid ? result.timestamp : frame->stamp_s) * 1e9)));
+            const double pose_ms = std::chrono::duration<double, std::milli>(
+                Clock::now() - pose_start)
+                                       .count();
             const double publish_ms = std::chrono::duration<double, std::milli>(
                 Clock::now() - publish_start)
                                           .count();
 
-            trace.row(frame->sequence, frame->stamp_s, queue_ms,
-                frame->decode_ms, imu_wait_ms, collect_ms, track_ms, publish_ms,
-                track_age_ms, stateCode(result.state), result.pose.valid ? 1 : 0);
+            const auto processed_at = Clock::now();
+            const double processed_wall_s
+                = std::chrono::duration<double>(processed_at.time_since_epoch())
+                      .count();
+            const double interval_ms = last_processed_wall_s >= 0.0
+                ? (processed_wall_s - last_processed_wall_s) * 1000.0
+                : 0.0;
+            last_processed_wall_s = processed_wall_s;
+
+            TraceRow trace_row;
+            trace_row.sequence = frame->sequence;
+            trace_row.stamp_s = frame->stamp_s;
+            trace_row.queue_ms = queue_ms;
+            trace_row.decode_ms = frame->decode_ms;
+            trace_row.imu_wait_ms = imu_wait_ms;
+            trace_row.collect_ms = collect_ms;
+            trace_row.track_ms = track_ms;
+            trace_row.tof_ms = tof_ms;
+            trace_row.vertical_ms = vertical_ms;
+            trace_row.pose_ms = pose_ms;
+            trace_row.bag_ms = bag_ms;
+            trace_row.csv_ms = csv_ms;
+            trace_row.publish_ms = publish_ms;
+            trace_row.interval_ms = interval_ms;
+            trace_row.age_ms = track_age_ms;
+            trace_row.tof_age_ms = report_tof_age;
+            trace_row.tof_valid = report_tof_valid ? 1 : 0;
+            trace_row.vertical_valid = report_vertical_valid ? 1 : 0;
+            trace_row.state = stateCode(result.state);
+            trace_row.valid = result.pose.valid ? 1 : 0;
+            trace.row(trace_row);
 
             const auto now = Clock::now();
             if (now - last_report >= std::chrono::seconds(2)) {
                 const double wall_s
                     = std::chrono::duration<double>(now - last_report).count();
-                struct rusage cpu {
+                const double cpu_s = processCpuTimeSeconds();
+                const double cpu_pct = (cpu_s - last_cpu_s) / wall_s * 100.0;
+                struct rusage usage {
                 };
-                getrusage(RUSAGE_SELF, &cpu);
-                const double cpu_pct
-                    = (((cpu.ru_utime.tv_sec - last_cpu.ru_utime.tv_sec)
-                           + (cpu.ru_utime.tv_usec - last_cpu.ru_utime.tv_usec)
-                                 * 1e-6)
-                          + ((cpu.ru_stime.tv_sec - last_cpu.ru_stime.tv_sec)
-                             + (cpu.ru_stime.tv_usec - last_cpu.ru_stime.tv_usec)
-                                   * 1e-6))
-                    / wall_s * 100.0;
+                getrusage(RUSAGE_SELF, &usage);
                 const auto received = frame_buffer.received();
                 const auto camera_stats = camera.stats();
                 const std::uint64_t source_frames
@@ -1273,12 +1459,12 @@ int main(int argc, char** argv)
                           << " track_ms=" << track_avg << "/" << track_ms_max
                           << " age_ms=" << age_avg << "/" << age_ms_max
                           << " cpu=" << cpu_pct
-                          << "% rss_mb=" << cpu.ru_maxrss / 1024.0
+                          << "% rss_mb=" << usage.ru_maxrss / 1024.0
                           << " t=" << last_pose_s << "\n";
                 last_report = now;
                 last_report_processed = processed;
                 last_report_received = received;
-                last_cpu = cpu;
+                last_cpu_s = cpu_s;
                 track_ms_sum = 0.0;
                 track_ms_max = 0.0;
                 age_ms_sum = 0.0;
@@ -1290,11 +1476,51 @@ int main(int argc, char** argv)
                 && processed >= static_cast<std::uint64_t>(options.max_frames)) {
                 break;
             }
+            if (options.benchmark_seconds > 0) {
+                const double elapsed_s
+                    = std::chrono::duration<double>(Clock::now() - benchmark_start)
+                          .count();
+                if (elapsed_s >= options.benchmark_seconds) {
+                    break;
+                }
+            }
         }
 
         // The main loop can end on --max-frames or an internal error, not only
         // on SIGINT. Tell the camera thread to leave before joining it.
         g_stop = true;
+
+        const double benchmark_duration_s
+            = std::chrono::duration<double>(Clock::now() - benchmark_start).count();
+        std::string benchmark_text;
+        if (benchmark) {
+            benchmark->stop();
+            benchmark_text = benchmark->summary();
+            std::cerr << benchmark_text;
+        }
+        if (!options.benchmark_dir.empty()) {
+            std::ofstream summary_file(
+                options.benchmark_dir + "/benchmark_summary.txt", std::ios::trunc);
+            if (summary_file) {
+                summary_file << "duration_s=" << std::fixed
+                             << std::setprecision(3) << benchmark_duration_s
+                             << "\nframes=" << processed
+                             << "\nposes=" << published
+                             << "\ninvalid=" << invalid
+                             << "\nskipped=" << skipped
+                             << "\ntof_frames=" << tof_frames.load()
+                             << "\ndecode_errors=" << decode_errors.load()
+                             << "\ndecode_fallbacks=" << decode_fallbacks.load()
+                             << "\n";
+                summary_file << benchmark_text;
+            }
+        }
+        std::cerr << "flyrat_pilot: benchmark duration=" << benchmark_duration_s
+                  << "s frames=" << processed << " fps="
+                  << (benchmark_duration_s > 0.0
+                         ? static_cast<double>(processed) / benchmark_duration_s
+                         : 0.0)
+                  << "\n";
 
         // Stop recording before the camera/MPP teardown: the IMU callback keeps
         // running until MSP stops, and a slow teardown would otherwise append

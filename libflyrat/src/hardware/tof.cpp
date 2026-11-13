@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "flyrat/thread_name.hpp"
+
 extern "C" {
 #include "platform.h"
 #include "vl53l5cx_api.h"
@@ -416,6 +418,7 @@ struct TofArray::Impl {
 
     void reader_loop()
     {
+        setThreadName("tof-reader");
         std::vector<struct pollfd> fds;
         std::vector<int> fds_sensor;
         if (config.use_interrupts) {

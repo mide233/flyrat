@@ -16,6 +16,7 @@
 #include <thread>
 #include <utility>
 
+#include "flyrat/thread_name.hpp"
 #include "msp_frame.hpp"
 #include "msp_parse.hpp"
 
@@ -260,6 +261,7 @@ struct MspInteract::Impl {
 
     void dispatch_loop()
     {
+        setThreadName("msp-dispatch");
         for (;;) {
             Event event;
             {
@@ -829,6 +831,7 @@ struct MspInteract::Impl {
 
     void io_loop()
     {
+        setThreadName("msp-io");
         while (running) {
             if (!connected) {
                 if (!reconnect()) {

@@ -17,6 +17,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "flyrat/thread_name.hpp"
+
 namespace flyrat::hardware {
 namespace {
 
@@ -340,6 +342,7 @@ struct StereoJpegSource::Impl {
 
     void capture_loop()
     {
+        flyrat::setThreadName("pilot-camera");
         while (running) {
             pollfd pfd {};
             pfd.fd = fd;
