@@ -183,7 +183,13 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - ToF 失效策略：200 ms 内保持修正并降级，2 s 后 `vertical_valid=0`，
   z/vz 退回原始 VIO；VIO 重定位时重置修正器。
 - 设计、公式和验收标准见 [`estimation/velocity.md`](../estimation/velocity.md)。
-- 已完成 host/ARM 编译与 12 项单测；真实静态/升降 bag 的精度验收待采集。
+- 已完成 host/ARM 编译与 12 项单测；2026-11-13 实机静态/升降数据已验收：
+  - `static_75cm`（60 s，静止）：`vertical_valid` 99.2%，`fused_z` 漂移
+    0.3 mm，`fused_vz` 标准差 0.012 m/s，ToF 高度中值 0.749 m。
+  - `sweep_30s`（0.5→1.5 m）：`vertical_valid` 98.1%，ToF 高度 0.41–1.28 m，
+    高度误差标准差 10.9 mm、最大 27.5 mm，`fused_z` 漂移 10.1 mm。
+  - 数据保存在 `flyrat_bags/20261113_tof_velocity/`（本地未提交），含原始
+    bag、设备 CSV、主机回放 CSV 和说明。
 
 ## 3. 实测指标
 
