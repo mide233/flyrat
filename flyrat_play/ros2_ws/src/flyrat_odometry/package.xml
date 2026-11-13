@@ -22,6 +22,7 @@
   <depend>std_srvs</depend>
   <depend>tf2_ros</depend>
   <depend>message_filters</depend>
+  <depend>flyrat_sensors_interfaces</depend>
   <depend>libopencv-dev</depend>
 
   <exec_depend>launch</exec_depend>

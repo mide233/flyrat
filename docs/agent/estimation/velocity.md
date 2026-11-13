@@ -205,12 +205,37 @@ z_corr  = z_vio + Kz * e
 
 ### 5.2 ROS 话题
 
-`flyrat_pilot_bridge`：
+`flyrat_pilot_bridge`（机载 pilot 链路）：
 
 - `odometry.twist.twist.linear`：机体系 FLU 速度。
 - `/flyrat/velocity`：`geometry_msgs/Vector3Stamped`，VIO world 速度。
 - `/flyrat/velocity_body`：机体系 FLU 速度，便于调试。
 - `frame_id` 使用 `map`，文档和日志明确标注：重力对齐、z 向上、yaw 任意，不是 ENU。
+
+`flyrat_odometry`（`flyrat_play` 传感器转发链路，`sensor_receiver_node` + `odometry_node`）：
+
+- 只发布机体系速度，不发布 world 系 `/flyrat/velocity`，避免被控制节点误当成 ENU。
+- `/flyrat/velocity_body`：`geometry_msgs/Vector3Stamped`，机体系 FLU 速度，
+  `frame_id=imu_link`；`z` 为 ToF 修正后的 `vz`，水平来自 VIO。
+- `nav_msgs/Odometry.twist.twist.linear`：同一机体系 FLU 速度。
+- 原始 VIO 的 pose、path、TF 保持不变；ToF 只修正速度，不改位姿。
+- `/flyrat/odometry/status` 增加 `velocity_valid`、`vertical_valid`、
+  `vertical_degraded`、`tof_valid`、`tof_age_s`、`tof_height_m`、
+  `tof_valid_zones`、`tof_frames`。
+- ToF 失效超过 2 s 时仍发布 VIO 速度，但 `vertical_valid=0`、
+  `vertical_degraded=1`，由消费方决定是否使用。
+- 主要参数（`config/odometry.yaml` / launch）：
+
+```text
+enable_tof_vertical: true
+tof_topic: /flyrat/sensors/tof_0
+tof_lever_z: 0.0
+tof_delay_ms: 0.0
+vertical_kz: 0.25
+vertical_kv: 0.8
+```
+
+- 纯双目模式（`use_imu=false`）不启用 ToF 垂直修正，节点会打印警告。
 
 ### 5.3 bag 与回放
 
@@ -264,9 +289,14 @@ time,vio_z,vio_vz,tof_h,fused_z,fused_vz,err,tof_age,vertical_valid,degraded
 
 ### V3 ROS 与回放
 
-- `odometry.twist`、`/flyrat/velocity` 数值、时间戳、坐标系一致。
+- `odometry.twist`、`/flyrat/velocity_body` 数值、时间戳、坐标系一致。
+- `flyrat_play` 转发链路能收到 ToF 并发布修正后的机体系速度。
 - 同段 bag 的离线 CSV 与在线日志误差 < 1 mm / 0.001 m/s。
 - pilot CPU 增量 < 3% 单核，bag 无丢帧。
+
+2026-11-13 实机验收通过：`flyrat_play` 传感器转发链路中的
+`/flyrat/velocity_body` 与 `odometry.twist` 已能输出 ToF 修正后的机体系速度，
+用户确认效果符合预期。
 
 ### V4 可选
 

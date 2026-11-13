@@ -21,6 +21,12 @@ def generate_launch_description():
     camera_frame = LaunchConfiguration('camera_frame')
     right_camera_frame = LaunchConfiguration('right_camera_frame')
     trajectory_path = LaunchConfiguration('trajectory_path')
+    tof_topic = LaunchConfiguration('tof_topic')
+    enable_tof_vertical = LaunchConfiguration('enable_tof_vertical')
+    tof_lever_z = LaunchConfiguration('tof_lever_z')
+    tof_delay_ms = LaunchConfiguration('tof_delay_ms')
+    vertical_kz = LaunchConfiguration('vertical_kz')
+    vertical_kv = LaunchConfiguration('vertical_kv')
 
     params_file = PathJoinSubstitution(
         [FindPackageShare('flyrat_odometry'), 'config', 'odometry.yaml'])
@@ -52,6 +58,20 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'trajectory_path', default_value='',
             description='Optional TUM trajectory file written on shutdown.'),
+        DeclareLaunchArgument(
+            'tof_topic', default_value='/flyrat/sensors/tof_0',
+            description='Down-facing ToF topic used for vertical correction.'),
+        DeclareLaunchArgument(
+            'enable_tof_vertical', default_value='true',
+            description='Correct VIO vertical velocity with the down-facing ToF.'),
+        DeclareLaunchArgument(
+            'tof_lever_z', default_value='0.0',
+            description='Down-facing ToF z offset from the IMU in metres.'),
+        DeclareLaunchArgument(
+            'tof_delay_ms', default_value='0.0',
+            description='ToF timestamp delay in milliseconds.'),
+        DeclareLaunchArgument('vertical_kz', default_value='0.25'),
+        DeclareLaunchArgument('vertical_kv', default_value='0.8'),
         Node(
             package='flyrat_odometry',
             executable='odometry_node',
@@ -70,6 +90,12 @@ def generate_launch_description():
                     'camera_frame': camera_frame,
                     'right_camera_frame': right_camera_frame,
                     'trajectory_path': trajectory_path,
+                    'tof_topic': tof_topic,
+                    'enable_tof_vertical': enable_tof_vertical,
+                    'tof_lever_z': tof_lever_z,
+                    'tof_delay_ms': tof_delay_ms,
+                    'vertical_kz': vertical_kz,
+                    'vertical_kv': vertical_kv,
                 },
             ],
         ),

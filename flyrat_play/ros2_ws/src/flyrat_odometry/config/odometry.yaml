@@ -16,3 +16,11 @@ odometry_node:
     path_publish_period: 0.2
     status_period: 1.0
     trajectory_path: ""
+    # Down-facing ToF vertical correction. The VIO height is corrected with
+    # the sensor-0 range; horizontal velocity still comes from VIO.
+    enable_tof_vertical: true
+    tof_topic: /flyrat/sensors/tof_0
+    tof_lever_z: 0.0
+    tof_delay_ms: 0.0
+    vertical_kz: 0.25
+    vertical_kv: 0.8

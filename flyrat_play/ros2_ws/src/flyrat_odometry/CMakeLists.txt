@@ -21,6 +21,7 @@ find_package(diagnostic_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(message_filters REQUIRED)
+find_package(flyrat_sensors_interfaces REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc)
 
 # Pull the odometry interface straight from the source tree. The core library
@@ -34,6 +35,8 @@ add_subdirectory(
 add_executable(odometry_node src/odometry_node.cpp)
 target_link_libraries(odometry_node PRIVATE
   flyrat::odometry
+  flyrat::estimation
+  ${flyrat_sensors_interfaces_TARGETS}
   rclcpp::rclcpp
   ${sensor_msgs_TARGETS}
   ${nav_msgs_TARGETS}

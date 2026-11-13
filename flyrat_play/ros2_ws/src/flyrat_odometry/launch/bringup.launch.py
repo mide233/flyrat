@@ -185,6 +185,12 @@ def _launch_setup(context, *args, **kwargs):
                     'camera_config_path': calibration,
                     'mode': LaunchConfiguration('mode'),
                     'trajectory_path': LaunchConfiguration('trajectory_path'),
+                    'tof_topic': LaunchConfiguration('tof_topic'),
+                    'enable_tof_vertical': LaunchConfiguration('enable_tof_vertical'),
+                    'tof_lever_z': LaunchConfiguration('tof_lever_z'),
+                    'tof_delay_ms': LaunchConfiguration('tof_delay_ms'),
+                    'vertical_kz': LaunchConfiguration('vertical_kz'),
+                    'vertical_kv': LaunchConfiguration('vertical_kv'),
                 }.items(),
             )],
         ))
@@ -276,5 +282,19 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'trajectory_path', default_value='',
             description='Optional TUM trajectory file written when odometry exits.'),
+        DeclareLaunchArgument(
+            'tof_topic', default_value='/flyrat/sensors/tof_0',
+            description='Down-facing ToF topic used for vertical correction.'),
+        DeclareLaunchArgument(
+            'enable_tof_vertical', default_value='true',
+            description='Correct VIO vertical velocity with the down-facing ToF.'),
+        DeclareLaunchArgument(
+            'tof_lever_z', default_value='0.0',
+            description='Down-facing ToF z offset from the IMU in metres.'),
+        DeclareLaunchArgument(
+            'tof_delay_ms', default_value='0.0',
+            description='ToF timestamp delay in milliseconds.'),
+        DeclareLaunchArgument('vertical_kz', default_value='0.25'),
+        DeclareLaunchArgument('vertical_kv', default_value='0.8'),
         OpaqueFunction(function=_launch_setup),
     ])

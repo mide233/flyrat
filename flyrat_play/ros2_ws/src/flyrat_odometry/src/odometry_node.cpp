@@ -37,6 +37,7 @@
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <diagnostic_msgs/msg/key_value.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <message_filters/subscriber.h>
 #include <message_filters/sync_policies/approximate_time.h>
 #include <message_filters/synchronizer.h>
@@ -49,7 +50,11 @@
 #include <tf2_ros/static_transform_broadcaster.h>
 #include <tf2_ros/transform_broadcaster.h>
 
+#include "flyrat/estimation/tof_height.hpp"
+#include "flyrat/estimation/vertical_corrector.hpp"
+#include "flyrat/hardware/tof.hpp"
 #include "flyrat/odometry/odometry.hpp"
+#include "flyrat_sensors_interfaces/msg/tof_frame.hpp"
 
 namespace flyrat::odometry {
 
@@ -162,6 +167,13 @@ public:
         path_publish_period_ = declare_parameter<double>("path_publish_period", 0.2);
         status_period_ = declare_parameter<double>("status_period", 1.0);
         trajectory_path_ = declare_parameter<std::string>("trajectory_path", "");
+        tof_topic_ = declare_parameter<std::string>(
+            "tof_topic", "/flyrat/sensors/tof_0");
+        enable_tof_vertical_ = declare_parameter<bool>("enable_tof_vertical", true);
+        tof_lever_z_ = declare_parameter<double>("tof_lever_z", 0.0);
+        tof_delay_ms_ = declare_parameter<double>("tof_delay_ms", 0.0);
+        vertical_kz_ = declare_parameter<double>("vertical_kz", 0.25);
+        vertical_kv_ = declare_parameter<double>("vertical_kv", 0.8);
 
         if (camera_config_path_.empty()) {
             throw std::runtime_error("camera_config_path is required");
@@ -192,6 +204,17 @@ public:
         if (mode_ == "imu_stereo" && imu_lookahead_ <= 0.0) {
             throw std::runtime_error("imu_stereo mode requires imu_lookahead > 0");
         }
+        if (enable_tof_vertical_ && tof_topic_.empty()) {
+            throw std::runtime_error(
+                "tof_topic must be non-empty when enable_tof_vertical is true");
+        }
+        if (!std::isfinite(tof_lever_z_) || !std::isfinite(tof_delay_ms_) ||
+            tof_delay_ms_ < 0.0 || !std::isfinite(vertical_kz_) ||
+            !std::isfinite(vertical_kv_) || vertical_kz_ < 0.0 ||
+            vertical_kv_ < 0.0) {
+            throw std::runtime_error(
+                "ToF vertical parameters must be finite and non-negative");
+        }
         if (path_max_poses_ < 2) {
             throw std::runtime_error("path_max_poses must be at least 2");
         }
@@ -202,6 +225,8 @@ public:
             "/flyrat/odometry/path", rclcpp::QoS(1).transient_local());
         status_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticStatus>(
             "/flyrat/odometry/status", 10);
+        velocity_body_pub_ = create_publisher<geometry_msgs::msg::Vector3Stamped>(
+            "/flyrat/velocity_body", 10);
         reset_service_ = create_service<std_srvs::srv::Trigger>(
             "/flyrat/odometry/reset",
             std::bind(&OdometryNode::on_reset, this, std::placeholders::_1,
@@ -233,6 +258,30 @@ public:
                 std::bind(&OdometryNode::on_imu, this, std::placeholders::_1));
         }
 
+        if (enable_tof_vertical_ && !use_imu) {
+            RCLCPP_WARN(get_logger(),
+                "disabling ToF vertical correction: pure stereo world is not gravity aligned");
+            enable_tof_vertical_ = false;
+        }
+        if (enable_tof_vertical_) {
+            estimation::TofHeightConfig height_config;
+            height_config.lever_arm_z = tof_lever_z_;
+            tof_height_config_ = height_config;
+
+            estimation::VerticalCorrectorConfig corrector_config;
+            corrector_config.kz = vertical_kz_;
+            corrector_config.kv = vertical_kv_;
+            vertical_corrector_ =
+                std::make_unique<estimation::VerticalCorrector>(corrector_config);
+
+            tof_sub_ = create_subscription<flyrat_sensors_interfaces::msg::TofFrame>(
+                tof_topic_, rclcpp::SensorDataQoS().keep_last(5),
+                std::bind(&OdometryNode::on_tof, this, std::placeholders::_1));
+            RCLCPP_INFO(get_logger(),
+                "downward ToF %s -> vertical velocity correction (lever_z %.3f m, delay %.1f ms)",
+                tof_topic_.c_str(), tof_lever_z_, tof_delay_ms_);
+        }
+
         Options options;
         options.mode = use_imu ? Mode::kImuStereo : Mode::kStereo;
         options.camera_config_path = camera_config_path_;
@@ -242,7 +291,8 @@ public:
         RCLCPP_INFO(get_logger(), "odometry backend initialized");
         const std::string imu_suffix = use_imu ? ", " + imu_topic_ : "";
         RCLCPP_INFO(get_logger(),
-            "subscribed to %s, %s%s; publishing /flyrat/odometry/{odometry,path,status}",
+            "subscribed to %s, %s%s; publishing /flyrat/odometry/{odometry,path,status} "
+            "and /flyrat/velocity_body",
             left_topic_.c_str(), right_topic_.c_str(), imu_suffix.c_str());
 
         last_status_time_ = std::chrono::duration<double>(
@@ -290,6 +340,21 @@ private:
         cv::Mat right;
         rclcpp::Time stamp;
         double stamp_s = 0.0;
+    };
+
+    struct TofSample {
+        hardware::TofFrame frame;
+        double stamp_s = 0.0;
+    };
+
+    struct VerticalTelemetry {
+        bool velocity_valid = false;
+        bool vertical_valid = false;
+        bool degraded = false;
+        bool tof_valid = false;
+        double tof_age_s = -1.0;
+        double tof_height_m = 0.0;
+        int tof_valid_zones = 0;
     };
 
     void load_extrinsics()
@@ -413,6 +478,63 @@ private:
         imu_cv_.notify_all();
     }
 
+    void on_tof(
+        const flyrat_sensors_interfaces::msg::TofFrame::ConstSharedPtr& msg)
+    {
+        // Only sensor 0 is the downward-facing rangefinder.
+        if (msg->sensor_id != 0) {
+            return;
+        }
+        const double timestamp =
+            rclcpp::Time(msg->header.stamp).seconds() - tof_delay_ms_ / 1000.0;
+        if (!std::isfinite(timestamp)) {
+            return;
+        }
+
+        TofSample sample;
+        sample.stamp_s = timestamp;
+        sample.frame.sensor = msg->sensor_id;
+        sample.frame.resolution = msg->resolution;
+        sample.frame.silicon_temp_degc = msg->temperature_c;
+        for (std::size_t i = 0; i < msg->zones.size(); ++i) {
+            sample.frame.zones[i].distance_mm = msg->zones[i].distance_mm;
+            sample.frame.zones[i].target_status = msg->zones[i].target_status;
+            sample.frame.zones[i].nb_target = msg->zones[i].nb_target;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(tof_mutex_);
+            tof_buffer_.push_back(sample);
+            const double cutoff = timestamp - 2.0;
+            while (!tof_buffer_.empty() &&
+                   (tof_buffer_.front().stamp_s < cutoff ||
+                       tof_buffer_.size() > 256)) {
+                tof_buffer_.pop_front();
+            }
+        }
+        tof_frames_.fetch_add(1);
+    }
+
+    std::optional<TofSample> latest_tof(double stamp_s)
+    {
+        std::lock_guard<std::mutex> lock(tof_mutex_);
+        if (tof_buffer_.empty()) {
+            return std::nullopt;
+        }
+        for (auto it = tof_buffer_.rbegin(); it != tof_buffer_.rend(); ++it) {
+            if (it->stamp_s <= stamp_s) {
+                return *it;
+            }
+        }
+        // A small device/host clock offset can put the newest sample a few
+        // milliseconds ahead of the image stamp. Accept it only within 50 ms.
+        const TofSample& newest = tof_buffer_.back();
+        if (newest.stamp_s - stamp_s <= 0.05) {
+            return newest;
+        }
+        return std::nullopt;
+    }
+
     void on_stereo(const Image::ConstSharedPtr& left_msg,
         const Image::ConstSharedPtr& right_msg)
     {
@@ -533,6 +655,32 @@ private:
             return;
         }
 
+        std::optional<estimation::VerticalOutput> vertical;
+        estimation::TofHeightSample tof_height;
+        bool have_tof = false;
+        if (enable_tof_vertical_ && vertical_corrector_ && result.pose.valid &&
+            result.velocity.valid) {
+            const Eigen::Isometry3d world_body = to_world_body(result);
+            const Eigen::Quaterniond body_to_world(world_body.linear());
+
+            if (const auto sample = latest_tof(frame.stamp_s)) {
+                tof_height = estimation::extract_downward_height(
+                    sample->frame, body_to_world, sample->stamp_s,
+                    tof_height_config_);
+                have_tof = true;
+            }
+
+            estimation::VerticalInput input;
+            input.stamp_s = frame.stamp_s;
+            input.z = world_body.translation().z();
+            input.vz = result.velocity.world.z();
+            input.vio_valid = result.velocity.valid;
+            input.tof = tof_height;
+            vertical = vertical_corrector_->update(input);
+        }
+        update_vertical_telemetry(result.velocity.valid, vertical, tof_height,
+            have_tof);
+
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
             // A reset may have happened while track() was running; drop this
@@ -566,7 +714,7 @@ private:
         processed_frames_.fetch_add(1);
 
         if (result.pose.valid) {
-            publish_pose(result, frame.stamp);
+            publish_pose(result, frame.stamp, vertical);
             publish_path_if_due();
         }
     }
@@ -596,7 +744,27 @@ private:
         return world_body;
     }
 
-    void publish_pose(const Result& result, const rclcpp::Time& stamp)
+    void update_vertical_telemetry(bool velocity_valid,
+        const std::optional<estimation::VerticalOutput>& vertical,
+        const estimation::TofHeightSample& tof_height, bool have_tof)
+    {
+        VerticalTelemetry telemetry;
+        telemetry.velocity_valid = velocity_valid;
+        telemetry.vertical_valid = velocity_valid && vertical &&
+            vertical->vertical_valid;
+        telemetry.degraded = !vertical || vertical->degraded;
+        telemetry.tof_valid = have_tof && tof_height.valid;
+        telemetry.tof_height_m = have_tof ? tof_height.height_m : 0.0;
+        telemetry.tof_valid_zones = have_tof ? tof_height.valid_zones : 0;
+        if (vertical && std::isfinite(vertical->tof_age_s)) {
+            telemetry.tof_age_s = vertical->tof_age_s;
+        }
+        std::lock_guard<std::mutex> lock(vertical_mutex_);
+        vertical_telemetry_ = telemetry;
+    }
+
+    void publish_pose(const Result& result, const rclcpp::Time& stamp,
+        const std::optional<estimation::VerticalOutput>& vertical)
     {
         const Eigen::Isometry3d world_body = to_world_body(result);
         const Eigen::Vector3d& position = world_body.translation();
@@ -617,7 +785,33 @@ private:
         odometry.pose.pose.orientation.y = orientation.y();
         odometry.pose.pose.orientation.z = orientation.z();
         odometry.pose.pose.orientation.w = orientation.w();
+
+        const bool velocity_valid = result.velocity.valid &&
+            result.velocity.world.allFinite();
+        Eigen::Vector3d body_velocity = Eigen::Vector3d::Zero();
+        if (velocity_valid) {
+            Eigen::Vector3d world_velocity = result.velocity.world;
+            if (vertical) {
+                world_velocity.z() = vertical->vz;
+            }
+            body_velocity = orientation.conjugate() * world_velocity;
+            if (body_velocity.allFinite()) {
+                odometry.twist.twist.linear.x = body_velocity.x();
+                odometry.twist.twist.linear.y = body_velocity.y();
+                odometry.twist.twist.linear.z = body_velocity.z();
+            }
+        }
         odom_pub_->publish(odometry);
+
+        if (velocity_valid && body_velocity.allFinite()) {
+            geometry_msgs::msg::Vector3Stamped velocity;
+            velocity.header.stamp = stamp;
+            velocity.header.frame_id = body_frame_;
+            velocity.vector.x = body_velocity.x();
+            velocity.vector.y = body_velocity.y();
+            velocity.vector.z = body_velocity.z();
+            velocity_body_pub_->publish(velocity);
+        }
 
         geometry_msgs::msg::TransformStamped transform;
         transform.header.stamp = stamp;
@@ -683,6 +877,18 @@ private:
             {
                 std::lock_guard<std::mutex> lock(queue_mutex_);
                 pending_.reset();
+            }
+            if (vertical_corrector_) {
+                {
+                    std::lock_guard<std::mutex> lock(tof_mutex_);
+                    tof_buffer_.clear();
+                }
+                vertical_corrector_->reset();
+                {
+                    std::lock_guard<std::mutex> lock(vertical_mutex_);
+                    vertical_telemetry_ = VerticalTelemetry {};
+                }
+                tof_frames_.store(0);
             }
             state_.store(State::kNotInitialized);
             reset_count_.fetch_add(1);
@@ -757,6 +963,34 @@ private:
         status.values.push_back(value("imu_age_s", std::to_string(imu_age)));
         status.values.push_back(value("last_imu_stamp_s", std::to_string(last_imu)));
 
+        VerticalTelemetry vertical;
+        {
+            std::lock_guard<std::mutex> lock(vertical_mutex_);
+            vertical = vertical_telemetry_;
+        }
+        status.values.push_back(
+            value("velocity_valid", vertical.velocity_valid ? "true" : "false"));
+        status.values.push_back(
+            value("vertical_valid", vertical.vertical_valid ? "true" : "false"));
+        status.values.push_back(
+            value("vertical_degraded", vertical.degraded ? "true" : "false"));
+        status.values.push_back(
+            value("tof_valid", vertical.tof_valid ? "true" : "false"));
+        status.values.push_back(
+            value("tof_age_s", std::to_string(vertical.tof_age_s)));
+        status.values.push_back(
+            value("tof_height_m", std::to_string(vertical.tof_height_m)));
+        status.values.push_back(
+            value("tof_valid_zones", std::to_string(vertical.tof_valid_zones)));
+        status.values.push_back(
+            value("tof_frames", std::to_string(tof_frames_.load())));
+        if (enable_tof_vertical_ && vertical.velocity_valid &&
+            !vertical.vertical_valid && vertical.tof_age_s > 2.0) {
+            status.level = std::max<uint8_t>(status.level,
+                diagnostic_msgs::msg::DiagnosticStatus::WARN);
+            status.message += "; vertical ToF is stale";
+        }
+
         status_pub_->publish(status);
     }
 
@@ -793,11 +1027,22 @@ private:
     double status_period_ = 1.0;
     std::string trajectory_path_;
 
+    std::string tof_topic_;
+    bool enable_tof_vertical_ = false;
+    double tof_lever_z_ = 0.0;
+    double tof_delay_ms_ = 0.0;
+    double vertical_kz_ = 0.25;
+    double vertical_kv_ = 0.8;
+    estimation::TofHeightConfig tof_height_config_;
+    std::unique_ptr<estimation::VerticalCorrector> vertical_corrector_;
+
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_pub_;
+    rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr velocity_body_pub_;
     rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_service_;
     rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
+    rclcpp::Subscription<flyrat_sensors_interfaces::msg::TofFrame>::SharedPtr tof_sub_;
     message_filters::Subscriber<Image> left_sub_;
     message_filters::Subscriber<Image> right_sub_;
     std::unique_ptr<message_filters::Synchronizer<StereoPolicy>> sync_;
@@ -832,6 +1077,12 @@ private:
     std::atomic<std::uint64_t> dropped_frames_ { 0 };
     std::atomic<std::uint64_t> failed_frames_ { 0 };
     std::atomic<std::uint64_t> reset_count_ { 0 };
+    std::atomic<std::uint64_t> tof_frames_ { 0 };
+
+    std::mutex tof_mutex_;
+    std::deque<TofSample> tof_buffer_;
+    std::mutex vertical_mutex_;
+    VerticalTelemetry vertical_telemetry_;
 
     double last_status_time_ = std::chrono::duration<double>(
         std::chrono::steady_clock::now().time_since_epoch())

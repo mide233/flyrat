@@ -182,6 +182,10 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   输出逐帧 `vio_z/vio_vz/tof_h/fused_z/fused_vz/error/tof_age/valid`。
 - ToF 失效策略：200 ms 内保持修正并降级，2 s 后 `vertical_valid=0`，
   z/vz 退回原始 VIO；VIO 重定位时重置修正器。
+- `flyrat_play` 传感器转发链路中的 `odometry_node` 也订阅
+  `/flyrat/sensors/tof_0`，发布 `/flyrat/velocity_body` 并填充
+  `odometry.twist`；ToF 参数可通过 `config/odometry.yaml` 或 launch 覆盖。
+  2026-11-13 实机验收通过。
 - 设计、公式和验收标准见 [`estimation/velocity.md`](../estimation/velocity.md)。
 - 已完成 host/ARM 编译与 12 项单测；2026-11-13 实机静态/升降数据已验收：
   - `static_75cm`（60 s，静止）：`vertical_valid` 99.2%，`fused_z` 漂移
@@ -302,5 +306,6 @@ c565858 refactor(odometry): decode MJPEG through Rockchip MPP directly
 5. 在 `flyrat_pilot` 中加入飞控主逻辑、失效保护、链路健康状态和位置控制（未开始）。
 6. 实现跟踪失败后的自动重初始化，减少对 `SIGUSR1` 人工干预的依赖（未开始）。
 7. 将里程计参数 YAML 化，并补充录制 bag 的自动校验与回放回归测试（未开始）。
-8. 下视 ToF 辅助 VIO 的垂直速度观测：代码与 ROS 发布已完成，待抬起飞机录 bag 做静态漂移、0.3–3.0 m 升降、±20° 倾斜和 ToF 遮挡验收。
+8. 下视 ToF 辅助 VIO 的垂直速度观测：代码、ROS 发布与 `flyrat_play`
+   转发链路已完成并实机验收；倾斜、遮挡和长时间漂移测试仍可按需补做。
 9. 根据暗光拖影和带宽测试结果，评估更高采集帧率、分辨率或硬件编码方案（未开始，按需）。
