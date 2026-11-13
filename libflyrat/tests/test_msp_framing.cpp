@@ -160,6 +160,21 @@ void test_parsers()
         "raw rc zero count");
     check(!flyrat::detail::parse_raw_rc(raw_rc_payload(1, 17, 0, 0, 0), raw_rc),
         "raw rc count too large");
+
+    const std::vector<std::uint8_t> baro_payload {
+        0x57, 0x94, 0x01, 0x00, // 103,511 Pa
+        0x11, 0x09, // 23.21 degC
+        0x80, 0x1A, 0x06, 0x00, // 400,000 us
+    };
+    flyrat::RawBaroFrame baro;
+    check(flyrat::detail::parse_raw_baro(baro_payload, baro), "raw baro parse");
+    check(baro.pressure_pa == 103511, "raw baro pressure");
+    check(baro.temperature_centi_c == 2321, "raw baro temperature");
+    check(baro.sample_time_us == 400000, "raw baro sample time");
+    check(!flyrat::detail::parse_raw_baro(
+              std::vector<std::uint8_t>(baro_payload.begin(), baro_payload.end() - 1),
+              baro),
+        "raw baro short payload");
 }
 
 } // namespace

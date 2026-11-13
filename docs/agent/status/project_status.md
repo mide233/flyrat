@@ -188,6 +188,7 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 | 机载端到端延迟 | 约 70–100 ms | 采集到主机接收；设备时钟快 55–64 ms，`ros2 topic delay` 需校正 |
 | 机载二进制 | 约 11 MB | 静态 OpenCV/glog/yaml-cpp，只依赖 libc/libm |
 | 里程计后端 | SchurVINS | 旧标定下实机 28 s bag：0.35 m 升降，结束水平漂移约 1.4 cm |
+| 机载 sensor bag（P0） | 11.3 s：253 相机 / 2257 IMU / 2541 ToF / 114 气压 / 236 位姿 | `FLYRATB2`，4 颗 ToF 约 57 Hz，0 丢弃 |
 
 优化前基线和分阶段数据见 `docs/agent/odometry/performance.md`。
 
@@ -208,7 +209,8 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - `flyrat_pilot` 飞控主逻辑（MSP 指令、失效保护、位置控制）：**未开始**。
 - 跟踪失败后的自动重初始化：**未开始**。
 - 里程计参数 YAML 化、bag 自动校验与回放回归：**未开始**。
-- ToF 融合进状态估计/里程计：**计划中，未开始**。
+- ToF 融合进状态估计/里程计：**进行中，P0 数据链路已实现**（`FLYRATB2` 记录
+  ToF/气压/VIO 位姿，MSP 244 原始气压，四颗 ToF 接入 pilot）；ESKF 与离线回放未开始。
 
 以下为其他已知限制：
 
@@ -275,5 +277,5 @@ c565858 refactor(odometry): decode MJPEG through Rockchip MPP directly
 5. 在 `flyrat_pilot` 中加入飞控主逻辑、失效保护、链路健康状态和位置控制（未开始）。
 6. 实现跟踪失败后的自动重初始化，减少对 `SIGUSR1` 人工干预的依赖（未开始）。
 7. 将里程计参数 YAML 化，并补充录制 bag 的自动校验与回放回归测试（未开始）。
-8. 将 ToF 融合进状态估计/里程计，并统一 ToF、双目、IMU 的时间戳策略（计划中，未开始）。
+8. 将 ToF 融合进状态估计/里程计：P0 数据采集与标定（进行中），随后 P1 垂直通道、P2 三维 ESKF；统一 ToF、双目、IMU、气压的时间戳策略。
 9. 根据暗光拖影和带宽测试结果，评估更高采集帧率、分辨率或硬件编码方案（未开始，按需）。

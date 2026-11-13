@@ -42,6 +42,7 @@
 #include "flyrat/hardware/mpp_jpeg_decoder.hpp"
 #include "flyrat/hardware/serial_transport.hpp"
 #include "flyrat/hardware/stereo_jpeg_source.hpp"
+#include "flyrat/hardware/tof.hpp"
 #include "flyrat/msp_interact.hpp"
 #include "flyrat/odometry/odometry.hpp"
 
@@ -77,6 +78,10 @@ struct Options {
     std::string msp_device = "/dev/ttyS3";
     int msp_baud = 921600;
     int msp_raw_rc_hz = 50;
+    int msp_baro_hz = 10;
+    bool tof = false;
+    std::string tof_i2c = "/dev/i2c-2";
+    int tof_hz = 60;
     std::string camera_device = "/dev/video10";
     int width = 1280;
     int height = 480;
@@ -106,6 +111,11 @@ void printUsage(const char* program)
         << "  --msp-device DEV       flight controller serial device\n"
         << "  --msp-baud BAUD        MSP baud rate (default 921600)\n"
         << "  --msp-raw-rc-hz HZ     pre-override RC poll rate (default 50, 0 off)\n"
+        << "  --msp-baro-hz HZ       raw barometer poll rate (default 10, 0 off)\n"
+        << "  --tof                  record the four VL53L5CX sensors (owns i2c-2;\n"
+        << "                         stop flyrat_sensor_forwarder first)\n"
+        << "  --tof-i2c DEV          ToF I2C device (default /dev/i2c-2)\n"
+        << "  --tof-hz HZ            ToF ranging rate, 4x4 only (default 60)\n"
         << "  --camera-device DEV    V4L2 MJPEG device (default /dev/video10)\n"
         << "  --width N              side-by-side width (default 1280)\n"
         << "  --height N             image height (default 480)\n"
@@ -149,6 +159,14 @@ Options parseOptions(int argc, char** argv)
             options.msp_baud = std::stoi(value("--msp-baud"));
         } else if (arg == "--msp-raw-rc-hz") {
             options.msp_raw_rc_hz = std::stoi(value("--msp-raw-rc-hz"));
+        } else if (arg == "--msp-baro-hz") {
+            options.msp_baro_hz = std::stoi(value("--msp-baro-hz"));
+        } else if (arg == "--tof") {
+            options.tof = true;
+        } else if (arg == "--tof-i2c") {
+            options.tof_i2c = value("--tof-i2c");
+        } else if (arg == "--tof-hz") {
+            options.tof_hz = std::stoi(value("--tof-hz"));
         } else if (arg == "--camera-device") {
             options.camera_device = value("--camera-device");
         } else if (arg == "--width") {
@@ -203,6 +221,15 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.msp_raw_rc_hz < 0 || options.msp_raw_rc_hz > 100) {
         throw std::runtime_error("msp raw RC rate must be between 0 and 100 Hz");
+    }
+    if (options.msp_baro_hz < 0 || options.msp_baro_hz > 50) {
+        throw std::runtime_error("msp barometer rate must be between 0 and 50 Hz");
+    }
+    if (options.tof_i2c.empty()) {
+        throw std::runtime_error("--tof-i2c requires a device path");
+    }
+    if (options.tof_hz < 1 || options.tof_hz > 60) {
+        throw std::runtime_error("ToF rate must be between 1 and 60 Hz at 4x4");
     }
     if (!options.record_dir.empty() && !options.replay_dir.empty()) {
         throw std::runtime_error("--record and --replay are mutually exclusive");
@@ -600,6 +627,29 @@ int main(int argc, char** argv)
         }
         const bool replaying = !options.replay_dir.empty();
 
+        std::atomic<std::uint64_t> tof_frames { 0 };
+        std::unique_ptr<flyrat::hardware::TofArray> tof;
+        if (!replaying && options.tof) {
+            flyrat::hardware::TofConfig tof_config;
+            tof_config.i2c_device = options.tof_i2c;
+            tof_config.ranging_hz = options.tof_hz;
+            tof = std::make_unique<flyrat::hardware::TofArray>(tof_config);
+            tof->set_callback([&](const flyrat::hardware::TofFrame& frame) {
+                ++tof_frames;
+                if (bag) {
+                    bag->writeTof(clock.toEpoch(frame.stamp), frame);
+                }
+            });
+            const auto tof_start = Clock::now();
+            std::cerr << "flyrat_pilot: initialising four ToF sensors on "
+                      << options.tof_i2c << " (up to ~10 s)\n";
+            tof->start();
+            const double tof_init_s = std::chrono::duration<double>(
+                Clock::now() - tof_start)
+                                          .count();
+            std::cerr << "flyrat_pilot: ToF ready in " << tof_init_s << " s\n";
+        }
+
         std::unique_ptr<flyrat::MspInteract> msp;
         if (!replaying) {
             flyrat::MspConfig msp_config;
@@ -613,6 +663,7 @@ int main(int argc, char** argv)
             msp_config.poll.gps_hz = 0;
             msp_config.poll.debug_hz = 0;
             msp_config.poll.raw_rc_hz = options.msp_raw_rc_hz;
+            msp_config.poll.raw_baro_hz = options.msp_baro_hz;
 
             msp = std::make_unique<flyrat::MspInteract>(msp_config,
                 std::make_unique<flyrat::hardware::SerialTransport>(
@@ -649,6 +700,27 @@ int main(int argc, char** argv)
                               << value.raw[1] << "/" << value.raw[2] << "/" << value.raw[3]
                               << " actual=" << value.actual[0] << "/" << value.actual[1]
                               << "/" << value.actual[2] << "/" << value.actual[3] << "\n";
+                });
+            auto last_baro_log = Clock::now();
+            msp->set_raw_baro_callback(
+                [&](const flyrat::Sample<flyrat::RawBaroFrame>& sample) {
+                    const auto& value = sample.value;
+                    if (value.pressure_pa == 0) {
+                        return;
+                    }
+                    const double stamp_s = clock.toEpoch(sample.stamp);
+                    if (bag) {
+                        bag->writeBaro(stamp_s, value.pressure_pa,
+                            value.temperature_centi_c, value.sample_time_us);
+                    }
+                    const auto now = Clock::now();
+                    if (now - last_baro_log < std::chrono::seconds(1)) {
+                        return;
+                    }
+                    last_baro_log = now;
+                    std::cerr << "msp raw baro: " << value.pressure_pa / 100.0
+                              << " hPa temp=" << value.temperature_centi_c / 100.0
+                              << "C fc_t=" << value.sample_time_us << "us\n";
                 });
             msp->set_link_callback([](bool connected, const std::string& why) {
                 std::cerr << "msp: " << (connected ? "connected" : "disconnected")
@@ -994,6 +1066,10 @@ int main(int argc, char** argv)
                 payload.valid = 1;
                 last_pose_s = result.timestamp;
                 ++published;
+                if (bag) {
+                    bag->writePose(result.timestamp, T_world_body.block<3, 1>(0, 3),
+                        orientation, true, stateCode(result.state));
+                }
             } else {
                 ++invalid;
             }
@@ -1046,6 +1122,7 @@ int main(int argc, char** argv)
                           << " invalid=" << invalid
                           << " skipped=" << skipped
                           << " imu=" << imu_buffer.size()
+                          << " tof=" << tof_frames.load()
                           << " camera_drops=" << decode_errors.load()
                           << " decode_fallbacks=" << decode_fallbacks.load()
                           << " cam_frames=" << source_frames
@@ -1076,15 +1153,25 @@ int main(int argc, char** argv)
             }
         }
 
+        // The main loop can end on --max-frames or an internal error, not only
+        // on SIGINT. Tell the camera thread to leave before joining it.
+        g_stop = true;
+
         // Stop recording before the camera/MPP teardown: the IMU callback keeps
         // running until MSP stops, and a slow teardown would otherwise append
         // tens of seconds of IMU-only data to a bag that already covered the
         // final image frame.
+        if (tof) {
+            tof->stop();
+        }
         if (bag) {
             const auto stats = bag->close();
             std::cerr << "flyrat_pilot: bag " << bag->path()
                       << " frames=" << stats.frames
                       << " imu=" << stats.imu_samples
+                      << " tof=" << stats.tof_frames
+                      << " baro=" << stats.baro_samples
+                      << " poses=" << stats.poses
                       << " dropped=" << stats.dropped
                       << " bytes=" << stats.bytes << "\n";
         }

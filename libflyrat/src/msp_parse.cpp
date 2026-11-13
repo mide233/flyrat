@@ -235,6 +235,18 @@ bool parse_altitude(const std::vector<std::uint8_t>& payload, AltitudeFrame& out
     return true;
 }
 
+bool parse_raw_baro(const std::vector<std::uint8_t>& payload, RawBaroFrame& out)
+{
+    // Layout: uint32 pressure_pa, int16 temperature (0.01 degC), uint32
+    // sample_time_us. Firmware without a barometer sends three zero fields.
+    if (payload.size() != 10U) {
+        return false;
+    }
+    return read_u32(payload, 0, out.pressure_pa)
+        && read_i16(payload, 4, out.temperature_centi_c)
+        && read_u32(payload, 6, out.sample_time_us);
+}
+
 bool parse_debug(const std::vector<std::uint8_t>& payload, DebugFrame& out)
 {
     if (payload.size() < 16U) {

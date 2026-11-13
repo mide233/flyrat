@@ -42,6 +42,7 @@ enum EventKey {
     kGpsKey = 8,
     kDebugKey = 9,
     kRawRcKey = 10,
+    kRawBaroKey = 11,
 };
 
 int elapsed_ms(Clock::time_point from, Clock::time_point to)
@@ -101,6 +102,7 @@ struct MspInteract::Impl {
     std::optional<Sample<ImuSample>> imu_sample;
     std::optional<Sample<StatusFrame>> status_sample;
     std::optional<Sample<AltitudeFrame>> altitude_sample;
+    std::optional<Sample<RawBaroFrame>> raw_baro_sample;
     std::optional<Sample<RcFrame>> rc_sample;
     std::optional<Sample<RawRcFrame>> raw_rc_sample;
     std::optional<Sample<MotorFrame>> motor_sample;
@@ -114,6 +116,7 @@ struct MspInteract::Impl {
     std::function<void(const Sample<ImuSample>&)> imu_cb;
     std::function<void(const Sample<StatusFrame>&)> status_cb;
     std::function<void(const Sample<AltitudeFrame>&)> altitude_cb;
+    std::function<void(const Sample<RawBaroFrame>&)> raw_baro_cb;
     std::function<void(const Sample<RcFrame>&)> rc_cb;
     std::function<void(const Sample<RawRcFrame>&)> raw_rc_cb;
     std::function<void(const Sample<MotorFrame>&)> motor_cb;
@@ -173,6 +176,7 @@ struct MspInteract::Impl {
         add(MspCommand::kAltitude, config.poll.altitude_hz);
         add(MspCommand::kRc, config.poll.rc_hz);
         add(MspCommand::kRawRcOriginal, config.poll.raw_rc_hz);
+        add(MspCommand::kRawBaro, config.poll.raw_baro_hz);
         add(MspCommand::kAnalog, config.poll.analog_hz);
         add(MspCommand::kMotor, config.poll.motor_hz);
         add(MspCommand::kRawGps, config.poll.gps_hz);
@@ -698,6 +702,15 @@ struct MspInteract::Impl {
             }
             break;
         }
+        case MspCommand::kRawBaro: {
+            RawBaroFrame value;
+            if (detail::parse_raw_baro(frame.payload, value)) {
+                store(raw_baro_sample, value, now, raw_baro_cb, kRawBaroKey);
+            } else {
+                mark_malformed();
+            }
+            break;
+        }
         case MspCommand::kMotor: {
             MotorFrame value;
             if (detail::parse_motor(frame.payload, value)) {
@@ -1015,6 +1028,13 @@ void MspInteract::set_altitude_callback(std::function<void(const Sample<Altitude
     impl_->altitude_cb = std::move(cb);
 }
 
+void MspInteract::set_raw_baro_callback(
+    std::function<void(const Sample<RawBaroFrame>&)> cb)
+{
+    std::lock_guard<std::mutex> lock(impl_->callback_mu);
+    impl_->raw_baro_cb = std::move(cb);
+}
+
 void MspInteract::set_rc_callback(std::function<void(const Sample<RcFrame>&)> cb)
 {
     std::lock_guard<std::mutex> lock(impl_->callback_mu);
@@ -1075,6 +1095,11 @@ std::optional<Sample<StatusFrame>> MspInteract::status() const
 std::optional<Sample<AltitudeFrame>> MspInteract::altitude() const
 {
     return impl_->snapshot(impl_->altitude_sample);
+}
+
+std::optional<Sample<RawBaroFrame>> MspInteract::rawBaro() const
+{
+    return impl_->snapshot(impl_->raw_baro_sample);
 }
 
 std::optional<Sample<RcFrame>> MspInteract::rc() const

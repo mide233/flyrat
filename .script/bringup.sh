@@ -61,8 +61,11 @@ Options:
   decode:=mpp|cpu     MJPEG decoder (default: mpp, falls back to cpu if MPP fails)
   trace:=DIR          Enable per-stage CSV tracing on the device. On exit the
                       directory is pulled to <repo>/trace/<name>.
-  record:=DIR         Record camera JPEG + IMU to <DIR>/sensor_bag.bin.
+  record:=DIR         Record camera JPEG + IMU + ToF + baro + poses to
+                      <DIR>/sensor_bag.bin.
   replay:=DIR         Replay a recorded bag; skips camera and MSP.
+  tof:=true           Start the four ToF sensors and record them (owns i2c-2).
+  msp_baro_hz:=N      Raw barometer poll rate (default: 10, 0 disables).
   slam_cpu:=N         Ignored: parallel stereo reprojection needs more than one
                       core, and std::async workers inherit the SLAM affinity.
 
@@ -360,6 +363,8 @@ run_slam() {
     TRACE=""
     RECORD=""
     REPLAY=""
+    TOF=0
+    MSP_BARO_HZ=10
     STAMP_SOURCE=device
     TIME_OFFSET=0.0
     TRAJECTORY="/tmp/flyrat_pilot.tum"
@@ -379,6 +384,9 @@ run_slam() {
             trace:=*) TRACE="${arg#trace:=}" ;;
             record:=*) RECORD="${arg#record:=}" ;;
             replay:=*) REPLAY="${arg#replay:=}" ;;
+            tof:=true|tof:=1) TOF=1 ;;
+            tof:=*) TOF=0 ;;
+            msp_baro_hz:=*) MSP_BARO_HZ="${arg#msp_baro_hz:=}" ;;
             stamp_source:=*) STAMP_SOURCE="${arg#stamp_source:=}" ;;
             time_offset:=*) TIME_OFFSET="${arg#time_offset:=}" ;;
             trajectory:=*) TRAJECTORY="${arg#trajectory:=}" ;;
@@ -399,6 +407,10 @@ run_slam() {
     case "${DECODE}" in
         cpu|mpp) ;;
         *) echo "error: decode must be 'cpu' or 'mpp'" >&2; exit 2 ;;
+    esac
+
+    case "${MSP_BARO_HZ}" in
+        ''|*[!0-9]*) echo "error: msp_baro_hz must be a non-negative integer" >&2; exit 2 ;;
     esac
 
     if [ "${SLAM_CPU_SET}" -eq 1 ] && [ "${SLAM_CPU}" != "-1" ]; then
@@ -499,7 +511,11 @@ run_slam() {
         --slam-cpu "${SLAM_CPU}"
         --decode "${DECODE}"
         --trajectory "${TRAJECTORY}"
+        --msp-baro-hz "${MSP_BARO_HZ}"
     )
+    if [ "${TOF}" -eq 1 ]; then
+        DEVICE_ARGS+=(--tof)
+    fi
     if [ -n "${TRACE}" ]; then
         DEVICE_ARGS+=(--trace "${TRACE}")
     fi
