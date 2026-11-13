@@ -68,6 +68,19 @@ Options:
   tof_lever_z:=M      ToF z offset from IMU, down negative (default: 0).
   tof_delay_ms:=MS    ToF timestamp delay compensation (default: 0).
   velocity_log:=PATH  Write the per-frame VIO/ToF velocity CSV on the device.
+  control:=true       Enable VIO/ToF velocity hold (default: off).
+  control_stage:=MODE alt, forward, or full (default: alt).
+  hover_throttle:=X   Hover throttle 0..1 (default: 0.5).
+  max_speed:=MPS      Horizontal speed limit (default: 1.0).
+  max_climb:=MPS      Vertical speed limit (default: 0.8).
+  max_tilt:=DEG       Tilt limit (default: 20).
+  min_height:=M       Minimum ToF height (default: 0.2).
+  pitch_sign:=S       Pitch output sign, +1 or -1 (default: +1).
+  roll_sign:=S        Roll output sign, +1 or -1 (default: +1).
+  control_log:=PATH   Write the control CSV on the device and pull it back.
+  control_rate:=HZ    Control loop rate (default: 50).
+  control_dry_run:=true  Compute control but do not send MSP RC.
+  control_ignore_armed:=true  Bench only: ignore the MSP armed flag.
 
 EOF
 }
@@ -365,6 +378,19 @@ run_slam() {
     TOF_LEVER_Z=0.0
     TOF_DELAY_MS=0.0
     VELOCITY_LOG=""
+    CONTROL=0
+    CONTROL_STAGE=alt
+    HOVER_THROTTLE=0.5
+    CONTROL_MAX_SPEED=1.0
+    CONTROL_MAX_CLIMB=0.8
+    CONTROL_MAX_TILT=20.0
+    CONTROL_MIN_HEIGHT=0.2
+    CONTROL_PITCH_SIGN=1.0
+    CONTROL_ROLL_SIGN=1.0
+    CONTROL_LOG=""
+    CONTROL_RATE=50
+    CONTROL_DRY_RUN=0
+    CONTROL_IGNORE_ARMED=0
     STAMP_SOURCE=device
     TIME_OFFSET=0.0
     TRAJECTORY="/tmp/flyrat_pilot.tum"
@@ -388,6 +414,22 @@ run_slam() {
             tof_lever_z:=*) TOF_LEVER_Z="${arg#tof_lever_z:=}" ;;
             tof_delay_ms:=*) TOF_DELAY_MS="${arg#tof_delay_ms:=}" ;;
             velocity_log:=*) VELOCITY_LOG="${arg#velocity_log:=}" ;;
+            control:=true|control:=1) CONTROL=1 ;;
+            control:=*) CONTROL=0 ;;
+            control_stage:=*) CONTROL_STAGE="${arg#control_stage:=}" ;;
+            hover_throttle:=*) HOVER_THROTTLE="${arg#hover_throttle:=}" ;;
+            max_speed:=*) CONTROL_MAX_SPEED="${arg#max_speed:=}" ;;
+            max_climb:=*) CONTROL_MAX_CLIMB="${arg#max_climb:=}" ;;
+            max_tilt:=*) CONTROL_MAX_TILT="${arg#max_tilt:=}" ;;
+            min_height:=*) CONTROL_MIN_HEIGHT="${arg#min_height:=}" ;;
+            pitch_sign:=*) CONTROL_PITCH_SIGN="${arg#pitch_sign:=}" ;;
+            roll_sign:=*) CONTROL_ROLL_SIGN="${arg#roll_sign:=}" ;;
+            control_log:=*) CONTROL_LOG="${arg#control_log:=}" ;;
+            control_rate:=*) CONTROL_RATE="${arg#control_rate:=}" ;;
+            control_dry_run:=true|control_dry_run:=1) CONTROL_DRY_RUN=1 ;;
+            control_dry_run:=*) CONTROL_DRY_RUN=0 ;;
+            control_ignore_armed:=true|control_ignore_armed:=1) CONTROL_IGNORE_ARMED=1 ;;
+            control_ignore_armed:=*) CONTROL_IGNORE_ARMED=0 ;;
             stamp_source:=*) STAMP_SOURCE="${arg#stamp_source:=}" ;;
             time_offset:=*) TIME_OFFSET="${arg#time_offset:=}" ;;
             trajectory:=*) TRAJECTORY="${arg#trajectory:=}" ;;
@@ -404,6 +446,10 @@ run_slam() {
         echo "error: record:= and replay:= are mutually exclusive" >&2
         exit 2
     fi
+    if [ "${CONTROL}" -eq 1 ] && [ -n "${REPLAY}" ]; then
+        echo "error: control:=true is only supported with live camera/MSP" >&2
+        exit 2
+    fi
 
     case "${DECODE}" in
         cpu|mpp) ;;
@@ -418,6 +464,20 @@ run_slam() {
         ""|*[!0-9eE+.-]*)
             echo "error: tof_lever_z/tof_delay_ms must be numbers" >&2; exit 2 ;;
     esac
+
+    case "${CONTROL_STAGE}" in
+        alt|forward|full) ;;
+        *) echo "error: control_stage must be alt, forward, or full" >&2; exit 2 ;;
+    esac
+    for control_number in "${HOVER_THROTTLE}" "${CONTROL_MAX_SPEED}" \
+        "${CONTROL_MAX_CLIMB}" "${CONTROL_MAX_TILT}" "${CONTROL_MIN_HEIGHT}" \
+        "${CONTROL_PITCH_SIGN}" "${CONTROL_ROLL_SIGN}" "${CONTROL_RATE}"; do
+        case "${control_number}" in
+            ""|*[!0-9eE+.-]*)
+                echo "error: control numeric options must be numbers" >&2
+                exit 2 ;;
+        esac
+    done
 
     if [ ! -f "${ROS_SETUP}" ]; then
         echo "error: ROS 2 ${ROS_DISTRO} not found: ${ROS_SETUP}" >&2
@@ -478,6 +538,13 @@ run_slam() {
                 echo "[bringup] trace saved to ${REPO_ROOT}/trace/$(basename "${TRACE}")"
             fi
         fi
+        if [ -n "${CONTROL_LOG}" ] \
+            && "${ADB[@]}" shell "test -f ${CONTROL_LOG}" >/dev/null 2>&1; then
+            mkdir -p "${REPO_ROOT}/control"
+            if "${ADB[@]}" pull "${CONTROL_LOG}" "${REPO_ROOT}/control/" >/dev/null 2>&1; then
+                echo "[bringup] control log saved to ${REPO_ROOT}/control/$(basename "${CONTROL_LOG}")"
+            fi
+        fi
         "${ADB[@]}" forward --remove "tcp:${LOCAL_PORT}" >/dev/null 2>&1 || true
     }
     install_cleanup_trap cleanup_slam
@@ -515,6 +582,29 @@ run_slam() {
     fi
     if [ -n "${VELOCITY_LOG}" ]; then
         DEVICE_ARGS+=(--velocity-log "${VELOCITY_LOG}")
+    fi
+    if [ "${CONTROL}" -eq 1 ]; then
+        DEVICE_ARGS+=(--control --control-stage "${CONTROL_STAGE}"
+            --hover-throttle "${HOVER_THROTTLE}"
+            --max-speed "${CONTROL_MAX_SPEED}"
+            --max-climb "${CONTROL_MAX_CLIMB}"
+            --max-tilt "${CONTROL_MAX_TILT}"
+            --min-height "${CONTROL_MIN_HEIGHT}"
+            --pitch-sign "${CONTROL_PITCH_SIGN}"
+            --roll-sign "${CONTROL_ROLL_SIGN}"
+            --control-rate "${CONTROL_RATE}")
+        if [ -n "${CONTROL_LOG}" ]; then
+            DEVICE_ARGS+=(--control-log "${CONTROL_LOG}")
+        fi
+        if [ "${CONTROL_DRY_RUN}" -eq 1 ]; then
+            DEVICE_ARGS+=(--control-dry-run)
+        fi
+        if [ "${CONTROL_IGNORE_ARMED}" -eq 1 ]; then
+            DEVICE_ARGS+=(--control-ignore-armed)
+        fi
+        if [ "${TOF}" -ne 1 ]; then
+            echo "[bringup] warning: control without tof:=true; altitude hold will use VIO vertical velocity" >&2
+        fi
     fi
     if [ -n "${TRACE}" ]; then
         DEVICE_ARGS+=(--trace "${TRACE}")

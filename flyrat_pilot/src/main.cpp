@@ -13,6 +13,7 @@
 #include <sys/resource.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -37,6 +38,7 @@
 #include <Eigen/Geometry>
 
 #include "benchmark_monitor.hpp"
+#include "control/velocity_controller.hpp"
 #include "flyrat/hardware/mpp_jpeg_decoder.hpp"
 #include "flyrat/hardware/serial_transport.hpp"
 #include "flyrat/hardware/stereo_jpeg_source.hpp"
@@ -103,10 +105,50 @@ struct Options {
     std::string record_dir;
     std::string replay_dir;
     std::string velocity_log;
+    bool control = false;
+    bool control_dry_run = false;
+    std::string control_stage = "alt";
+    double hover_throttle = 0.5;
+    double control_max_speed = 1.0;
+    double control_max_climb = 0.8;
+    double control_max_tilt = 20.0;
+    double control_min_height = 0.2;
+    double control_pitch_sign = 1.0;
+    double control_roll_sign = 1.0;
+    std::string control_log;
+    int control_rate_hz = 50;
+    bool control_ignore_armed = false;
     int benchmark_seconds = 0;
     std::string benchmark_dir;
     double benchmark_interval_s = 1.0;
     bool check_config = false;
+};
+
+struct ControlState {
+    bool vio_valid = false;
+    bool msp_active = false;
+    bool msp_valid = false;
+    bool armed = false;
+    bool fc_attitude_valid = false;
+    bool have_body_attitude = false;
+    double yaw_rad = 0.0;
+    double corrected_vz = 0.0;
+    bool vertical_valid = false;
+    double fc_roll_rad = 0.0;
+    double fc_pitch_rad = 0.0;
+    double fc_yaw_rad = 0.0;
+    Eigen::Vector3d velocity_world = Eigen::Vector3d::Zero();
+    Eigen::Quaterniond body_to_world = Eigen::Quaterniond::Identity();
+    std::array<std::uint16_t, 16> raw_rc {};
+    double raw_rc_stamp_s = 0.0;
+    double status_stamp_s = 0.0;
+    double attitude_stamp_s = 0.0;
+    double vio_stamp_s = 0.0;
+};
+
+struct ControlSnapshot {
+    std::mutex mutex;
+    ControlState state;
 };
 
 void printUsage(const char* program)
@@ -127,6 +169,19 @@ void printUsage(const char* program)
         << "  --vertical-kz K        height error to z gain (default 0.25)\n"
         << "  --vertical-kv K        height error to vz gain (default 0.8)\n"
         << "  --velocity-log PATH    write per-frame velocity CSV\n"
+        << "  --control              enable VIO/ToF velocity hold (default off)\n"
+        << "  --control-dry-run      compute control but do not send MSP RC\n"
+        << "  --control-stage MODE   alt, forward, or full (default alt)\n"
+        << "  --hover-throttle X     hover throttle 0..1 (default 0.5)\n"
+        << "  --max-speed MPS        horizontal speed limit (default 1.0)\n"
+        << "  --max-climb MPS        vertical speed limit (default 0.8)\n"
+        << "  --max-tilt DEG         tilt limit (default 20)\n"
+        << "  --min-height M         minimum ToF height (default 0.2)\n"
+        << "  --pitch-sign S         pitch output sign, +1 or -1 (default +1)\n"
+        << "  --roll-sign S          roll output sign, +1 or -1 (default +1)\n"
+        << "  --control-log PATH     write control CSV to PATH\n"
+        << "  --control-rate HZ      control loop rate (default 50)\n"
+        << "  --control-ignore-armed bench only: ignore MSP armed flag\n"
         << "  --benchmark-seconds N  stop after N seconds of SLAM (0 disables)\n"
         << "  --benchmark-dir DIR    write benchmark_system/threads CSVs to DIR\n"
         << "  --benchmark-interval S system sample interval (default 1.0 s)\n"
@@ -187,6 +242,32 @@ Options parseOptions(int argc, char** argv)
             options.vertical_kv = std::stod(value("--vertical-kv"));
         } else if (arg == "--velocity-log") {
             options.velocity_log = value("--velocity-log");
+        } else if (arg == "--control") {
+            options.control = true;
+        } else if (arg == "--control-dry-run") {
+            options.control_dry_run = true;
+        } else if (arg == "--control-stage") {
+            options.control_stage = value("--control-stage");
+        } else if (arg == "--hover-throttle") {
+            options.hover_throttle = std::stod(value("--hover-throttle"));
+        } else if (arg == "--max-speed") {
+            options.control_max_speed = std::stod(value("--max-speed"));
+        } else if (arg == "--max-climb") {
+            options.control_max_climb = std::stod(value("--max-climb"));
+        } else if (arg == "--max-tilt") {
+            options.control_max_tilt = std::stod(value("--max-tilt"));
+        } else if (arg == "--min-height") {
+            options.control_min_height = std::stod(value("--min-height"));
+        } else if (arg == "--pitch-sign") {
+            options.control_pitch_sign = std::stod(value("--pitch-sign"));
+        } else if (arg == "--roll-sign") {
+            options.control_roll_sign = std::stod(value("--roll-sign"));
+        } else if (arg == "--control-log") {
+            options.control_log = value("--control-log");
+        } else if (arg == "--control-rate") {
+            options.control_rate_hz = std::stoi(value("--control-rate"));
+        } else if (arg == "--control-ignore-armed") {
+            options.control_ignore_armed = true;
         } else if (arg == "--benchmark-seconds") {
             options.benchmark_seconds = std::stoi(value("--benchmark-seconds"));
         } else if (arg == "--benchmark-dir") {
@@ -257,6 +338,34 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.vertical_kz < 0.0 || options.vertical_kv < 0.0) {
         throw std::runtime_error("vertical gains must be non-negative");
+    }
+    if (options.control_stage != "alt" && options.control_stage != "forward" &&
+        options.control_stage != "full") {
+        throw std::runtime_error("control stage must be alt, forward, or full");
+    }
+    if (options.hover_throttle <= 0.0 || options.hover_throttle >= 1.0) {
+        throw std::runtime_error("hover throttle must be between 0 and 1");
+    }
+    if (options.control_max_speed <= 0.0 || options.control_max_climb <= 0.0) {
+        throw std::runtime_error("control speed limits must be positive");
+    }
+    if (options.control_max_tilt <= 0.0 || options.control_max_tilt > 80.0) {
+        throw std::runtime_error("control tilt must be between 0 and 80 degrees");
+    }
+    if (options.control_min_height < 0.0) {
+        throw std::runtime_error("minimum height must be non-negative");
+    }
+    if (options.control_pitch_sign != 1.0 && options.control_pitch_sign != -1.0) {
+        throw std::runtime_error("pitch sign must be +1 or -1");
+    }
+    if (options.control_roll_sign != 1.0 && options.control_roll_sign != -1.0) {
+        throw std::runtime_error("roll sign must be +1 or -1");
+    }
+    if (options.control_rate_hz < 10 || options.control_rate_hz > 100) {
+        throw std::runtime_error("control rate must be between 10 and 100 Hz");
+    }
+    if (options.control && !options.replay_dir.empty()) {
+        throw std::runtime_error("control is only supported with live MSP");
     }
     if (options.benchmark_seconds < 0) {
         throw std::runtime_error("benchmark seconds must be non-negative");
@@ -776,6 +885,8 @@ int main(int argc, char** argv)
         vertical_config.kz = options.vertical_kz;
         vertical_config.kv = options.vertical_kv;
         flyrat::estimation::VerticalCorrector vertical_corrector(vertical_config);
+        ControlSnapshot control_snapshot;
+        control_snapshot.state.raw_rc.fill(1500);
         std::ofstream velocity_log;
         if (!options.velocity_log.empty()) {
             velocity_log.open(options.velocity_log, std::ios::trunc);
@@ -821,15 +932,16 @@ int main(int argc, char** argv)
         if (!replaying) {
             flyrat::MspConfig msp_config;
             msp_config.poll.imu_hz = 200;
-            msp_config.poll.attitude_hz = 0;
-            msp_config.poll.status_hz = 0;
+            msp_config.poll.attitude_hz = options.control ? 25 : 0;
+            msp_config.poll.status_hz = options.control ? 10 : 0;
             msp_config.poll.altitude_hz = 0;
             msp_config.poll.rc_hz = 0;
             msp_config.poll.analog_hz = 0;
             msp_config.poll.motor_hz = 0;
             msp_config.poll.gps_hz = 0;
             msp_config.poll.debug_hz = 0;
-            msp_config.poll.raw_rc_hz = options.msp_raw_rc_hz;
+            msp_config.poll.raw_rc_hz
+                = options.control ? 50 : options.msp_raw_rc_hz;
 
             msp = std::make_unique<flyrat::MspInteract>(msp_config,
                 std::make_unique<flyrat::hardware::SerialTransport>(
@@ -853,6 +965,17 @@ int main(int argc, char** argv)
             auto last_raw_rc_log = Clock::now();
             msp->set_raw_rc_callback(
                 [&](const flyrat::Sample<flyrat::RawRcFrame>& sample) {
+                    {
+                        std::lock_guard<std::mutex> lock(control_snapshot.mutex);
+                        auto& state = control_snapshot.state;
+                        state.msp_active = sample.value.active;
+                        state.msp_valid = sample.value.valid;
+                        state.raw_rc = sample.value.raw;
+                        state.raw_rc_stamp_s
+                            = std::chrono::duration<double>(
+                                  Clock::now().time_since_epoch())
+                                  .count();
+                    }
                     const auto now = Clock::now();
                     if (now - last_raw_rc_log < std::chrono::seconds(1)) {
                         return;
@@ -866,6 +989,30 @@ int main(int argc, char** argv)
                               << value.raw[1] << "/" << value.raw[2] << "/" << value.raw[3]
                               << " actual=" << value.actual[0] << "/" << value.actual[1]
                               << "/" << value.actual[2] << "/" << value.actual[3] << "\n";
+                });
+            msp->set_status_callback(
+                [&](const flyrat::Sample<flyrat::StatusFrame>& sample) {
+                    std::lock_guard<std::mutex> lock(control_snapshot.mutex);
+                    control_snapshot.state.armed = sample.value.armed;
+                    control_snapshot.state.status_stamp_s
+                        = std::chrono::duration<double>(
+                              Clock::now().time_since_epoch())
+                              .count();
+                });
+            msp->set_attitude_callback(
+                [&](const flyrat::Sample<flyrat::Attitude>& sample) {
+                    constexpr double kDegToRad
+                        = 3.14159265358979323846 / 180.0;
+                    std::lock_guard<std::mutex> lock(control_snapshot.mutex);
+                    auto& state = control_snapshot.state;
+                    state.fc_roll_rad = sample.value.roll_deg * kDegToRad;
+                    state.fc_pitch_rad = sample.value.pitch_deg * kDegToRad;
+                    state.fc_yaw_rad = sample.value.yaw_deg * kDegToRad;
+                    state.fc_attitude_valid = true;
+                    state.attitude_stamp_s
+                        = std::chrono::duration<double>(
+                              Clock::now().time_since_epoch())
+                              .count();
                 });
             msp->set_link_callback([](bool connected, const std::string& why) {
                 std::cerr << "msp: " << (connected ? "connected" : "disconnected")
@@ -1085,6 +1232,180 @@ int main(int argc, char** argv)
             camera.start();
         }
         pose_stream.start();
+        std::atomic<bool> control_stop { false };
+        std::thread control_thread;
+        std::ofstream control_log;
+        std::unique_ptr<flyrat::pilot::VelocityController> controller;
+        if (options.control) {
+            flyrat::pilot::VelocityControllerConfig control_config;
+            if (options.control_stage == "forward") {
+                control_config.stage = flyrat::pilot::ControlStage::kForward;
+            } else if (options.control_stage == "full") {
+                control_config.stage = flyrat::pilot::ControlStage::kFull;
+            } else {
+                control_config.stage = flyrat::pilot::ControlStage::kAlt;
+            }
+            control_config.max_speed_mps = options.control_max_speed;
+            control_config.max_climb_mps = options.control_max_climb;
+            control_config.max_tilt_deg = options.control_max_tilt;
+            control_config.min_height_m = options.control_min_height;
+            control_config.hover_throttle = options.hover_throttle;
+            control_config.invert_pitch = options.control_pitch_sign < 0.0;
+            control_config.invert_roll = options.control_roll_sign < 0.0;
+            control_config.ignore_armed = options.control_ignore_armed;
+            controller
+                = std::make_unique<flyrat::pilot::VelocityController>(control_config);
+
+            if (!options.control_log.empty()) {
+                control_log.open(options.control_log, std::ios::trunc);
+                if (!control_log) {
+                    throw std::runtime_error(
+                        "cannot open control log " + options.control_log);
+                }
+                control_log << std::setprecision(17)
+                            << "time,mode,latched,msp_active,msp_valid,armed,"
+                               "vio_valid,yaw,vx_world,vy_world,vx_heading,"
+                               "vy_heading,vx_desired,vy_desired,vz_desired,"
+                               "vz_measured,ax,ay,pitch_deg,roll_deg,throttle,"
+                               "yaw_pulse,tof_valid,tof_height,hold_height\n"
+                            << std::flush;
+            }
+
+            control_thread = std::thread([&]() {
+                flyrat::setThreadName("pilot-control");
+                const auto period = std::chrono::microseconds(
+                    static_cast<std::int64_t>(
+                        1.0e6 / static_cast<double>(options.control_rate_hz)));
+                auto next = Clock::now();
+                double last_s = 0.0;
+                std::uint64_t log_counter = 0;
+                while (!g_stop && !control_stop) {
+                    const auto cycle_start = Clock::now();
+                    const double now_s = std::chrono::duration<double>(
+                        cycle_start.time_since_epoch())
+                                             .count();
+                    ControlState snap;
+                    {
+                        std::lock_guard<std::mutex> lock(control_snapshot.mutex);
+                        snap = control_snapshot.state;
+                    }
+                    double dt = last_s > 0.0 ? now_s - last_s
+                                             : 1.0 / options.control_rate_hz;
+                    last_s = now_s;
+                    if (dt <= 0.0 || dt > 0.25) {
+                        dt = 1.0 / options.control_rate_hz;
+                    }
+
+                    const bool raw_fresh = snap.raw_rc_stamp_s > 0.0
+                        && now_s - snap.raw_rc_stamp_s <= 0.1;
+                    const bool status_fresh = snap.status_stamp_s > 0.0
+                        && now_s - snap.status_stamp_s <= 0.5;
+                    const bool attitude_fresh = snap.attitude_stamp_s > 0.0
+                        && now_s - snap.attitude_stamp_s <= 0.5;
+                    const bool vio_fresh = snap.vio_stamp_s > 0.0
+                        && now_s - snap.vio_stamp_s <= 0.3;
+                    std::optional<flyrat::hardware::TofFrame> tof_frame;
+                    double tof_stamp_s = 0.0;
+                    {
+                        std::lock_guard<std::mutex> lock(tof_state_mutex);
+                        tof_frame = latest_down_tof;
+                        tof_stamp_s = latest_down_tof_stamp_s;
+                    }
+                    bool tof_valid = false;
+                    double tof_height = 0.0;
+                    if (tof_frame) {
+                        Eigen::Quaterniond attitude;
+                        bool have_attitude = false;
+                        if (snap.vio_valid && vio_fresh && snap.have_body_attitude) {
+                            attitude = snap.body_to_world;
+                            have_attitude = true;
+                        } else if (snap.fc_attitude_valid && attitude_fresh) {
+                            attitude
+                                = Eigen::AngleAxisd(snap.fc_yaw_rad,
+                                      Eigen::Vector3d::UnitZ())
+                                * Eigen::AngleAxisd(snap.fc_pitch_rad,
+                                      Eigen::Vector3d::UnitY())
+                                * Eigen::AngleAxisd(snap.fc_roll_rad,
+                                      Eigen::Vector3d::UnitX());
+                            have_attitude = true;
+                        } else if (snap.have_body_attitude) {
+                            attitude = snap.body_to_world;
+                            have_attitude = true;
+                        }
+                        const double system_now_s
+                            = std::chrono::duration<double>(
+                                  std::chrono::system_clock::now()
+                                      .time_since_epoch())
+                                  .count();
+                        const double tof_age_s = system_now_s - tof_stamp_s;
+                        if (have_attitude && tof_age_s >= 0.0
+                            && tof_age_s < 0.2) {
+                            const auto height
+                                = flyrat::estimation::extract_downward_height(
+                                    *tof_frame, attitude,
+                                    tof_stamp_s - options.tof_delay_ms / 1000.0,
+                                    tof_height_config);
+                            tof_valid = height.valid;
+                            tof_height = height.height_m;
+                        }
+                    }
+
+                    flyrat::pilot::VelocityControllerInput input;
+                    input.now_s = now_s;
+                    input.dt_s = dt;
+                    input.msp_active = snap.msp_active;
+                    input.msp_valid = snap.msp_valid && raw_fresh;
+                    input.armed = snap.armed && status_fresh;
+                    input.vio_valid = snap.vio_valid && vio_fresh;
+                    input.yaw_rad = snap.yaw_rad;
+                    input.velocity_world = snap.velocity_world;
+                    input.tof_valid = tof_valid;
+                    input.tof_height_m = tof_height;
+                    input.corrected_vz = snap.corrected_vz;
+                    input.vertical_valid = snap.vertical_valid;
+                    input.raw_rc = snap.raw_rc;
+
+                    const auto output = controller->update(input);
+                    if (!options.control_dry_run && output.send_rc) {
+                        msp->send_rc(std::vector<std::uint16_t>(
+                            output.channels.begin(), output.channels.end()));
+                    }
+                    if (control_log) {
+                        control_log << now_s << ','
+                                    << flyrat::pilot::controlModeName(output.mode)
+                                    << ',' << (controller->latched() ? 1 : 0)
+                                    << ',' << (input.msp_active ? 1 : 0) << ','
+                                    << (input.msp_valid ? 1 : 0) << ','
+                                    << (input.armed ? 1 : 0) << ','
+                                    << (input.vio_valid ? 1 : 0) << ','
+                                    << output.yaw_rad << ',' << output.vx_world
+                                    << ',' << output.vy_world << ','
+                                    << output.vx_heading << ','
+                                    << output.vy_heading << ','
+                                    << output.vx_desired << ','
+                                    << output.vy_desired << ','
+                                    << output.vz_desired << ','
+                                    << output.vz_measured << ',' << output.ax
+                                    << ',' << output.ay << ','
+                                    << output.pitch_deg << ','
+                                    << output.roll_deg << ',' << output.throttle
+                                    << ',' << output.yaw_pulse << ','
+                                    << (tof_valid ? 1 : 0) << ',' << tof_height
+                                    << ',' << output.hold_height << '\n';
+                        if (++log_counter % 10 == 0) {
+                            control_log.flush();
+                        }
+                    }
+
+                    next += period;
+                    const auto after = Clock::now();
+                    if (next < after - period) {
+                        next = after;
+                    }
+                    std::this_thread::sleep_until(next);
+                }
+            });
+        }
         if (replaying) {
             replay_thread = std::thread(replay_loop);
         } else {
@@ -1296,6 +1617,24 @@ int main(int argc, char** argv)
                 report_tof_valid = height.valid;
                 report_vertical_valid = vertical_valid;
 
+                {
+                    std::lock_guard<std::mutex> lock(control_snapshot.mutex);
+                    auto& state = control_snapshot.state;
+                    state.vio_valid = result.velocity.valid
+                        && result.state == flyrat::odometry::State::kTracking;
+                    state.yaw_rad = std::atan2(
+                        T_world_body(1, 0), T_world_body(0, 0));
+                    state.velocity_world = world_velocity;
+                    state.body_to_world = orientation;
+                    state.have_body_attitude = true;
+                    state.corrected_vz = corrected_vz;
+                    state.vertical_valid = vertical_valid;
+                    state.vio_stamp_s
+                        = std::chrono::duration<double>(
+                              Clock::now().time_since_epoch())
+                              .count();
+                }
+
                 payload.position = { T_world_body(0, 3), T_world_body(1, 3),
                     corrected_z };
                 payload.orientation = { orientation.x(), orientation.y(),
@@ -1334,6 +1673,11 @@ int main(int argc, char** argv)
                 }
             } else {
                 ++invalid;
+                std::lock_guard<std::mutex> lock(control_snapshot.mutex);
+                auto& state = control_snapshot.state;
+                state.vio_valid = false;
+                state.vertical_valid = false;
+                state.corrected_vz = 0.0;
             }
 
             const auto pose_start = Clock::now();
@@ -1514,6 +1858,13 @@ int main(int argc, char** argv)
             replay_thread.join();
         }
         mpp_decoder.stop();
+        control_stop = true;
+        if (control_thread.joinable()) {
+            control_thread.join();
+        }
+        if (control_log) {
+            control_log.close();
+        }
         if (msp) {
             msp->stop();
         }

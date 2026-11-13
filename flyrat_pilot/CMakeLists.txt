@@ -29,6 +29,7 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../libflyrat"
 if(NOT FLYRAT_STATIC_DEPS)
   find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
   find_package(yaml-cpp REQUIRED)
+  find_package(Eigen3 REQUIRED NO_MODULE)
 else()
   # Re-run the package lookup in this directory so the imported targets are
   # visible here; the parent scope only sees their transitive link interface.
@@ -41,6 +42,7 @@ find_package(Threads REQUIRED)
 add_executable(flyrat_pilot
   src/main.cpp
   src/benchmark_monitor.cpp
+  src/control/velocity_controller.cpp
   src/sensor_bag.cpp
   src/slam/imu_converter.cpp
   src/slam/pose_stream.cpp)
@@ -108,4 +110,17 @@ target_link_libraries(decode_bench PRIVATE
 target_compile_options(decode_bench PRIVATE -Wall -Wextra)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
   target_compile_options(decode_bench PRIVATE -mcpu=cortex-a55 -mtune=cortex-a55)
+endif()
+
+# Controller maths is platform independent; test it on the host only. Cross
+# builds only need the production binary.
+if(NOT CMAKE_CROSSCOMPILING)
+  enable_testing()
+  add_executable(test_velocity_controller
+    tests/test_velocity_controller.cpp
+    src/control/velocity_controller.cpp)
+  target_include_directories(test_velocity_controller PRIVATE src)
+  target_link_libraries(test_velocity_controller PRIVATE Eigen3::Eigen)
+  target_compile_options(test_velocity_controller PRIVATE -Wall -Wextra)
+  add_test(NAME test_velocity_controller COMMAND test_velocity_controller)
 endif()

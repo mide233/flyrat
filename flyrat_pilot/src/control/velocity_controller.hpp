@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: MIT
+//
+// Companion velocity-hold controller.
+//
+// The sticks select a horizontal velocity in a heading frame: the world frame
+// rotated about z so that +x is the horizontal projection of the body +x axis.
+// The controller turns the velocity error into a desired acceleration, then a
+// desired tilt, and finally an ANGLE-mode roll/pitch stick. The vertical stick
+// selects a world-z climb rate and the controller outputs throttle. It does not
+// use body-frame velocity: body x/y are not horizontal while the vehicle is
+// tilted.
+#pragma once
+
+#include <array>
+#include <cstdint>
+
+#include <Eigen/Core>
+
+namespace flyrat::pilot {
+
+enum class ControlMode : int {
+    kManual = 0,
+    kWait = 1,
+    kRamp = 2,
+    kVelocity = 3,
+    kHold = 4,
+};
+
+const char* controlModeName(ControlMode mode);
+
+enum class ControlStage : int {
+    // Level the vehicle and hold the ToF height. Roll/pitch/throttle sticks
+    // are ignored; yaw remains available.
+    kAlt = 0,
+    // Forward velocity from the pitch stick, level roll, hold ToF height.
+    kForward = 1,
+    // Full heading-frame horizontal velocity and world-z climb rate.
+    kFull = 2,
+};
+
+struct VelocityControllerConfig {
+    ControlStage stage = ControlStage::kAlt;
+
+    double max_speed_mps = 1.0;
+    double max_climb_mps = 0.8;
+    double max_tilt_deg = 20.0;
+    double max_accel_mps2 = 1.0;
+    double min_height_m = 0.2;
+    double hover_throttle = 0.5;
+
+    double kp_horizontal = 0.8;
+    double ki_horizontal = 0.3;
+    double kp_vertical = 0.25;
+    double ki_vertical = 0.15;
+    double kp_height = 0.8;
+    double height_vz_lpf_s = 0.12;
+
+    double horizontal_integral_limit = 0.5;
+    double vertical_integral_limit = 0.2;
+    double throttle_min = 0.1;
+    double throttle_max = 0.9;
+
+    double ramp_s = 0.8;
+    double entry_s = 0.5;
+    double vio_timeout_s = 0.2;
+    double raw_timeout_s = 0.1;
+
+    // Bench/HIL only: pretend the flight controller is armed. Props off.
+    bool ignore_armed = false;
+    bool invert_pitch = false;
+    bool invert_roll = false;
+};
+
+struct VelocityControllerInput {
+    double now_s = 0.0;
+    double dt_s = 0.0;
+
+    bool msp_active = false;
+    bool msp_valid = false;
+    bool armed = false;
+
+    bool vio_valid = false;
+    double yaw_rad = 0.0;
+    Eigen::Vector3d velocity_world = Eigen::Vector3d::Zero();
+
+    bool tof_valid = false;
+    double tof_height_m = 0.0;
+    double corrected_vz = 0.0;
+    bool vertical_valid = false;
+
+    // Receiver-order AETR1234, 1000..2000 us.
+    std::array<std::uint16_t, 16> raw_rc {};
+};
+
+struct VelocityControllerOutput {
+    ControlMode mode = ControlMode::kManual;
+    bool send_rc = false;
+    std::array<std::uint16_t, 16> channels {};
+
+    // Diagnostics for the control CSV.
+    double yaw_rad = 0.0;
+    double vx_world = 0.0;
+    double vy_world = 0.0;
+    double vx_heading = 0.0;
+    double vy_heading = 0.0;
+    double vx_desired = 0.0;
+    double vy_desired = 0.0;
+    double vz_desired = 0.0;
+    double vz_measured = 0.0;
+    double ax = 0.0;
+    double ay = 0.0;
+    double pitch_deg = 0.0;
+    double roll_deg = 0.0;
+    double throttle = 0.0;
+    double yaw_pulse = 1500.0;
+    bool tof_valid = false;
+    bool hold_height = false;
+};
+
+class VelocityController {
+public:
+    explicit VelocityController(VelocityControllerConfig config = {});
+
+    void reset();
+
+    VelocityControllerOutput update(const VelocityControllerInput& input);
+
+    ControlMode mode() const { return mode_; }
+    bool latched() const { return latched_; }
+    const VelocityControllerConfig& config() const { return config_; }
+
+private:
+    struct Command {
+        double roll_pulse = 1500.0;
+        double pitch_pulse = 1500.0;
+        double throttle_pulse = 1500.0;
+        double yaw_pulse = 1500.0;
+        double vx_world = 0.0;
+        double vy_world = 0.0;
+        double vx_heading = 0.0;
+        double vy_heading = 0.0;
+        double vx_desired = 0.0;
+        double vy_desired = 0.0;
+        double vz_desired = 0.0;
+        double vz_measured = 0.0;
+        double ax = 0.0;
+        double ay = 0.0;
+        double pitch_deg = 0.0;
+        double roll_deg = 0.0;
+        double throttle = 0.0;
+        bool tof_valid = false;
+        bool hold_height = false;
+    };
+
+    Command normalCommand(const VelocityControllerInput& input, bool integrate);
+    Command holdCommand(const VelocityControllerInput& input, bool integrate);
+    void enterHold(const VelocityControllerInput& input);
+    void enterManual();
+    void updateTofVelocity(const VelocityControllerInput& input);
+    void resetHorizontalIntegrators();
+    void resetVerticalIntegrator();
+    std::array<std::uint16_t, 16> passthroughAux(
+        const std::array<std::uint16_t, 16>& raw) const;
+
+    VelocityControllerConfig config_;
+    ControlMode mode_ = ControlMode::kManual;
+    bool latched_ = false;
+    bool have_entry_ = false;
+    double entry_start_s_ = 0.0;
+    double ramp_start_s_ = 0.0;
+    double last_raw_valid_s_ = -1.0;
+    double last_vio_valid_s_ = -1.0;
+
+    double ix_ = 0.0;
+    double iy_ = 0.0;
+    double iz_ = 0.0;
+
+    bool have_hold_height_ = false;
+    double hold_height_m_ = 0.0;
+
+    bool have_last_tof_ = false;
+    double last_tof_height_m_ = 0.0;
+    double tof_vz_ = 0.0;
+    bool previous_tof_valid_ = false;
+
+    bool have_last_raw_rc_ = false;
+    std::array<std::uint16_t, 16> last_raw_rc_ { 1500, 1500, 1500, 1500,
+        1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500 };
+};
+
+} // namespace flyrat::pilot
