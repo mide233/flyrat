@@ -38,7 +38,6 @@ struct MspPollConfig {
     int gps_hz = 0;
     int debug_hz = 0;
     int raw_rc_hz = 0;
-    int raw_baro_hz = 0;
 };
 
 struct MspConfig {
@@ -88,7 +87,6 @@ public:
     void set_imu_callback(std::function<void(const Sample<ImuSample>&)>);
     void set_status_callback(std::function<void(const Sample<StatusFrame>&)>);
     void set_altitude_callback(std::function<void(const Sample<AltitudeFrame>&)>);
-    void set_raw_baro_callback(std::function<void(const Sample<RawBaroFrame>&)>);
     void set_rc_callback(std::function<void(const Sample<RcFrame>&)>);
     void set_raw_rc_callback(std::function<void(const Sample<RawRcFrame>&)>);
     void set_motor_callback(std::function<void(const Sample<MotorFrame>&)>);
@@ -101,7 +99,6 @@ public:
     std::optional<Sample<ImuSample>> imu() const;
     std::optional<Sample<StatusFrame>> status() const;
     std::optional<Sample<AltitudeFrame>> altitude() const;
-    std::optional<Sample<RawBaroFrame>> rawBaro() const;
     std::optional<Sample<RcFrame>> rc() const;
     std::optional<Sample<RawRcFrame>> rawRc() const;
     std::optional<Sample<MotorFrame>> motor() const;

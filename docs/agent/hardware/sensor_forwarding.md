@@ -236,18 +236,18 @@ ros2 topic echo --once /flyrat/sensors/tof_0
 ## 7. 机载 sensor bag 与速度观测数据
 
 `flyrat_pilot --record DIR` 写 `<DIR>/sensor_bag.bin`，用于 P0 速度观测的数据采集
-与离线回放。`FLYRATB2` 记录五类数据：
+与离线回放。`FLYRATB2` 记录四类数据：
 
 | type | 内容 | 频率/说明 |
 |---:|---|---|
 | 1 | 相机 MJPEG | 交付帧率，默认 25 Hz |
 | 2 | 标定后 IMU（accel/gyro，body FLU） | 200 Hz |
 | 3 | ToF 单颗帧（4×4 或 8×8 区） | 每颗约 57–58 Hz |
-| 4 | 原始气压（Pa、0.01 °C、FC 采样时间） | 约 10 Hz |
+| 4 | reserved | 旧文件的原始气压，只读兼容，不再写入 |
 | 5 | VIO 位姿（`T_world_body`，四元数 xyzw） | 仅有效位姿 |
 
 记录头仍是 24 字节，`stamp_s` 为 Unix 秒；ToF 的 steady_clock 时间戳在 pilot 内
-用同一 `ClockMapper` 转换，因此 IMU/相机/ToF/气压可在同一时间轴上对齐。旧
+用同一 `ClockMapper` 转换，因此 IMU/相机/ToF 可在同一时间轴上对齐。旧
 `FLYRATB1` bag 只含 type 1/2，读取端自动兼容；回放目前只消费相机和 IMU，
 type 3/4/5 被跳过。
 
@@ -259,10 +259,7 @@ type 3/4/5 被跳过。
 ```
 
 `--tof` 会让 pilot 初始化四颗 VL53L5CX（索引 0=下、1=前、2=右、3=左），
-初始化约 7.2 s。`--msp-raw-rc-hz`、`--msp-baro-hz` 分别控制 243/244 轮询率。
-原始气压使用固件新增的 `MSP_RAW_BARO (244)`，响应 10 字节：
-`uint32 pressure_pa, int16 temperature(0.01 °C), uint32 sample_time_us`；没有该
-命令的旧固件会持续超时，应把 `--msp-baro-hz 0`。
+初始化约 7.2 s。`--msp-raw-rc-hz` 控制 243 轮询率；本项目不再使用气压计。
 外参（ToF 安装位置和朝向）目前不在 bag 内，需要用卷尺/标定板另行测量。
 
 ## 8. 已知限制

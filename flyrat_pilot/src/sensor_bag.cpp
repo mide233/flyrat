@@ -18,7 +18,6 @@ constexpr std::size_t kMaxPayload = 16U * 1024U * 1024U;
 constexpr std::uint32_t kTypeFrame = 1;
 constexpr std::uint32_t kTypeImu = 2;
 constexpr std::uint32_t kTypeTof = 3;
-constexpr std::uint32_t kTypeBaro = 4;
 constexpr std::uint32_t kTypePose = 5;
 constexpr std::size_t kQueueLimit = 256;
 
@@ -145,23 +144,6 @@ void BagWriter::writeTof(double stamp_s, const hardware::TofFrame& frame)
     push(std::move(record));
 }
 
-void BagWriter::writeBaro(double stamp_s, std::uint32_t pressure_pa,
-    std::int16_t temperature_centi_c, std::uint32_t fc_sample_time_us)
-{
-    if (!enabled()) {
-        return;
-    }
-    Record record;
-    record.type = kTypeBaro;
-    record.stamp_s = stamp_s;
-    record.payload.reserve(12);
-    put(record.payload, pressure_pa);
-    put(record.payload, temperature_centi_c);
-    put(record.payload, static_cast<std::uint16_t>(0));
-    put(record.payload, fc_sample_time_us);
-    push(std::move(record));
-}
-
 void BagWriter::writePose(double stamp_s, const Eigen::Vector3d& position,
     const Eigen::Quaterniond& orientation, bool valid, std::uint32_t state)
 {
@@ -245,8 +227,6 @@ bool BagWriter::writeRecord(const Record& record)
         ++stats_.imu_samples;
     } else if (record.type == kTypeTof) {
         ++stats_.tof_frames;
-    } else if (record.type == kTypeBaro) {
-        ++stats_.baro_samples;
     } else if (record.type == kTypePose) {
         ++stats_.poses;
     }
@@ -337,8 +317,6 @@ bool BagReader::open(const std::string& directory)
             ++info_.imu_samples;
         } else if (record.type == kTypeTof) {
             ++info_.tof_frames;
-        } else if (record.type == kTypeBaro) {
-            ++info_.baro_samples;
         } else if (record.type == kTypePose) {
             ++info_.poses;
         }

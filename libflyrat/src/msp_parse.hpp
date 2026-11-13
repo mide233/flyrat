@@ -18,7 +18,6 @@ bool parse_status(
     const std::vector<std::uint8_t>& payload, bool extended, StatusFrame& out);
 bool parse_analog(const std::vector<std::uint8_t>& payload, AnalogFrame& out);
 bool parse_altitude(const std::vector<std::uint8_t>& payload, AltitudeFrame& out);
-bool parse_raw_baro(const std::vector<std::uint8_t>& payload, RawBaroFrame& out);
 bool parse_debug(const std::vector<std::uint8_t>& payload, DebugFrame& out);
 bool parse_raw_gps(const std::vector<std::uint8_t>& payload, GpsFrame& out);
 

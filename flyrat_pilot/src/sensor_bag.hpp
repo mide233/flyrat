@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
 // On-vehicle sensor bag: camera JPEG frames, calibrated IMU samples, ToF
-// frames, raw barometer samples and VIO poses.
+// frames and VIO poses.
 //
 // The format is a small append-only binary stream so the pilot can record on
 // the RK3566 without pulling in rosbag or a compression library. A bag is a
@@ -18,7 +18,7 @@
 //   uint32   type       1 = camera JPEG
 //                       2 = IMU
 //                       3 = ToF frame
-//                       4 = raw barometer
+//                       4 = reserved (legacy raw barometer, read only)
 //                       5 = VIO pose (body frame)
 //   uint32   size       payload bytes
 //   uint64   sequence   camera frame/ToF sequence, 0 otherwise
@@ -30,10 +30,6 @@
 // ToF payload (version 2):
 //   uint8 sensor, uint8 resolution, int8 temperature_degc, uint8 zone_count,
 //   uint32 sequence, zone_count * (int16 distance_mm, uint8 status, uint8 nb)
-//
-// Barometer payload:
-//   uint32 pressure_pa, int16 temperature_centi_c, uint16 reserved,
-//   uint32 fc_sample_time_us
 //
 // Pose payload:
 //   double position xyz, double quaternion xyzw, uint8 valid, uint8 state,
@@ -61,7 +57,6 @@ struct BagStats {
     std::uint64_t frames = 0;
     std::uint64_t imu_samples = 0;
     std::uint64_t tof_frames = 0;
-    std::uint64_t baro_samples = 0;
     std::uint64_t poses = 0;
     std::uint64_t dropped = 0;
     std::uint64_t write_errors = 0;
@@ -76,7 +71,6 @@ struct BagInfo {
     std::uint64_t frames = 0;
     std::uint64_t imu_samples = 0;
     std::uint64_t tof_frames = 0;
-    std::uint64_t baro_samples = 0;
     std::uint64_t poses = 0;
     double duration_s = 0.0;
     double first_stamp_s = 0.0;
@@ -101,8 +95,6 @@ public:
     void writeImu(const odometry::ImuSample& sample);
     // `stamp_s` is the sensor time mapped to Unix seconds by the caller.
     void writeTof(double stamp_s, const hardware::TofFrame& frame);
-    void writeBaro(double stamp_s, std::uint32_t pressure_pa,
-        std::int16_t temperature_centi_c, std::uint32_t fc_sample_time_us);
     void writePose(double stamp_s, const Eigen::Vector3d& position,
         const Eigen::Quaterniond& orientation, bool valid, std::uint32_t state);
 

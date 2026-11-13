@@ -78,7 +78,6 @@ struct Options {
     std::string msp_device = "/dev/ttyS3";
     int msp_baud = 921600;
     int msp_raw_rc_hz = 50;
-    int msp_baro_hz = 10;
     bool tof = false;
     std::string tof_i2c = "/dev/i2c-2";
     int tof_hz = 60;
@@ -111,7 +110,6 @@ void printUsage(const char* program)
         << "  --msp-device DEV       flight controller serial device\n"
         << "  --msp-baud BAUD        MSP baud rate (default 921600)\n"
         << "  --msp-raw-rc-hz HZ     pre-override RC poll rate (default 50, 0 off)\n"
-        << "  --msp-baro-hz HZ       raw barometer poll rate (default 10, 0 off)\n"
         << "  --tof                  record the four VL53L5CX sensors (owns i2c-2;\n"
         << "                         stop flyrat_sensor_forwarder first)\n"
         << "  --tof-i2c DEV          ToF I2C device (default /dev/i2c-2)\n"
@@ -159,8 +157,6 @@ Options parseOptions(int argc, char** argv)
             options.msp_baud = std::stoi(value("--msp-baud"));
         } else if (arg == "--msp-raw-rc-hz") {
             options.msp_raw_rc_hz = std::stoi(value("--msp-raw-rc-hz"));
-        } else if (arg == "--msp-baro-hz") {
-            options.msp_baro_hz = std::stoi(value("--msp-baro-hz"));
         } else if (arg == "--tof") {
             options.tof = true;
         } else if (arg == "--tof-i2c") {
@@ -221,9 +217,6 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.msp_raw_rc_hz < 0 || options.msp_raw_rc_hz > 100) {
         throw std::runtime_error("msp raw RC rate must be between 0 and 100 Hz");
-    }
-    if (options.msp_baro_hz < 0 || options.msp_baro_hz > 50) {
-        throw std::runtime_error("msp barometer rate must be between 0 and 50 Hz");
     }
     if (options.tof_i2c.empty()) {
         throw std::runtime_error("--tof-i2c requires a device path");
@@ -663,7 +656,6 @@ int main(int argc, char** argv)
             msp_config.poll.gps_hz = 0;
             msp_config.poll.debug_hz = 0;
             msp_config.poll.raw_rc_hz = options.msp_raw_rc_hz;
-            msp_config.poll.raw_baro_hz = options.msp_baro_hz;
 
             msp = std::make_unique<flyrat::MspInteract>(msp_config,
                 std::make_unique<flyrat::hardware::SerialTransport>(
@@ -700,27 +692,6 @@ int main(int argc, char** argv)
                               << value.raw[1] << "/" << value.raw[2] << "/" << value.raw[3]
                               << " actual=" << value.actual[0] << "/" << value.actual[1]
                               << "/" << value.actual[2] << "/" << value.actual[3] << "\n";
-                });
-            auto last_baro_log = Clock::now();
-            msp->set_raw_baro_callback(
-                [&](const flyrat::Sample<flyrat::RawBaroFrame>& sample) {
-                    const auto& value = sample.value;
-                    if (value.pressure_pa == 0) {
-                        return;
-                    }
-                    const double stamp_s = clock.toEpoch(sample.stamp);
-                    if (bag) {
-                        bag->writeBaro(stamp_s, value.pressure_pa,
-                            value.temperature_centi_c, value.sample_time_us);
-                    }
-                    const auto now = Clock::now();
-                    if (now - last_baro_log < std::chrono::seconds(1)) {
-                        return;
-                    }
-                    last_baro_log = now;
-                    std::cerr << "msp raw baro: " << value.pressure_pa / 100.0
-                              << " hPa temp=" << value.temperature_centi_c / 100.0
-                              << "C fc_t=" << value.sample_time_us << "us\n";
                 });
             msp->set_link_callback([](bool connected, const std::string& why) {
                 std::cerr << "msp: " << (connected ? "connected" : "disconnected")
@@ -1170,7 +1141,6 @@ int main(int argc, char** argv)
                       << " frames=" << stats.frames
                       << " imu=" << stats.imu_samples
                       << " tof=" << stats.tof_frames
-                      << " baro=" << stats.baro_samples
                       << " poses=" << stats.poses
                       << " dropped=" << stats.dropped
                       << " bytes=" << stats.bytes << "\n";

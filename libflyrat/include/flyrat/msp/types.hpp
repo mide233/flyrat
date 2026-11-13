@@ -26,7 +26,6 @@ enum class MspCommand : std::uint8_t {
     kAttitudeQuaternion = 167,
     kSetRawRc = 200,
     kRawRcOriginal = 243,
-    kRawBaro = 244,
     kDebug = 254,
 };
 
@@ -96,16 +95,6 @@ struct AltitudeFrame {
     double altitude_m = 0.0;
     double vario_m_s = 0.0;
     bool valid = false;
-};
-
-// Raw barometer sample straight from the flight controller (MSP_RAW_BARO).
-// The pressure is the barometer's own integer measurement; temperature uses
-// 0.01 degC units. sample_time_us is the FC timestamp of the sample, useful to
-// detect stale data independently of the MSP link.
-struct RawBaroFrame {
-    std::uint32_t pressure_pa = 0;
-    std::int16_t temperature_centi_c = 0;
-    std::uint32_t sample_time_us = 0;
 };
 
 struct DebugFrame {
