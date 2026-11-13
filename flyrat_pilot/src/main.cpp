@@ -694,10 +694,10 @@ int main(int argc, char** argv)
                 throw std::runtime_error(
                     "cannot open velocity log " + options.velocity_log);
             }
-            velocity_log
-                << "time,vio_z,vio_vz,tof_h,fused_z,fused_vz,error,tof_age,"
-                   "vertical_valid,degraded\n"
-                << std::flush;
+            velocity_log << std::setprecision(17)
+                         << "time,vio_z,vio_vz,tof_h,fused_z,fused_vz,error,"
+                            "tof_age,vertical_valid,degraded\n"
+                         << std::flush;
         }
 
         std::unique_ptr<flyrat::hardware::TofArray> tof;

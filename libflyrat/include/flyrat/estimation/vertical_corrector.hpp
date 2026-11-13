@@ -22,6 +22,11 @@ struct VerticalCorrectorConfig {
     double gate_sigma = 3.0;
     double tof_timeout_s = 0.2;
     double invalid_timeout_s = 2.0;
+    // Slowly re-anchor the height offset when the vehicle is stationary. This
+    // removes a bias captured during the initial ToF/VIO settling period.
+    double h0_gain_per_s = 0.2;
+    double h0_motion_gate_mps = 0.03;
+    double h0_height_gate_m = 0.01;
     int init_samples = 10;
 };
 
@@ -66,6 +71,8 @@ private:
     double last_tof_stamp_s_ = 0.0;
     double last_z_offset_ = 0.0;
     double last_vz_offset_ = 0.0;
+    double last_tof_height_ = 0.0;
+    bool have_last_tof_height_ = false;
     double bad_error_since_s_ = -1.0;
     int init_count_ = 0;
     TofHeightSample init_samples_[32] {};

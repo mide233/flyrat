@@ -37,6 +37,8 @@ void VerticalCorrector::reset()
     last_tof_stamp_s_ = 0.0;
     last_z_offset_ = 0.0;
     last_vz_offset_ = 0.0;
+    last_tof_height_ = 0.0;
+    have_last_tof_height_ = false;
     bad_error_since_s_ = -1.0;
     init_count_ = 0;
 }
@@ -118,6 +120,14 @@ VerticalOutput VerticalCorrector::update(const VerticalInput& input)
             }
         } else {
             bad_error_since_s_ = -1.0;
+            if (have_last_tof_height_
+                && std::fabs(input.vz) < config_.h0_motion_gate_mps
+                && std::fabs(input.tof.height_m - last_tof_height_)
+                    < config_.h0_height_gate_m) {
+                h0_ += config_.h0_gain_per_s * error * dt;
+            }
+            last_tof_height_ = input.tof.height_m;
+            have_last_tof_height_ = true;
             last_z_offset_ = config_.kz * error;
             last_vz_offset_ = config_.kv * error + bias_;
             if (config_.bias_gain != 0.0) {

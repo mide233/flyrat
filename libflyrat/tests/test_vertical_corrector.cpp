@@ -67,6 +67,17 @@ int main()
     check(out.vertical_valid, "recovers after ToF returns");
     check(near(out.z, 0.0, 1e-6), "recovery is continuous");
 
+    // The first ToF samples can be biased while VIO/ToF settle. A stationary
+    // vehicle must slowly re-anchor h0 instead of keeping a constant z offset.
+    corrector.reset();
+    corrector.update(input(0.0, 0.0, 0.0, true, 0.1, 0.0));
+    for (int i = 1; i <= 300; ++i) {
+        out = corrector.update(
+            input(0.1 * i, 0.0, 0.0, true, 0.12, 0.1 * i));
+    }
+    check(near(out.error_m, 0.0, 0.005), "stationary h0 re-anchor");
+    check(near(out.z, 0.0, 0.005), "stationary z bias removed");
+
     std::cout << "vertical corrector tests passed\n";
     return 0;
 }
