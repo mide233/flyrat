@@ -106,6 +106,14 @@ ctest --test-dir build/host/libflyrat --output-on-failure
 共 12 个测试；其中 `test_odometry_api` 覆盖接口契约，`test_schurvins_integration`
 覆盖 SchurVINS 初始化、跟踪和轨迹输出。
 
+`flyrat_pilot` 另有 host-only 的速度控制器测试：
+
+```sh
+./build/pilot-native/test_velocity_controller
+```
+
+覆盖状态机、heading frame、分阶段控制、限幅、ToF 定高/失效和 HOLD 锁存。
+
 ### 3.3 工具
 
 工具位于 `build/host/libflyrat/`。
@@ -396,6 +404,57 @@ FLYRAT_PUSH_PILOT=0 跳过二进制推送
 `camera_left_optical_frame -> camera_right_optical_frame`，动态 TF 为
 `odometry_map -> imu_link`。Foxglove 中把 Fixed frame 设为 `odometry_map`，
 添加 Odometry、Path 和 TF 面板即可。
+
+### 4.5 VIO + ToF 速度保持
+
+控制默认关闭。先干跑确认 CSV 和状态，再实际发送 MSP RC：
+
+```sh
+# 干跑：只计算，不发送 MSP_SET_RAW_RC
+.script/bringup.sh slam tof:=true control:=true control_stage:=alt \
+  control_dry_run:=true control_log:=/tmp/control_alt.csv
+
+# 回平 + 定高
+.script/bringup.sh slam tof:=true control:=true control_stage:=alt \
+  hover_throttle:=0.55 control_log:=/tmp/control_alt.csv
+
+# 前向速度，最后 full
+.script/bringup.sh slam tof:=true control:=true control_stage:=forward
+.script/bringup.sh slam tof:=true control:=true control_stage:=full
+```
+
+控制参数：
+
+```text
+control:=true              启用控制线程，默认关闭
+control_stage:=MODE        alt、forward 或 full，默认 alt
+hover_throttle:=X          归一化悬停油门，默认 0.5
+max_speed:=MPS             水平最大速度，默认 1.0
+max_climb:=MPS             垂直最大速度，默认 0.8
+max_tilt:=DEG              最大倾角，默认 20
+min_height:=M              最低 ToF 高度，默认 0.2
+pitch_sign:=S              pitch 输出方向，+1 或 -1，默认 +1
+roll_sign:=S               roll 输出方向，+1 或 -1，默认 +1
+control_log:=PATH          设备端控制 CSV，退出时拉到 control/
+control_rate:=HZ           控制线程频率，默认 50
+control_dry_run:=true      只计算，不发送 MSP RC
+control_ignore_armed:=true 仅拆桨台架，忽略 MSP armed
+```
+
+行为：
+
+- AUX4 高电平时 MSP override 激活；pilot 读 MSP 243 的原始杆量，把
+  roll/pitch 解释为 heading frame 速度，throttle 中位为 0 爬升率，yaw 直通。
+- 进入前要求 MSP 243 `active && valid`、飞控已解锁、VIO `tracking` 且速度有效
+  持续 0.5 s；AETR 从原始杆量渐变 0.5–0.8 s。
+- VIO 超时 200 ms、MSP 243 超时 100 ms 或未解锁时进入 HOLD/手动：回平、
+  零偏航，ToF 有效时定高，否则固定悬停；锁存到 AUX4 关闭再打开。
+- `control.csv` 字段包含状态、MSP active/valid、heading 速度、期望速度、倾角、
+  油门、ToF 高度和定高目标；bringup 退出时保存到仓库 `control/`。
+- 飞控需要 ANGLE 常开、`angle_limit=20`、AUX4 高电平启用
+  `BOXMSPOVERRIDE`、`msp_override_channels_mask=15`。配置和完整设计见
+  [`control/velocity_hold.md`](control/velocity_hold.md)。
+- 目前只完成 host/ARM 构建和控制器单测，**未做无桨 HIL、系留和飞行验证**。
 
 性能基线（RK3566，640x480/眼，静态近距桌面）：
 

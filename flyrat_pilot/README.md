@@ -98,6 +98,32 @@ ToF 高度会与 VIO 内部 `vel.z` 做互补修正，修正后的 z/vz 通过�
 CPU 频率和 load，输出 `benchmark_system.csv`、`benchmark_threads.csv` 和
 `benchmark_summary.txt`；`--trace DIR` 同时给出 ToF/垂直修正/输出各阶段耗时。
 
+## 4. 速度保持控制（可选）
+
+`--control` 启用 VIO + 下视 ToF 速度保持。AUX4 高电平时 pilot 读取 MSP 243
+原始杆量，把 roll/pitch 解释为 heading frame 速度、throttle 中位解释为 0 爬升率，
+闭环输出 ANGLE roll/pitch 和油门，通过 `MSP_SET_RAW_RC` 覆写 AETR。默认关闭。
+
+```bash
+# 干跑，只写 control.csv，不发送 RC
+./build/arm/flyrat_pilot ... --control --control-dry-run \
+  --control-stage alt --control-log /tmp/control.csv
+
+# 回平 + 定高
+./build/arm/flyrat_pilot ... --control --control-stage alt --hover-throttle 0.55
+```
+
+常用参数：`--control-stage alt|forward|full`、`--hover-throttle`、
+`--max-speed`、`--max-climb`、`--max-tilt`、`--min-height`、
+`--pitch-sign`、`--roll-sign`、`--control-rate`、`--control-log`；
+`--control-ignore-armed` 仅供拆桨台架。建议用
+`.script/bringup.sh slam tof:=true control:=true ...`，退出时会自动拉取控制 CSV。
+
+VIO 失效 200 ms、MSP 243 失效 100 ms 或未解锁时进入 HOLD：回平、零偏航，
+ToF 有效时定高，否则固定悬停；锁存到 AUX4 关闭再打开。首版未做飞行验证，
+且 pilot 死亡后飞控约 300 ms 回接收机杆量。完整设计、FC 配置和分阶段验收见
+[`docs/agent/control/velocity_hold.md`](../docs/agent/control/velocity_hold.md)。
+
 主机话题：
 
 ```text
@@ -106,7 +132,7 @@ CPU 频率和 load，输出 `benchmark_system.csv`、`benchmark_threads.csv` 和
 /flyrat/odometry/status     diagnostic_msgs/DiagnosticStatus，1 Hz
 ```
 
-## 4. 原始标定录制
+## 5. 原始标定录制
 
 ```bash
 ./build/host/pilot/flyrat_raw_recorder --self-test
@@ -123,7 +149,7 @@ bag。完整流程、参数和导出格式以
 [`docs/agent/calibration/raw_recording.md`](../docs/agent/calibration/raw_recording.md)
 为准。
 
-## 5. 位姿协议
+## 6. 位姿协议
 
 设备回传 88 字节 `PosePayload`，外层复用
 `libflyrat/include/flyrat/sensors/protocol.hpp` 的 28 字节帧头：
@@ -145,7 +171,7 @@ uint8  reserved[4]
 `device_time_ns` 是 Unix epoch 纳秒。body 为 `imu_link`（FLU），world 原点在
 首次初始化位置。服务只保留最新位姿，主机断线重连不会补发历史帧。
 
-## 6. 行为与限制
+## 7. 行为与限制
 
 - 相机始终按传感器支持的最高帧率采集（1280x480 MJPEG 为 60 fps），再按
   `--fps` 丢弃多余帧；自动曝光上限因此是 1/60 s，暗处不会退到长曝光。
@@ -157,9 +183,10 @@ uint8  reserved[4]
 - SchurVINS 为 **GPL-3.0**，`flyrat_pilot` 链接后组合二进制受 GPL 约束；
   libflyrat 自身源文件仍为 MIT。
 
-## 7. 更多文档
+## 8. 更多文档
 
 - 构建、ROS 2、SITL、实机启动：[`docs/agent/build_and_run.md`](../docs/agent/build_and_run.md)
+- VIO + ToF 速度保持：[`docs/agent/control/velocity_hold.md`](../docs/agent/control/velocity_hold.md)
 - 传感器转发、rosbag 录制、splitter、Kalibr：[`docs/agent/hardware/sensor_forwarding.md`](../docs/agent/hardware/sensor_forwarding.md)
 - 性能与解码调研：[`docs/agent/odometry/performance.md`](../docs/agent/odometry/performance.md)
 - 项目状态与实测指标：[`docs/agent/status/project_status.md`](../docs/agent/status/project_status.md)

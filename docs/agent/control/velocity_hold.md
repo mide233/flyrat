@@ -2,7 +2,8 @@
 
 最后更新：2026-11-13
 
-状态：计划已确认，进入实施。本文同时作为设计说明和分阶段实施计划。
+状态：Phase 1 代码已实现，待 Phase 2 台架 HIL 与 Phase 3 系留验证。
+本文同时作为设计说明和分阶段实施计划。
 
 ## 1. 目标与非目标
 
@@ -84,7 +85,8 @@ MSP 轮询：
 
 - `imu_hz=200`（保持现有 VIO 输入）。
 - `raw_rc_hz=50`（MSP 243 原始杆量）。
-- `rc_hz=50`（进入前原始杆量和悬停油门标定；override 激活后以 243 为准）。
+- `rc_hz=0`（控制路径使用 MSP 243；手动悬停标定用 Betaflight Configurator
+  或独立 MSP 工具读取油门）。
 - `status_hz=10`（armed、msp_override、arming flags）。
 - `attitude_hz=25–50`（仅控制模式启用，用于 HOLD 的 ToF 倾斜补偿和台架标定）。
 
@@ -180,47 +182,61 @@ Phase 0A 只读备份，Phase 0B 修改。
 - `msp_override_failsafe=OFF`。
 - `msp_2_uart=UART1`，`msp_2_baud=921600`。
 
-Phase 0B 目标：
+Phase 0B 已应用的配置（已保存并重启回读验证）：
 
-- `angle_limit=20`。
-- ANGLE 常开：候选规则 `aux 5 1 3 900 2100`（mode 1 = ANGLE，
-  AUX4 全范围）；Phase 0 验证 rule index、channel 索引和模式标志。
-- `rc_expo=0`、`super_rate=0`、`thr_mid=50`、`thr_expo=0`。
+```text
+angle_limit = 20
+aux 0 0 6 900 1700 0 0      # ARM，AUX7 低电平
+aux 1 1 3 900 2100 0 0      # ANGLE 常开，AUX4 全范围
+aux 2 0 0 900 900 0 0       # HORIZON 禁用
+aux 3 0 0 900 900 0 0       # ALT HOLD 禁用
+aux 4 50 3 1700 2100 0 0    # MSP OVERRIDE，AUX4 高电平
+```
+
+- `thr_mid=50`、`thr_expo=0`、rates ACTUAL 7/67/expo 0 未改。
 - 保持 `msp_override_channels_mask=15`、`msp_override_failsafe=OFF`。
 - 先手动解锁，再开 AUX4；确认 override 本身不触发
   `ARMING_DISABLED_MSP`。当前固件代码显示只有显式
   `MSP_SET_ARMING_DISABLED` 才会设置该标志，需台架复核。
+- 备份和写入日志在 `/tmp/opencode/fc_backup/`。
 
 ## 9. 参数
 
-建议的 `flyrat_pilot` 参数：
+已实现的 `flyrat_pilot` 参数：
 
 ```text
 --control                         启用控制线程，默认关闭
 --control-dry-run                 只计算并写 CSV，不发送 RC
---control-stage=alt|forward|full  分阶段验证
---control-bench-allow-disarmed    仅拆桨台架，允许未解锁发送 RC
---hover-throttle X                归一化悬停油门 [0,1]
+--control-stage alt|forward|full  分阶段验证，默认 alt
+--hover-throttle X                归一化悬停油门 (0,1)，默认 0.5
 --max-speed X                     水平最大速度，默认 1.0 m/s
 --max-climb X                     垂直最大速度，默认 0.8 m/s
 --max-tilt X                      最大倾角，默认 20°
 --min-height X                    最低高度，默认 0.2 m
+--pitch-sign S                    pitch 杆量方向，+1 或 -1，默认 +1
+--roll-sign S                     roll 杆量方向，+1 或 -1，默认 +1
 --control-log PATH                控制 CSV
 --control-rate HZ                 控制线程频率，默认 50
---pitch-sign ±1                   pitch 杆量方向标定
---roll-sign ±1                    roll 杆量方向标定
+--control-ignore-armed            仅拆桨台架：忽略 MSP armed
 ```
 
-控制 CSV 建议字段：
+bringup 对应参数：`control:=true`、`control_stage:=`、`hover_throttle:=`、
+`max_speed:=`、`max_climb:=`、`max_tilt:=`、`min_height:=`、
+`pitch_sign:=`、`roll_sign:=`、`control_log:=`、`control_rate:=`、
+`control_dry_run:=true`、`control_ignore_armed:=true`。
+
+控制 CSV 实际字段：
 
 ```text
-t, state, active, valid, armed, msp_override,
-psi, vx_w, vy_w, vx_h, vy_h,
-vx_des, vy_des, ax, ay, vz_des, vz_meas,
-tof_z, tof_vz, tof_valid, vio_state,
-roll_pulse, pitch_pulse, throttle_pulse, yaw_pulse,
-rc_sent, rc_ack, rc_timeouts, last_rc_ack_ms
+time, mode, latched, msp_active, msp_valid, armed, vio_valid, yaw,
+vx_world, vy_world, vx_heading, vy_heading,
+vx_desired, vy_desired, vz_desired, vz_measured,
+ax, ay, pitch_deg, roll_deg, throttle, yaw_pulse,
+tof_valid, tof_height, hold_height
 ```
+
+`time` 是设备 `steady_clock` 秒。`control.csv` 默认写在设备端
+`--control-log` 指定路径，bringup 退出时自动拉到仓库 `control/`。
 
 ## 10. 实施阶段
 
@@ -241,7 +257,9 @@ rc_sent, rc_ack, rc_timeouts, last_rc_ack_ms
 - 用 `aux` 表和 `MSP_STATUS.flight_mode_flags` 验证 ANGLE 常开。
 - 记录修改后的 `diff all`，保存为新的基线。
 
-### Phase 1：控制器与 pilot 集成
+### Phase 1：控制器与 pilot 集成（已完成）
+
+已实现并通过 host 构建、控制器单测和 libflyrat 12 项测试；ARM 交叉编译通过。
 
 新增：
 
@@ -260,7 +278,7 @@ rc_sent, rc_ack, rc_timeouts, last_rc_ack_ms
 
 ### Phase 2：无桨 HIL
 
-- 拆桨、未解锁、`--control-bench-allow-disarmed`。
+- 拆桨、未解锁、`--control-ignore-armed`。
 - 验证 `actual` 跟随计算值、`raw` 保持接收机值。
 - 验证 AUX4 关立即回手动。
 - 验证停发 300 ms 后回接收机。
@@ -321,3 +339,6 @@ rc_sent, rc_ack, rc_timeouts, last_rc_ack_ms
 
 - 2026-11-13：计划确认并落文档；水平速度误差从 body frame 改为 heading frame；
   确定 ANGLE 常开、失效锁存、飞控姿态回退、0.2 m 最低高度。
+- 2026-11-13：Phase 0B 配置已写入并持久化；Phase 1 控制器、pilot 控制线程、
+  bringup 参数和 host 单测已实现；host/ARM 构建和 libflyrat 12 项测试通过。
+  `--pitch-sign` / `--roll-sign` 用于台架标定输出方向。

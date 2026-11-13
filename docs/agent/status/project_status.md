@@ -195,6 +195,26 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   - 数据保存在 `flyrat_bags/20261113_tof_velocity/`（本地未提交），含原始
     bag、设备 CSV、主机回放 CSV 和说明。
 
+### 2.8 VIO + ToF 速度保持
+
+- `flyrat_pilot` 新增 `src/control/velocity_controller.{hpp,cpp}`，只依赖
+  Eigen/标准库，不链接 OSQP/ROS。水平用 heading frame 速度误差，输出期望
+  加速度、期望倾角和 ANGLE roll/pitch 杆量；垂直用世界 z 爬升率闭环输出油门。
+- 约 50 Hz 控制线程读取 MSP 243 原始杆量、MSP STATUS armed、VIO 世界系速度
+  与 yaw、ToF 高度/垂直修正，输出 16 通道 `MSP_SET_RAW_RC`；yaw 和 AUX 直通。
+- 状态机 `MANUAL/WAIT/RAMP/VELOCITY/HOLD`；VIO 超时 200 ms 或 MSP 243 超时
+  100 ms 进入 HOLD，回平、零偏航、ToF 定高或固定悬停，锁存到 AUX4 关闭再打开。
+- 参数：`--control`、`--control-dry-run`、`--control-stage alt|forward|full`、
+  `--hover-throttle`、`--max-speed`、`--max-climb`、`--max-tilt`、
+  `--min-height`、`--pitch-sign`、`--roll-sign`、`--control-log`、
+  `--control-rate`、`--control-ignore-armed`。bringup 对应
+  `control:=true`、`control_stage:=` 等。
+- FC 已配置 ANGLE 常开、`angle_limit=20`、AUX4 高电平启用
+  `BOXMSPOVERRIDE`、`msp_override_channels_mask=15`。设计、状态机和验收标准见
+  [`control/velocity_hold.md`](../control/velocity_hold.md)。
+- 已通过 host/ARM 构建、pilot 控制器 host 单测和 libflyrat 12 项测试；
+  **尚未做无桨 HIL、系留悬停和飞行验证**。
+
 ## 3. 实测指标
 
 | 项目 | 实测值 | 说明 |
@@ -242,6 +262,9 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   ROS 速度发布均已接入；静态 75 cm 与 0.5→1.5 m 升降数据通过验收，倾斜、
   遮挡和长时间漂移测试可按需补做。设计见
   [`estimation/velocity.md`](../estimation/velocity.md)。
+- VIO + ToF 速度保持：**代码完成，未飞行验证**。无桨 HIL、系留悬停标定、
+  单轴速度、全速度环和失效注入均未开始；设计见
+  [`control/velocity_hold.md`](../control/velocity_hold.md)。
 
 以下为其他已知限制：
 
@@ -257,8 +280,8 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - IMU 原始计数默认按 `acc_lsb_per_g=2048`、`gyro_lsb_per_dps=16.4` 换算；
   当前实机已用 Kalibr 标定 scale/misalignment 并在发布前修正，但这两个
   原始量程常数仍需与飞控实际配置一致。
-- `flyrat_pilot` 目前只实现机载 SLAM 和位姿回传，飞控主逻辑（MSP 指令、
-  失效保护、位置控制）仍未实现。
+- `flyrat_pilot` 已实现机载 SLAM、位姿回传和 VIO/ToF 速度保持控制，但速度
+  保持尚未飞行验证；自动任务、位置控制和固件级 MSP 超时兜底仍未实现。
 - adb 链路约 30 MB/s，不能直接转发 640x480/眼@60 的原始 NV12。
 - 里程计已用单个实机桌面 bag 验证短时相对尺度和漂移，尚未验证飞行、长距离
   和长期稳定性。
@@ -277,10 +300,14 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   默认为 `/opt/sysroots/arm64/usr/local`。
 - 机载 SLAM 只在静态桌面场景短时验证；完全静止时跟踪质量会下降，进入
   `RECENTLY_LOST` 后需要移动恢复或发送 `SIGUSR1` 重建前端。
+- 速度保持新增 50 Hz 控制线程、50 Hz MSP 243、10 Hz STATUS 和 25 Hz
+  ATTITUDE，CPU、MSP 链路延迟和丢包尚未在实机复测。
 
 ## 6. 最近提交
 
 ```text
+27692ba feat(pilot): integrate VIO and ToF velocity hold
+4c41c4c docs: add VIO and ToF velocity hold plan
 199c9be fix(bringup): validate ToF numeric options separately
 6e538bc docs: record five-minute pilot performance benchmark
 2bcdf61 feat(pilot): add full-chain benchmark instrumentation
@@ -289,8 +316,6 @@ c1135a0 docs(status): record ToF vertical velocity validation
 45b6440 fix(estimation): re-anchor ToF height bias when stationary
 ab7aec1 feat(estimation): fuse down-facing ToF with VIO vertical velocity
 7e56cbe revert(pilot): drop barometer input for ToF vertical estimation
-b0b8b24 feat(pilot): record ToF and VIO pose in sensor bags
-8c522fe feat(pilot): add raw sensor recorder for calibration
 ```
 
 ## 7. 下一步
@@ -304,4 +329,6 @@ b0b8b24 feat(pilot): record ToF and VIO pose in sensor bags
 7. 将里程计参数 YAML 化，并补充录制 bag 的自动校验与回放回归测试（未开始）。
 8. 下视 ToF 辅助 VIO 的垂直速度观测：代码、ROS 发布与 `flyrat_play`
    转发链路已完成并实机验收；倾斜、遮挡和长时间漂移测试仍可按需补做。
-9. 根据暗光拖影和带宽测试结果，评估更高采集帧率、分辨率或硬件编码方案（未开始，按需）。
+9. VIO + ToF 速度保持：完成无桨 HIL、系留悬停 `hover_throttle` 标定、
+   `alt→forward→full` 分阶段验证和失效注入（代码完成，未开始台架/飞行）。
+10. 根据暗光拖影和带宽测试结果，评估更高采集帧率、分辨率或硬件编码方案（未开始，按需）。
