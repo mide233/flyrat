@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace flyrat::pilot {
@@ -87,6 +88,9 @@ VelocityController::VelocityController(VelocityControllerConfig config)
         || config_.kp_vertical < 0.0 || config_.ki_vertical < 0.0
         || config_.kp_height < 0.0) {
         throw std::invalid_argument("velocity controller gains must be non-negative");
+    }
+    if (config_.entry_throttle_deadband_us < 0.0) {
+        throw std::invalid_argument("entry throttle deadband must be non-negative");
     }
 }
 
@@ -265,12 +269,28 @@ VelocityController::Command VelocityController::normalCommand(
     const bool altitude_hold = config_.stage != ControlStage::kFull;
     if (altitude_hold) {
         if (!input.tof_valid) {
-            command.throttle = config_.hover_throttle;
+            // No absolute height: damp vertical velocity with VIO if it is
+            // still fresh, otherwise fall back to a fixed hover throttle.
             command.vz_desired = 0.0;
-            command.vz_measured = 0.0;
             command.tof_valid = false;
             command.hold_height = false;
-            resetVerticalIntegrator();
+            if (input.vio_valid) {
+                command.vz_measured = input.velocity_world.z();
+                const double ez = command.vz_desired - command.vz_measured;
+                if (integrate && dt > 0.0) {
+                    iz_ += ez * dt;
+                    iz_ = clampValue(iz_, -config_.vertical_integral_limit,
+                        config_.vertical_integral_limit);
+                }
+                command.throttle = config_.hover_throttle
+                    + config_.kp_vertical * ez + config_.ki_vertical * iz_;
+                command.throttle = clampValue(command.throttle,
+                    config_.throttle_min, config_.throttle_max);
+            } else {
+                command.vz_measured = 0.0;
+                command.throttle = config_.hover_throttle;
+                resetVerticalIntegrator();
+            }
         } else {
             if (!have_hold_height_) {
                 hold_height_m_ = std::max(input.tof_height_m, config_.min_height_m);
@@ -418,11 +438,23 @@ VelocityControllerOutput VelocityController::update(
             have_hold_height_ = false;
         }
         break;
-    case ControlMode::kWait:
+    case ControlMode::kWait: {
         if (!raw_current || !input.vio_valid) {
             mode_ = ControlMode::kManual;
             have_entry_ = false;
-        } else if (input.now_s - entry_start_s_ >= config_.entry_s) {
+            break;
+        }
+        // In full mode the throttle stick is a climb-rate command. If the
+        // operator enables hold with the stick low, entering immediately would
+        // command a descent. Wait until the stick is near center so the first
+        // command is close to level flight.
+        const int throttle_offset = std::abs(
+            static_cast<int>(effective.raw_rc[2]) - 1500);
+        const bool throttle_ok = config_.stage != ControlStage::kFull
+            || config_.entry_throttle_deadband_us <= 0.0
+            || throttle_offset
+                <= static_cast<int>(std::llround(config_.entry_throttle_deadband_us));
+        if (throttle_ok && input.now_s - entry_start_s_ >= config_.entry_s) {
             mode_ = ControlMode::kRamp;
             ramp_start_s_ = input.now_s;
             have_entry_ = false;
@@ -430,6 +462,7 @@ VelocityControllerOutput VelocityController::update(
             resetVerticalIntegrator();
         }
         break;
+    }
     case ControlMode::kRamp:
         if (raw_timed_out || vio_timed_out) {
             enterHold(effective);

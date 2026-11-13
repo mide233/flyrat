@@ -128,6 +128,46 @@ void testEntrySequence()
     check(out.send_rc, "velocity sends RC");
 }
 
+void testFullEntryRequiresCenteredThrottle()
+{
+    Rig rig(configFor(ControlStage::kFull));
+    rig.input.raw_rc[2] = 1000;
+
+    auto out = rig.run(1.2);
+    check(out.mode == ControlMode::kWait,
+        "full entry waits for a centered throttle stick");
+    check(!out.send_rc,
+        "full entry does not override RC with a low throttle stick");
+
+    rig.input.raw_rc[2] = 1500;
+    out = rig.run(0.5);
+    check(out.mode == ControlMode::kRamp,
+        "full entry starts after the throttle returns to center");
+    check(out.send_rc, "full ramp sends RC after throttle centers");
+}
+
+void testFullEntryGateCanBeDisabled()
+{
+    VelocityControllerConfig config = configFor(ControlStage::kFull);
+    config.entry_throttle_deadband_us = 0.0;
+    Rig rig(config);
+    rig.input.raw_rc[2] = 1000;
+
+    auto out = rig.run(0.6);
+    check(out.mode == ControlMode::kRamp,
+        "disabled throttle gate enters ramp with low throttle");
+}
+
+void testAltEntryIgnoresThrottle()
+{
+    Rig rig(configFor(ControlStage::kAlt));
+    rig.input.raw_rc[2] = 1000;
+
+    auto out = rig.run(0.6);
+    check(out.mode == ControlMode::kRamp,
+        "alt entry does not require a centered throttle");
+}
+
 void testHeadingFrameRotation()
 {
     Rig rig(configFor(ControlStage::kFull));
@@ -220,6 +260,19 @@ void testTofInvalidUsesWorldVerticalVelocity()
 
     approx(out.vz_measured, -0.5, 1e-9, "ToF invalid uses world z velocity");
     check(out.throttle > 0.5, "descending without ToF adds throttle");
+}
+
+void testAltWithoutTofUsesWorldVerticalVelocity()
+{
+    Rig rig(configFor(ControlStage::kAlt));
+    enterVelocity(rig);
+
+    rig.input.tof_valid = false;
+    rig.input.velocity_world.z() = -0.5;
+    auto out = rig.step();
+
+    approx(out.vz_measured, -0.5, 1e-9, "alt stage without ToF uses world z velocity");
+    check(out.throttle > 0.5, "alt stage damps descent without ToF");
 }
 
 void testVioTimeoutLatchesHold()
@@ -322,12 +375,16 @@ int main()
 {
     testManualAndDisarmed();
     testEntrySequence();
+    testFullEntryRequiresCenteredThrottle();
+    testFullEntryGateCanBeDisabled();
+    testAltEntryIgnoresThrottle();
     testHeadingFrameRotation();
     testForwardStage();
     testAltStage();
     testFullStageVertical();
     testMinimumHeightBlocksDescent();
     testTofInvalidUsesWorldVerticalVelocity();
+    testAltWithoutTofUsesWorldVerticalVelocity();
     testVioTimeoutLatchesHold();
     testRawTimeoutLatchesHold();
     testHoldWithoutTofUsesHover();

@@ -62,6 +62,11 @@ struct VelocityControllerConfig {
 
     double ramp_s = 0.8;
     double entry_s = 0.5;
+    // Full-stage entry gate: require the throttle stick within this many
+    // microseconds of center before starting the ramp. This prevents a low
+    // throttle stick from being interpreted as a large descent command the
+    // instant the operator enables velocity hold. 0 disables the gate.
+    double entry_throttle_deadband_us = 100.0;
     double vio_timeout_s = 0.2;
     double raw_timeout_s = 0.1;
 
