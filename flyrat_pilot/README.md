@@ -125,17 +125,22 @@ bag。完整流程、参数和导出格式以
 
 ## 5. 位姿协议
 
-设备回传 64 字节 `PosePayload`，外层复用
+设备回传 88 字节 `PosePayload`，外层复用
 `libflyrat/include/flyrat/sensors/protocol.hpp` 的 28 字节帧头：
 
 ```text
 uint8  type = 6 (kPose)
 double position[3]       T_world_body 平移，米
 double orientation[4]    x, y, z, w
+double velocity[3]       VIO 世界系速度，米/秒
 uint8  valid
 uint8  state             0..3，对应 odometry::State
-uint8  reserved[6]
+uint8  velocity_valid
+uint8  vertical_valid
+uint8  reserved[4]
 ```
+
+旧的 64 字节包仍可解码，速度按零处理。
 
 `device_time_ns` 是 Unix epoch 纳秒。body 为 `imu_link`（FLU），world 原点在
 首次初始化位置。服务只保留最新位姿，主机断线重连不会补发历史帧。
@@ -148,8 +153,6 @@ uint8  reserved[6]
 - 默认交付 25 fps。当前 NEON + 并行重投影下 `track()` 约 16–17 ms，帧预算
   40 ms；30 fps 约 15–16 ms。性能数据、`--trace` 和 MPP 解码细节见
   [`docs/agent/odometry/performance.md`](../docs/agent/odometry/performance.md)。
-- 启用并行重投影时不要用 `--slam-cpu` 固定 SLAM 线程，工作线程会继承单核
-  亲和性。
 - 只在桌面短时场景验证，尚未做飞行、长距离和长期漂移验证。
 - SchurVINS 为 **GPL-3.0**，`flyrat_pilot` 链接后组合二进制受 GPL 约束；
   libflyrat 自身源文件仍为 MIT。

@@ -24,7 +24,7 @@
 | 主题 | 权威文档 |
 |---|---|
 | 构建、运行、ROS 2、SITL、实机启动 | [`build_and_run.md`](build_and_run.md) |
-| 传感器转发、录制、回放、splitter | [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md) |
+| 传感器转发、压缩双目、bag 录制/回放、splitter | [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md) |
 | 双目/IMU 重新标定的原始录制与导出 | [`calibration/raw_recording.md`](calibration/raw_recording.md) |
 | 性能、分阶段计时、MJPEG 解码、优化记录 | [`odometry/performance.md`](odometry/performance.md) |
 | 项目状态与实测指标 | [`status/project_status.md`](status/project_status.md) |

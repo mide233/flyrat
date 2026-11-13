@@ -103,7 +103,7 @@ ctest --test-dir build/host/libflyrat --output-on-failure
 ctest --test-dir build/host/libflyrat --output-on-failure
 ```
 
-共 10 个测试；其中 `test_odometry_api` 覆盖接口契约，`test_schurvins_integration`
+共 12 个测试；其中 `test_odometry_api` 覆盖接口契约，`test_schurvins_integration`
 覆盖 SchurVINS 初始化、跟踪和轨迹输出。
 
 ### 3.3 工具
@@ -128,16 +128,6 @@ ctest --test-dir build/host/libflyrat --output-on-failure
 
 可选 `--interrupts`、`--lpn`、`--int`、`--poll-ms`。ToF 地址固定为
 `0x60/0x62/0x64/0x66`，不支持通过参数修改。
-
-`stereo_bench`：YUYV 双目相机采集。
-
-```sh
-./build/host/libflyrat/stereo_bench --device /dev/video10 \
-  --width 1280 --height 480 --fps 30 --seconds 5
-```
-
-`--gray` 输出 GRAY8，`--save PREFIX` 指定左右 PGM 的文件名前缀。MJPEG 采集
-和解码分别由 `StereoJpegSource` 与 `MppJpegDecoder` 负责。
 
 `decode_bench`：MJPEG 硬件解码连续运行验收，只使用实时相机，交叉编译时由
 `.script/build_pilot_arm.sh` 一并生成到 `build/arm/decode_bench`。
@@ -366,8 +356,8 @@ ros2 run flyrat_sensors sensor_receiver_node
 
 ### 4.4 机载 SLAM 与位姿回传
 
-`flyrat_pilot` 在设备上本地运行 SchurVINS，只通过 TCP 5001 回传 64 字节
-位姿；主机 `flyrat_pilot_bridge` 发布 ROS 2 话题和 TF。这样相机/IMU 数据不再
+`flyrat_pilot` 在设备上本地运行 SchurVINS，只通过 TCP 5001 回传 88 字节
+位姿（含世界系速度）；主机 `flyrat_pilot_bridge` 发布 ROS 2 话题和 TF。这样相机/IMU 数据不再
 经过 adb，主机只负责可视化和录包。
 
 ```sh
@@ -385,7 +375,6 @@ fps:=N              相机帧率，默认 25
 max_frames:=N       处理 N 帧后退出，0 表示一直运行
 decode:=mpp|cpu     MJPEG 解码器，默认 mpp（失败自动回退 cpu）
 trace:=DIR          设备端开启分阶段计时，退出时拉到 trace/DIR
-slam_cpu:=N         已忽略；并行重投影需要多个核
 trajectory:=PATH    设备端 TUM 轨迹，默认 /tmp/flyrat_pilot.tum
 camera_config:=PATH 主机标定文件，同时推送到设备
 imu_config:=PATH    IMU 标定文件，同时推送到设备
@@ -827,7 +816,7 @@ docker exec -it rat-dev-full bash
 |---|---|
 | 核心库 | `build/host/libflyrat/libflyrat*.a` |
 | 核心测试 | `build/host/libflyrat/test_*` |
-| 硬件工具 | `build/host/libflyrat/{tof_bench,stereo_bench,msp_interact_bench}` |
+| 硬件工具 | `build/host/libflyrat/{tof_bench,msp_interact_bench}` |
 | 实机主程序 | `build/host/pilot/flyrat_pilot` |
 | 传感器转发 | `build/host/pilot/flyrat_sensor_forwarder` |
 | SITL | `flyrat_play/gazebo/third_party/betaflight/obj/main/betaflight_SITL.elf` |

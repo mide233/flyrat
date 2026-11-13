@@ -188,9 +188,9 @@ z_corr  = z_vio + Kz * e
 
 ## 5. ROS 与 bag
 
-### 5.1 PosePayload 扩展
+### 5.1 PosePayload
 
-当前 `PosePayload` 为 64 B。扩展为 88 B，`decode_pose` 同时接受 64 B 和 88 B：
+`PosePayload` 已扩展为 88 B，`decode_pose` 同时接受 64 B 和 88 B：
 
 | 字段 | 大小 |
 |---|---|

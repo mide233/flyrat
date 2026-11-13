@@ -107,8 +107,8 @@ vendored 代码使用 `__ARM_NEON__` 判断，aarch64 GCC 只定义 `__ARM_NEON`
 `std::async` 按相机并行，重投影墙钟时间从 `sum(cam)` 降为 `max(cam)`，
 18–20 ms → 10–13 ms。
 
-注意：启用后不能用 `--slam-cpu`，否则 `std::async` 工作线程继承单核
-亲和性，重投影反而变慢；bringup 脚本会忽略 `slam_cpu:=` 并警告。
+注意：并行重投影需要多核，不要再把 SLAM 线程绑定到单核；旧的 `--slam-cpu`
+参数和 bringup `slam_cpu:=` 已删除。
 
 ### 4.3 未采用的方案
 
@@ -228,8 +228,8 @@ velocity log，不录制 bag）：
   `MPP_DEC_SET_EXT_BUF_GROUP` 和 `MPP_DEC_SET_INFO_CHANGE_READY` 后继续。
 - 只复制 Y 平面，`stride` 为 MPP 的 `hor_stride`；宽高从 JPEG SOF 解析。
 
-`StereoCamera` 的 GStreamer `v4l2src + mppjpegdec` 路径已删除，只保留
-YUYV；历史实现可从 git 找到。
+旧的 `StereoCamera` YUYV 采集路径及其 GStreamer 变体已全部删除；实机只使用
+`StereoJpegSource` + `MppJpegDecoder`/CPU MJPEG 解码。历史实现可从 git 找到。
 
 ### 5.2 `decode_bench`
 

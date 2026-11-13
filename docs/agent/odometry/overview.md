@@ -240,7 +240,7 @@ MPP 异步接口，`decode_bench` 在 25 fps 下连续 60 s 无停流；`flyrat_
 ```
 
 设备端 `flyrat_pilot` 直接读取 V4L2 MJPEG 和 MSP IMU，在本地完成标定修正与
-跟踪，通过 TCP 5001 发送 64 字节 `T_world_body` 位姿。主机
+跟踪，通过 TCP 5001 发送 88 字节 `T_world_body` 位姿与速度。主机
 `flyrat_pilot_bridge` 发布与开发机模式同名的话题和 TF，因此 Foxglove 配置可以
 复用。IMU 的前视窗口和首帧历史与 ROS 节点一致（默认 10 ms / 100 ms）。
 `pilot_bridge` 每收到一帧位姿立即发布；`stamp_source:=host` 用主机接收时间，

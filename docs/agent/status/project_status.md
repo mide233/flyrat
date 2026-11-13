@@ -22,7 +22,7 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - MSP v1 异步客户端 `flyrat::MspInteract`：TCP/串口、轮询、重连、回调与最新快照。
 - `flyrat::hardware::Transport`：串口和 TCP 字节流抽象，单测可注入假传输。
 - 姿态保持 `AttitudeHold`、on-manifold MPC `Ommpc`、`LocalEstimator`、`RcReceiver`。
-- 单元测试 10 个，其中 `test_odometry_api` 覆盖里程计接口契约，`test_schurvins_integration` 覆盖 SchurVINS 初始化、跟踪与轨迹输出。
+- 单元测试 12 个，其中 `test_odometry_api` 覆盖里程计接口契约，`test_schurvins_integration` 覆盖 SchurVINS 初始化、跟踪与轨迹输出。
 
 ### 2.2 实机硬件
 
@@ -33,10 +33,7 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   - 输出裁剪宏统一定义在 `platform/platform.h`，保证 C 驱动和 C++ 读取端
     的 `VL53L5CX_ResultsData` 布局一致。
 - `hardware::Imu`：读取 `MspInteract` 的最新 `MSP_RAW_IMU` 快照。
-- `hardware::StereoCamera`：UVC 双目相机 V4L2 采集，仅 YUYV。
-  - `kYuyv`：原始 YUYV，可输出 YUYV 或 GRAY8。
-  - `kGray8`：直接输出灰度（可选）。
-- `hardware::StereoJpegSource`：不解码的原始 MJPEG 采集，供 adb 转发使用；
+- `hardware::StereoJpegSource`：不解码的原始 MJPEG 采集，供机载解码和 adb 转发使用；
   始终向 V4L2 请求传感器支持的最大采集率（1280x480 为 60 fps），按 `fps`
   丢帧交付，以限制自动曝光时长。
 - `hardware::MppJpegDecoder`：`dlopen` 加载 `librockchip_mpp`，异步解码
@@ -108,7 +105,7 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - 会导致进程退出的 IMU 时序已处理：只有帧时间戳落在 IMU 样本区间内才调用前端，
   ROS 节点提供 `imu_lookahead` 帧后样本。
 - `test_odometry_api` 覆盖接口契约，`test_schurvins_integration` 覆盖初始化、
-  跟踪和轨迹输出；10 个测试全部通过。
+  跟踪和轨迹输出；12 个测试全部通过。
 - 旧标定下实机 28 s 桌面 bag（静止 → 升高 35 cm → 回原位）回放验证：首帧开始
   跟踪，z 轨迹 0.008 → 0.364 → 0.016 m，最大水平偏移约 2.5 cm，结束时漂移约
   1.4 cm，输出约 39–45 Hz。
@@ -241,9 +238,9 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - `flyrat_pilot` 飞控主逻辑（MSP 指令、失效保护、位置控制）：**未开始**。
 - 跟踪失败后的自动重初始化：**未开始**。
 - 里程计参数 YAML 化、bag 自动校验与回放回归：**未开始**。
-- 下视 ToF + VIO 速度观测：**实现完成，待实机数据验收**。VIO 内部速度已暴露，
-  垂直互补修正和 ROS 速度发布已接入；当前下视 ToF 贴桌面（0 mm），需要抬起
-  飞机重新录 bag 做静态漂移、升降和遮挡测试。设计见
+- 下视 ToF + VIO 速度观测：**已实机验收**。VIO 内部速度、垂直互补修正和
+  ROS 速度发布均已接入；静态 75 cm 与 0.5→1.5 m 升降数据通过验收，倾斜、
+  遮挡和长时间漂移测试可按需补做。设计见
   [`estimation/velocity.md`](../estimation/velocity.md)。
 
 以下为其他已知限制：
@@ -251,7 +248,8 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - ToF 地址是易失的：断电后回到 0x52。当前程序会自动探测并恢复，但四颗初始化
   约 7.2 秒，其中主要是 ULD 固件下载和参数配置。
 - ToF 地址扫描会遍历 0x08–0x77；如果总线上还有其他 I2C 器件，应避免地址冲突。
-- 双目原生 MJPEG 有损；需要原始画质时要改用 YUYV 或 NV12，但 adb 带宽不足。
+- 双目原生 MJPEG 有损；YUYV 采集实现已删除。需要原始画质时需外部采集或恢复
+  历史实现，且 adb 带宽不足以承载未压缩双目。
 - 双目与 ToF 没有硬件同步，时间戳来自各自采集/接收路径。
 - 双目与 IMU 没有硬件同步；ROS 节点只用 1 Hz `TIME` 帧估计设备/主机偏移，
   避免把 JPEG 解码时间算进图像时间戳。
@@ -283,23 +281,16 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 ## 6. 最近提交
 
 ```text
-2f68c65 refactor(script): remove non-bringup modes
-4dfd3c4 refactor(script): merge bringup flows into a single entry
-2625c66 refactor: share clock helpers and consolidate docs
-dfcd594 calib: update stereo and IMU intrinsics
-ebe134f feat(pilot): stream raw sensor recording to Foxglove
-8b02c92 feat(pilot): add raw sensor recorder for calibration
-9b76fd9 chore: align docs and scripts with compressed stereo and max-FPS capture
-81a69d5 feat(camera): always capture at max FPS and decimate to target rate
-048df4f feat(sensors): record one compressed stereo stream and split it on replay
-1e3887e feat(msp): read pre-override RC channels from Betaflight
-160bc99 feat(pilot): record and replay camera and IMU sensors
-d170019 chore: clean up docs and scripts after decode and reprojection changes
-9e84e8b chore(bringup): default to MPP decode and add trace option
-4222e97 perf(odometry): enable ARM NEON paths and async stereo reprojection
-f7c1f01 feat(pilot): trace per-stage SLAM timing
-f22a409 feat(pilot): add opt-in Rockchip MPP MJPEG decode
-c565858 refactor(odometry): decode MJPEG through Rockchip MPP directly
+199c9be fix(bringup): validate ToF numeric options separately
+6e538bc docs: record five-minute pilot performance benchmark
+2bcdf61 feat(pilot): add full-chain benchmark instrumentation
+73e15c8 feat(odometry): publish ToF-corrected body velocity
+c1135a0 docs(status): record ToF vertical velocity validation
+45b6440 fix(estimation): re-anchor ToF height bias when stationary
+ab7aec1 feat(estimation): fuse down-facing ToF with VIO vertical velocity
+7e56cbe revert(pilot): drop barometer input for ToF vertical estimation
+b0b8b24 feat(pilot): record ToF and VIO pose in sensor bags
+8c522fe feat(pilot): add raw sensor recorder for calibration
 ```
 
 ## 7. 下一步
