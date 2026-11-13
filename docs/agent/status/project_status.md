@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-11-11
+最后更新：2026-11-13
 
 ## 1. 项目目标
 
@@ -84,7 +84,9 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 一键脚本 `.script/bringup.sh raw`；完整流程见
 [`calibration/raw_recording.md`](../calibration/raw_recording.md)。已在开发机
 用 Radiolink F722（200 Hz）和 UVC 相机（测试机仅支持 30 fps 采集，交付
-10 fps）验证：3 秒录制得到 601 个 IMU 样本、28 帧图像，无队列丢帧，导出正常。
+10 fps）完成端到端验证：3 秒录制得到 601 个 IMU 样本、28 帧图像，无队列丢帧，
+导出正常。目标设备相机 1280×480@60 的录制、长时间运行和设备端存储清理
+尚未验收。
 
 ### 2.4 里程计后端
 
@@ -107,9 +109,12 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   ROS 节点提供 `imu_lookahead` 帧后样本。
 - `test_odometry_api` 覆盖接口契约，`test_schurvins_integration` 覆盖初始化、
   跟踪和轨迹输出；10 个测试全部通过。
-- 实机 28 s 桌面 bag（静止 → 升高 35 cm → 回原位）回放验证：首帧开始跟踪，
-  z 轨迹 0.008 → 0.364 → 0.016 m，最大水平偏移约 2.5 cm，结束时漂移约
+- 旧标定下实机 28 s 桌面 bag（静止 → 升高 35 cm → 回原位）回放验证：首帧开始
+  跟踪，z 轨迹 0.008 → 0.364 → 0.016 m，最大水平偏移约 2.5 cm，结束时漂移约
   1.4 cm，输出约 39–45 Hz。
+- 2026-11-13 更新的双目内参、`T_left_right`、`T_body_camera` 和 IMU 内参
+  已在实机复跑 odometry 并接受；尚未形成新的量化指标。飞行/手持、长距离和
+  长时间稳定性验证未开始。
 - 深度范围已按近场调整为 0.25–20 m，初始化阈值为 40/40/30/10 px；上游默认
   1–50 m 和 60/80/70/30 在 0.4–1 m 桌面场景会初始化失败并导致纯 IMU 漂移。
 
@@ -133,8 +138,9 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - `trajectory_path` 非空时，节点退出前写 TUM 轨迹。
 - `bringup.launch.py` / `.script/bringup.sh sensors`：一条命令拉起 adb forward、
   设备 forwarder、接收节点和 `odometry_node`，可选 Foxglove；退出时自动清理。
-- 已用实机 28 s 桌面 bag 验证短时轨迹：0.35 m 升降、水平漂移约 1 cm；
-  尚未做飞行、长距离和长期稳定性验证。
+- 已用旧标定下实机 28 s 桌面 bag 验证短时轨迹：0.35 m 升降、水平漂移约
+  1 cm；2026-11-13 新标定已实机复跑并接受。飞行、长距离和长期稳定性验证
+  未开始。
 - IMU 的 scale/misalignment 仍由 `flyrat_sensors/config/imu_intrinsics.yaml`
   在发布前修正；IMU 时间戳扣除约 5.1 ms 的相机–IMU 固定时间差。
 - `imu.T_body_camera` 使用 `kalibr_ws/` 标定的相机→IMU 外参：相机倒置安装，
@@ -150,6 +156,8 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   `odometry_map -> imu_link` 动态 TF 和相机静态 TF。
 - 已支持 `--decode cpu|mpp`（MPP 失败自动回退 CPU）、`--trace DIR`、
   `--record/--replay DIR`、`--msp-raw-rc-hz N` 等选项。
+- `--msp-raw-rc-hz` 已接入 MSP 243，但只完成固件/客户端单次查询验证；
+  pilot 端到端联调和 `MSP_SET_RAW_RC` 注入后的 `actual != raw` 验证尚未验收。
 - 相机固定以传感器最高帧率采集（1280x480 为 60 fps），按 `--fps` 丢帧交付，
   以限制自动曝光时间；统计行 `cam_throttled` 记录被丢弃的采集帧。
 - 性能优化包括 NEON 金字塔/patch score/feature alignment、双目并行重投影、
@@ -179,7 +187,7 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 | 机载 SLAM（30 fps） | CPU 约 1.23–1.44 核，RSS 约 22 MB | `track()` p50/p95 16.0/18.3 ms，age 42.3/46.4 ms |
 | 机载端到端延迟 | 约 70–100 ms | 采集到主机接收；设备时钟快 55–64 ms，`ros2 topic delay` 需校正 |
 | 机载二进制 | 约 11 MB | 静态 OpenCV/glog/yaml-cpp，只依赖 libc/libm |
-| 里程计后端 | SchurVINS | 实机 28 s bag：0.35 m 升降，结束水平漂移约 1.4 cm |
+| 里程计后端 | SchurVINS | 旧标定下实机 28 s bag：0.35 m 升降，结束水平漂移约 1.4 cm |
 
 优化前基线和分阶段数据见 `docs/agent/odometry/performance.md`。
 
@@ -189,6 +197,20 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 [`build_and_run.md`](../build_and_run.md)。
 
 ## 5. 已知限制
+
+以下事项在 2026-11-13 经项目确认：
+
+- 机载 SLAM 的飞行/手持、长距离、长时间稳定性和温度测试：**未开始**。
+- 双目/IMU 时间对齐、曝光延迟与 `imu_lookahead` 运动场景标定：**已计划，未开始**。
+- 原始录制在目标设备 1280×480@60 相机上的验收、长时间录制和设备端存储清理：
+  **未验收**。
+- MSP 243 原始 RC 的 pilot 端到端联调与 `actual != raw` 验证：**未验收**。
+- `flyrat_pilot` 飞控主逻辑（MSP 指令、失效保护、位置控制）：**未开始**。
+- 跟踪失败后的自动重初始化：**未开始**。
+- 里程计参数 YAML 化、bag 自动校验与回放回归：**未开始**。
+- ToF 融合进状态估计/里程计：**计划中，未开始**。
+
+以下为其他已知限制：
 
 - ToF 地址是易失的：断电后回到 0x52。当前程序会自动探测并恢复，但四颗初始化
   约 7.2 秒，其中主要是 ULD 固件下载和参数配置。
@@ -225,6 +247,12 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 ## 6. 最近提交
 
 ```text
+2f68c65 refactor(script): remove non-bringup modes
+4dfd3c4 refactor(script): merge bringup flows into a single entry
+2625c66 refactor: share clock helpers and consolidate docs
+dfcd594 calib: update stereo and IMU intrinsics
+ebe134f feat(pilot): stream raw sensor recording to Foxglove
+8b02c92 feat(pilot): add raw sensor recorder for calibration
 9b76fd9 chore: align docs and scripts with compressed stereo and max-FPS capture
 81a69d5 feat(camera): always capture at max FPS and decimate to target rate
 048df4f feat(sensors): record one compressed stereo stream and split it on replay
@@ -240,13 +268,12 @@ c565858 refactor(odometry): decode MJPEG through Rockchip MPP directly
 
 ## 7. 下一步
 
-1. 在飞行/手持移动场景验证机载 SchurVINS 的尺度、漂移和实时率，并做长时间
-   稳定性与温度测试。
-2. 补充双目/IMU 时间对齐与曝光延迟标定，确认 `imu_lookahead` 在运动场景下
-   仍然合适。
-3. 评估 ToF、双目、IMU 的统一时间戳策略，必要时在设备端增加硬件同步。
-4. 在 `flyrat_pilot` 中加入飞控主逻辑、失效保护和链路健康状态；位姿接口
-   已经具备，可直接接到位置环。
-5. 根据暗光拖影和带宽测试结果，评估更高采集帧率、分辨率或硬件编码方案。
-6. 实现跟踪失败后的自动重初始化，减少对 `SIGUSR1` 人工干预的依赖。
-7. 补充录制 bag 的自动校验与回放回归测试（帧数、时间戳、轨迹一致性）。
+1. 机载 SLAM 的运动、长距离、长时间与温度稳定性验证（未开始，最高优先）。
+2. 双目/IMU 时间对齐与曝光延迟标定，确认 `imu_lookahead` 在运动场景下仍然合适（已计划，未开始）。
+3. 在目标设备 1280×480@60 相机上验收原始录制，并确定设备端存储清理策略（未验收）。
+4. `flyrat_pilot` 接入 MSP 243 的端到端联调，以及注入 `MSP_SET_RAW_RC` 后 `actual != raw` 的验证（未验收）。
+5. 在 `flyrat_pilot` 中加入飞控主逻辑、失效保护、链路健康状态和位置控制（未开始）。
+6. 实现跟踪失败后的自动重初始化，减少对 `SIGUSR1` 人工干预的依赖（未开始）。
+7. 将里程计参数 YAML 化，并补充录制 bag 的自动校验与回放回归测试（未开始）。
+8. 将 ToF 融合进状态估计/里程计，并统一 ToF、双目、IMU 的时间戳策略（计划中，未开始）。
+9. 根据暗光拖影和带宽测试结果，评估更高采集帧率、分辨率或硬件编码方案（未开始，按需）。
