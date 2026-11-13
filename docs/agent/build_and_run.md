@@ -446,7 +446,8 @@ control_ignore_armed:=true 仅拆桨台架，忽略 MSP armed
 - AUX4 高电平时 MSP override 激活；pilot 读 MSP 243 的原始杆量，把
   roll/pitch 解释为 heading frame 速度，throttle 中位为 0 爬升率，yaw 直通。
 - 进入前要求 MSP 243 `active && valid`、飞控已解锁、VIO `tracking` 且速度有效
-  持续 0.5 s；AETR 从原始杆量渐变 0.5–0.8 s。
+  持续 0.5 s；`full` 阶段还要求油门杆在 1500±100 µs 内，避免低位油门被当作
+  下降指令。满足后 AETR 从原始杆量渐变 0.5–0.8 s。
 - VIO 超时 200 ms、MSP 243 超时 100 ms 或未解锁时进入 HOLD/手动：回平、
   零偏航，ToF 有效时定高，否则固定悬停；锁存到 AUX4 关闭再打开。
 - `control.csv` 字段包含状态、MSP active/valid、heading 速度、期望速度、倾角、
@@ -454,7 +455,10 @@ control_ignore_armed:=true 仅拆桨台架，忽略 MSP armed
 - 飞控需要 ANGLE 常开、`angle_limit=20`、AUX4 高电平启用
   `BOXMSPOVERRIDE`、`msp_override_channels_mask=15`。配置和完整设计见
   [`control/velocity_hold.md`](control/velocity_hold.md)。
-- 目前只完成 host/ARM 构建和控制器单测，**未做无桨 HIL、系留和飞行验证**。
+- 台架 dry-run 已通过：ALT 阶段会进入 `velocity`；FULL 阶段低油门停在
+  `wait`，确认门控生效。全程未发送 MSP RC。
+- 目前只完成 host/ARM 构建、控制器单测和 dry-run，**未做无桨 HIL、系留和
+  飞行验证**。
 
 性能基线（RK3566，640x480/眼，静态近距桌面）：
 

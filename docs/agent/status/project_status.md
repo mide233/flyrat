@@ -204,6 +204,10 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   与 yaw、ToF 高度/垂直修正，输出 16 通道 `MSP_SET_RAW_RC`；yaw 和 AUX 直通。
 - 状态机 `MANUAL/WAIT/RAMP/VELOCITY/HOLD`；VIO 超时 200 ms 或 MSP 243 超时
   100 ms 进入 HOLD，回平、零偏航、ToF 定高或固定悬停，锁存到 AUX4 关闭再打开。
+- `full` 阶段进入门控：油门杆必须在 1500±100 µs 内才允许从 WAIT 进入 RAMP，
+  避免低位油门被解释为大下降率；`alt`/`forward` 不受此门控影响。
+- ToF 无效但 VIO 有效时，ALT/FORWARD 用 VIO 世界 z 速度做垂直阻尼；两者都
+  无效才回固定悬停油门。
 - 参数：`--control`、`--control-dry-run`、`--control-stage alt|forward|full`、
   `--hover-throttle`、`--max-speed`、`--max-climb`、`--max-tilt`、
   `--min-height`、`--pitch-sign`、`--roll-sign`、`--control-log`、
@@ -212,8 +216,10 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - FC 已配置 ANGLE 常开、`angle_limit=20`、AUX4 高电平启用
   `BOXMSPOVERRIDE`、`msp_override_channels_mask=15`。设计、状态机和验收标准见
   [`control/velocity_hold.md`](../control/velocity_hold.md)。
-- 已通过 host/ARM 构建、pilot 控制器 host 单测和 libflyrat 12 项测试；
-  **尚未做无桨 HIL、系留悬停和飞行验证**。
+- 已通过 host/ARM 构建、pilot 控制器 host 单测和 libflyrat 12 项测试。
+- 台架 dry-run（未注入 MSP RC）：ALT 300 帧进入 `velocity`，油门约 0.5；
+  FULL 100 帧在油门 880 µs 时保持 `wait`，门控生效。
+- **尚未做无桨 HIL、系留悬停和飞行验证**。
 
 ## 3. 实测指标
 

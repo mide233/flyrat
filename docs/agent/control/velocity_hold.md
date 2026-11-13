@@ -1,9 +1,9 @@
 # VIO + ToF 速度保持
 
-最后更新：2026-11-13
+最后更新：2026-11-14
 
-状态：Phase 1 代码已实现，待 Phase 2 台架 HIL 与 Phase 3 系留验证。
-本文同时作为设计说明和分阶段实施计划。
+状态：Phase 1 代码已实现；台架 dry-run（不发送 MSP RC）已跑通，待 Phase 2
+台架 HIL 与 Phase 3 系留验证。本文同时作为设计说明和分阶段实施计划。
 
 ## 1. 目标与非目标
 
@@ -147,14 +147,17 @@ throttle = hover_throttle
 | 状态 | 进入条件 | 输出 | 退出 |
 |---|---|---|---|
 | `MANUAL` | AUX4 低 / 未解锁 / control 关闭 | 不发 RC | 条件满足 → `WAIT` |
-| `WAIT` | active && valid && armed，VIO 未就绪 | 不发 RC，保持手动 | VIO 有效 0.5 s → `RAMP` |
-| `RAMP` | VIO 就绪 | raw AETR → 计算值，0.5–1 s 渐变 | 完成 → `VELOCITY`；失效 → `HOLD` |
+| `WAIT` | active && valid && armed，VIO 就绪 | 不发 RC，保持手动 | 0.5 s 且（`full` 时油门回中）→ `RAMP` |
+| `RAMP` | 进入条件满足 | raw AETR → 计算值，0.5–1 s 渐变 | 完成 → `VELOCITY`；失效 → `HOLD` |
 | `VELOCITY` | 渐变完成 | 正常速度控制 | VIO 失效 >200 ms 或 243 invalid >100 ms → `HOLD` |
 | `HOLD` | 上述失效 | 回平、零偏航；ToF 有效定高，否则固定悬停 | AUX4 关 → `MANUAL`；锁存，需关再开 |
 
 补充：
 
 - `WAIT` 不发 RC 时，飞控继续使用接收机 AETR；用户仍可手动飞行。
+- `full` 阶段进入门控：油门杆必须在 `1500 ± 100 µs`（1400–1600）内才从
+  `WAIT` 进入 `RAMP`。否则保持 `WAIT`、不覆写，避免油门杆在最低位时被
+  解释为大下降率。`alt`/`forward` 的油门由控制器接管，不受此门控影响。
 - AUX4 关闭时 `BOXMSPOVERRIDE` 立即失效，飞控立即回接收机；pilot 停止发送。
 - `HOLD` 不响应杆量；VIO 恢复不自动恢复速度模式。
 - `HOLD` 锁存，必须 AUX4 关闭再打开，且重新满足进入条件才恢复。
@@ -225,6 +228,9 @@ bringup 对应参数：`control:=true`、`control_stage:=`、`hover_throttle:=`�
 `pitch_sign:=`、`roll_sign:=`、`control_log:=`、`control_rate:=`、
 `control_dry_run:=true`、`control_ignore_armed:=true`。
 
+内部配置 `entry_throttle_deadband_us` 默认 100 µs，仅用于 `full` 阶段进入
+门控；设为 0 可关闭。该参数暂不暴露为 CLI，避免台架误关闭安全门控。
+
 控制 CSV 实际字段：
 
 ```text
@@ -277,6 +283,12 @@ tof_valid, tof_height, hold_height
   `docs/agent/status/project_status.md`。
 
 ### Phase 2：无桨 HIL
+
+台架 dry-run 已完成：`control_dry_run:=true`、`--control-ignore-armed`，
+ALT 阶段进入 `velocity` 并输出约 0.5 油门；FULL 阶段在油门 880 µs 时停在
+`wait`，确认低油门不会进入速度模式。全程未发送 `MSP_SET_RAW_RC`。
+
+以下 HIL 需要用户明确同意后才能注入 MSP RC：
 
 - 拆桨、未解锁、`--control-ignore-armed`。
 - 验证 `actual` 跟随计算值、`raw` 保持接收机值。
