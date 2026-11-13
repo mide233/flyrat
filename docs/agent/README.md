@@ -16,6 +16,7 @@
    - 里程计 → [`odometry/overview.md`](odometry/overview.md)
    - 坐标系与变换 → [`odometry/coordinates.md`](odometry/coordinates.md)
    - 性能、分阶段计时、MJPEG 解码与优化 → [`odometry/performance.md`](odometry/performance.md)
+   - VIO + ToF 速度保持 → [`control/velocity_hold.md`](control/velocity_hold.md)
 
 ## 权威文档映射
 
@@ -27,6 +28,7 @@
 | 传感器转发、压缩双目、bag 录制/回放、splitter | [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md) |
 | 双目/IMU 重新标定的原始录制与导出 | [`calibration/raw_recording.md`](calibration/raw_recording.md) |
 | 性能、分阶段计时、MJPEG 解码、优化记录 | [`odometry/performance.md`](odometry/performance.md) |
+| VIO + ToF 速度保持设计与实施计划 | [`control/velocity_hold.md`](control/velocity_hold.md) |
 | 项目状态与实测指标 | [`status/project_status.md`](status/project_status.md) |
 | 坐标与标定 | [`odometry/coordinates.md`](odometry/coordinates.md) |
 | Betaflight SITL / Gazebo | [`simulation/betaflight_sitl_gazebo.md`](simulation/betaflight_sitl_gazebo.md) |
@@ -74,6 +76,12 @@ Foxglove 直接使用对应的专用脚本。
 
 - [`simulation/betaflight_sitl_gazebo.md`](simulation/betaflight_sitl_gazebo.md)
   Betaflight SITL、Gazebo、ROS 2 控制、Foxglove、相机桥和定位链路。
+
+### 控制
+
+- [`control/velocity_hold.md`](control/velocity_hold.md)
+  VIO + ToF 速度保持的坐标系、控制律、状态机、失效策略、FC 配置和分阶段
+  实施计划。
 
 ### 里程计
 

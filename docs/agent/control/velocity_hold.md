@@ -1,0 +1,323 @@
+# VIO + ToF 速度保持
+
+最后更新：2026-11-13
+
+状态：计划已确认，进入实施。本文同时作为设计说明和分阶段实施计划。
+
+## 1. 目标与非目标
+
+目标：
+
+- 飞控 **ANGLE 常开**，AUX4 高电平只启用 `BOXMSPOVERRIDE`。
+- `flyrat_pilot` 以约 50 Hz 读取 MSP 243 的接收机原始杆量，把杆量解释为
+  期望速度，用 VIO + ToF 速度观测做闭环，输出 16 通道
+  `MSP_SET_RAW_RC` 覆写 AETR。
+- 水平速度保持，垂直爬升率保持；ToF 有效时提供绝对高度和最低高度保护。
+- VIO 或 MSP 243 失效时回平并保持高度/悬停，锁存到用户关闭 AUX4 再打开。
+
+非目标（首版）：
+
+- 定点悬停、位置保持、航向保持。
+- Betaflight 原生 POS_HOLD / ALT_HOLD。
+- ACRO 角速率闭环。
+- 实时状态话题、蜂鸣器提示。
+- 改固件做 pilot 死亡后的 MSP 超时安全兜底。
+
+## 2. 已确认决策
+
+- 飞机没有磁罗盘，也没有带罗盘的 GPS；首版不使用原生 POS_HOLD。
+- 水平速度环使用 heading frame，不使用机体系速度误差。
+- yaw 源使用 VIO `T_world_body`，不使用飞控 yaw。
+- 偏航时期望速度方向连续跟随机头；接受偏航+横移的旋转耦合。
+- 油门杆表示世界 z 方向爬升率，中位 1500 = 0；低于 0.2 m 禁止继续下降。
+- 安全限幅：水平 1.0 m/s，垂直 ±0.8 m/s，最大倾角 20°，最低高度 0.2 m。
+- FC 配置先只读备份，再修改。
+- Phase 2 允许拆桨台架注入 MSP RC；不解锁、不装桨。
+- VIO 失效后 ToF 定高的倾斜补偿回退飞控 `MSP_ATTITUDE`。
+- MSP 243 `active=true` 但 `valid=false` 超过 100 ms 进入 HOLD。
+- 首版接受 pilot 进程死亡后飞控约 300 ms 回接收机杆量；后续固件再补安全兜底。
+
+## 3. 坐标系与速度定义
+
+- `W`：VIO world，重力对齐，z 向上，yaw 任意。
+- `ψ`：机体 x 轴在 `W` 水平面上的投影方向，即当前机体 yaw。
+- `H`：`W` 绕 z 轴旋转 `ψ`。`x_H` 为机头水平投影，`y_H` 为右侧，
+  `z_H` 仍为世界向上，不是机体 z。
+
+```text
+ψ = atan2(R_wb(1,0), R_wb(0,0))
+v_H = Rz(-ψ) · v_W
+
+vx_des = pitch_stick × Vmax
+vy_des = roll_stick  × Vmax
+
+ex = vx_des - v_H.x
+ey = vy_des - v_H.y
+```
+
+`R_wb` 来自 `T_world_body`。VIO world 的 yaw 偏置会在 `Rz(-ψ)·v_W` 中抵消，
+不需要和飞控 yaw 对齐。VIO yaw 自身的缓慢漂移仍然存在，因此“前”会随时间
+缓慢旋转；这是速度保持，不是航向保持。
+
+垂直方向使用世界 z 速度：ToF 有效时用 `VerticalCorrector` 的 `corrected_vz`，
+ToF 无效时用 `VIO velocity.world.z()`。不使用机体系速度的 z 分量。
+
+## 4. 数据流与线程
+
+```text
+MSP 243 raw (50 Hz) ─────┐
+MSP STATUS armed (10 Hz) ─┤
+VIO world velocity + yaw ─┼→ 50 Hz 控制线程 → 16ch MSP_SET_RAW_RC → FC ANGLE
+ToF height/vz ────────────┤
+MSP ATTITUDE (25–50 Hz) ──┘
+```
+
+- `flyrat_pilot` 主循环继续以相机帧驱动 VIO（约 25 fps），把最新
+  `velocity.world`、`T_world_body`、ToF 高度/垂直修正、VIO 状态写入控制快照。
+- 控制线程约 50 Hz，读取快照和 MSP 最新帧，计算 AETR 并调用
+  `MspInteract::send_rc()`。
+- `send_rc()` 要求恰好 16 通道，非阻塞单槽 mailbox；I/O 线程发送且不等 ACK。
+- 控制线程必须在 `MspInteract` 销毁前停止并 join。
+- 控制模式默认关闭；bringup 必须显式 `control:=true`。
+
+MSP 轮询：
+
+- `imu_hz=200`（保持现有 VIO 输入）。
+- `raw_rc_hz=50`（MSP 243 原始杆量）。
+- `rc_hz=50`（进入前原始杆量和悬停油门标定；override 激活后以 243 为准）。
+- `status_hz=10`（armed、msp_override、arming flags）。
+- `attitude_hz=25–50`（仅控制模式启用，用于 HOLD 的 ToF 倾斜补偿和台架标定）。
+
+## 5. 控制律
+
+### 5.1 水平速度环
+
+```text
+ax = clamp(Kp_h·ex + Ki_h·∫ex, ±a_max)
+ay = clamp(Kp_h·ey + Ki_h·∫ey, ±a_max)
+
+pitch_angle = atan2(ax, g)
+roll_angle  = atan2(ay, g)
+
+pitch_pulse = 1500 + sign_pitch × (pitch_angle / angle_limit) × 500
+roll_pulse  = 1500 + sign_roll  × (roll_angle  / angle_limit) × 500
+```
+
+- `Vmax=1.0 m/s`，`a_max=1.0 m/s²`，`angle_limit=20°`。
+- `a_max=1.0` 对应约 5.8° 倾角，20° 是安全上限。
+- `pitch/roll` 符号在 Phase 0 用 `MSP_ATTITUDE` 和杆量方向标定。
+- 初始增益建议 `Kp_h=1.5–2.0`、`Ki_h=0.3–0.5`，Phase 3 现场调。
+- 积分限幅和条件积分，防止地面/饱和时累积。
+
+### 5.2 垂直速度环
+
+```text
+vz_des = throttle_stick × 0.8
+
+throttle = hover_throttle
+         + Kp_z·(vz_des - vz_meas)
+         + Ki_z·∫(vz_des - vz_meas)
+```
+
+- 中位 1500 = 0 爬升率；上限 ±0.8 m/s。
+- ToF 高度 <0.2 m 时，若 `vz_des < 0`，强制置 0；ToF 无效时该保护不可用。
+- `hover_throttle` 首飞前系留手动悬停 10–20 s 标定。
+- 初始 `Kp_z=0.5`、`Ki_z=0.2`，限幅 `[0.15, 0.85]`。
+
+### 5.3 偏航与 AUX
+
+- yaw 直通 raw，首版不限制偏航角速率。
+- AUX 直通 raw。
+- 输出 16 通道；只有 AETR 被 MSP override 覆盖，AUX 仍由接收机控制。
+
+### 5.4 HOLD 定高
+
+- VIO 无效、ToF 有效：回平、零偏航，用 ToF 高度做定高。
+  - ToF 高度低通；垂直速度由高度差分低通得到。
+  - 外环 `vz_des = clamp(Kp_alt·(z_target - z_tof), ±0.5)`，再进入垂直速度环。
+  - ToF 倾斜补偿使用飞控 `MSP_ATTITUDE` 的 roll/pitch。
+- VIO 无效、ToF 无效：回平、零偏航，固定 `hover_throttle`。
+- HOLD 进入时捕获当前 ToF 高度作为 `z_target`。
+- HOLD 中 ToF 失效：固定悬停；ToF 恢复：恢复定高，但速度模式仍锁存。
+
+## 6. 状态机
+
+| 状态 | 进入条件 | 输出 | 退出 |
+|---|---|---|---|
+| `MANUAL` | AUX4 低 / 未解锁 / control 关闭 | 不发 RC | 条件满足 → `WAIT` |
+| `WAIT` | active && valid && armed，VIO 未就绪 | 不发 RC，保持手动 | VIO 有效 0.5 s → `RAMP` |
+| `RAMP` | VIO 就绪 | raw AETR → 计算值，0.5–1 s 渐变 | 完成 → `VELOCITY`；失效 → `HOLD` |
+| `VELOCITY` | 渐变完成 | 正常速度控制 | VIO 失效 >200 ms 或 243 invalid >100 ms → `HOLD` |
+| `HOLD` | 上述失效 | 回平、零偏航；ToF 有效定高，否则固定悬停 | AUX4 关 → `MANUAL`；锁存，需关再开 |
+
+补充：
+
+- `WAIT` 不发 RC 时，飞控继续使用接收机 AETR；用户仍可手动飞行。
+- AUX4 关闭时 `BOXMSPOVERRIDE` 立即失效，飞控立即回接收机；pilot 停止发送。
+- `HOLD` 不响应杆量；VIO 恢复不自动恢复速度模式。
+- `HOLD` 锁存，必须 AUX4 关闭再打开，且重新满足进入条件才恢复。
+- 首版不实现 pilot 死亡后的固件兜底；飞控约 300 ms 后回接收机。
+
+## 7. 失效矩阵
+
+| VIO | ToF | 行为 |
+|---|---|---|
+| 有效 | 有效 | 正常速度控制，ToF 修正垂直速度 |
+| 有效 | 无效 | 水平正常，垂直用 VIO `v_W.z`；ToF 恢复自动切回 |
+| 无效 | 有效 | `HOLD`：回平 + ToF 定高；飞控姿态做倾斜补偿 |
+| 无效 | 无效 | `HOLD`：回平 + 固定悬停油门 |
+| 243 invalid >100 ms | — | `HOLD`，锁存 |
+| pilot 死亡 | — | 飞控约 300 ms 后回接收机 |
+
+## 8. 飞控配置
+
+Phase 0A 只读备份，Phase 0B 修改。
+
+已确认的当前基线：
+
+- AUX4 高电平映射 `BOXMSPOVERRIDE`：`aux 4 50 3 1700 2100`。
+- `msp_override_channels_mask=15`（AETR）。
+- `msp_override_failsafe=OFF`。
+- `msp_2_uart=UART1`，`msp_2_baud=921600`。
+
+Phase 0B 目标：
+
+- `angle_limit=20`。
+- ANGLE 常开：候选规则 `aux 5 1 3 900 2100`（mode 1 = ANGLE，
+  AUX4 全范围）；Phase 0 验证 rule index、channel 索引和模式标志。
+- `rc_expo=0`、`super_rate=0`、`thr_mid=50`、`thr_expo=0`。
+- 保持 `msp_override_channels_mask=15`、`msp_override_failsafe=OFF`。
+- 先手动解锁，再开 AUX4；确认 override 本身不触发
+  `ARMING_DISABLED_MSP`。当前固件代码显示只有显式
+  `MSP_SET_ARMING_DISABLED` 才会设置该标志，需台架复核。
+
+## 9. 参数
+
+建议的 `flyrat_pilot` 参数：
+
+```text
+--control                         启用控制线程，默认关闭
+--control-dry-run                 只计算并写 CSV，不发送 RC
+--control-stage=alt|forward|full  分阶段验证
+--control-bench-allow-disarmed    仅拆桨台架，允许未解锁发送 RC
+--hover-throttle X                归一化悬停油门 [0,1]
+--max-speed X                     水平最大速度，默认 1.0 m/s
+--max-climb X                     垂直最大速度，默认 0.8 m/s
+--max-tilt X                      最大倾角，默认 20°
+--min-height X                    最低高度，默认 0.2 m
+--control-log PATH                控制 CSV
+--control-rate HZ                 控制线程频率，默认 50
+--pitch-sign ±1                   pitch 杆量方向标定
+--roll-sign ±1                    roll 杆量方向标定
+```
+
+控制 CSV 建议字段：
+
+```text
+t, state, active, valid, armed, msp_override,
+psi, vx_w, vy_w, vx_h, vy_h,
+vx_des, vy_des, ax, ay, vz_des, vz_meas,
+tof_z, tof_vz, tof_valid, vio_state,
+roll_pulse, pitch_pulse, throttle_pulse, yaw_pulse,
+rc_sent, rc_ack, rc_timeouts, last_rc_ack_ms
+```
+
+## 10. 实施阶段
+
+### Phase 0A：只读备份与台架核查
+
+- 导出 `diff all` 并保存到 `/tmp/opencode/fc_backup/`。
+- 读取 `aux` 表、`angle_limit`、`thr_mid`、`thr_expo`、`rc_rate`、
+  `super_rate`、`rc_expo`、`msp_override_channels_mask`、
+  `msp_override_failsafe`、`msp_2_uart`、`msp_2_baud`。
+- 确认 `MSP_STATUS` 的 `armed`、`msp_override`、`flight_mode_flags`。
+- 确认 `MSP 243` 的 `raw/actual/active/valid` 字段和 500 ms 窗口。
+- 拆桨、未解锁、USB 供电；不注入 RC、不改配置。
+
+### Phase 0B：FC 配置
+
+- 在 Phase 0A 备份完成后修改。
+- 应用第 8 节的目标配置。
+- 用 `aux` 表和 `MSP_STATUS.flight_mode_flags` 验证 ANGLE 常开。
+- 记录修改后的 `diff all`，保存为新的基线。
+
+### Phase 1：控制器与 pilot 集成
+
+新增：
+
+- `flyrat_pilot/src/control/velocity_controller.{hpp,cpp}`：纯数学 Eigen，
+  不依赖 OSQP/ROS。
+- `flyrat_pilot/tests/test_velocity_controller.cpp`：host-only 测试。
+
+修改：
+
+- `flyrat_pilot/src/main.cpp`：参数、MSP 轮询、控制快照、控制线程、
+  CSV、退出 join。
+- `flyrat_pilot/CMakeLists.txt`：控制源文件、host-only 测试 target。
+- `.script/bringup.sh`：控制参数、控制 CSV 拉取。
+- `flyrat_pilot/README.md`、`docs/agent/build_and_run.md`、
+  `docs/agent/status/project_status.md`。
+
+### Phase 2：无桨 HIL
+
+- 拆桨、未解锁、`--control-bench-allow-disarmed`。
+- 验证 `actual` 跟随计算值、`raw` 保持接收机值。
+- 验证 AUX4 关立即回手动。
+- 验证停发 300 ms 后回接收机。
+- 验证 VIO/ToF/243 失效进入 HOLD、锁存、关再开恢复。
+- 验证渐变、限幅、无 NaN、无积分饱和。
+- 可用实时 VIO 手移，或增加 bench-only 合成 `v_W/ψ` 输入。
+
+### Phase 3：系留飞行
+
+1. 手动 ANGLE 悬停 10–20 s，标定 `hover_throttle`。
+2. `alt`：只回平 + 定高，不响应水平速度。
+3. `forward`：只允许前向速度，0.3 m/s 步进。
+4. `full`：完整速度保持，含横移和偏航。
+5. 验收：定高误差 <0.2 m、无持续振荡、手动接管正常、无异常偏航。
+
+### Phase 4：全速度环与收尾
+
+- 阶跃、制动、扰动、失效注入、续航测试。
+- 调参并记录。
+- 更新文档和状态。
+- 本地提交，不 push。
+
+## 11. 验收标准
+
+- host/ARM 构建通过；libflyrat 现有 12 项测试通过；新增控制器测试通过。
+- Phase 2：覆写、300 ms 回退、AUX4 关、失效锁存、渐变、限幅全部通过。
+- Phase 3：定高误差 <0.2 m；速度阶跃无持续振荡；手动接管无突跳。
+- Phase 4：记录完整控制 CSV 和飞行日志，参数可复现。
+
+## 12. 风险与限制
+
+1. **pilot 死亡 → 300 ms 后回接收机**：用户杆量会直接变成 ANGLE 指令。
+   首版靠 20° 倾角、1.0 m/s 限速和安全飞手控制；后续固件做 MSP 超时
+   回平+保持油门。
+2. **VIO yaw 漂移**：速度方向会缓慢旋转；这是速度保持，不是定点/航向保持。
+3. **ToF 飞行中受桨流、倾斜、遮挡**：ToF 无效时退化到 VIO `v_W.z`；
+   0.2 m 最低高度保护只在 ToF 有效时成立。
+4. **CPU/链路负载**：当前 25 fps 平均 134% CPU；新增 50 Hz RC、
+   10 Hz STATUS、25–50 Hz ATTITUDE 后需复测。
+5. **飞控姿态回退延迟**：`MSP_ATTITUDE` 只用于 HOLD 的 ToF 倾斜补偿，
+   不进入姿态内环。
+6. **VIO/ToF 只在台架静态、升降验证过**：飞行倾斜、桨流、遮挡、
+   长时间漂移需在 Phase 3/4 验证。
+
+## 13. 待台架确认
+
+- 当前 FC 的 `angle_limit`、`thr_mid`、`thr_expo`、`rc_rate`、
+  `super_rate`、`rc_expo` 实际值。
+- `aux` 规则索引和 channel 索引；ANGLE 常开候选规则是否可用。
+- `MSP_STATUS.flight_mode_flags` 中 ANGLE 的位。
+- 拆桨、未解锁时 override 是否触发 `ARMING_DISABLED_MSP`。
+- `MSP 243` 的 `raw/actual` 在 override 激活和停发后的行为。
+- `MSP_ATTITUDE` 的速率、延迟和符号。
+- 50 Hz `MSP_SET_RAW_RC` 的 ACK、延迟、丢包和 CPU 负载。
+- 系留悬停的 `hover_throttle`。
+
+## 14. 变更记录
+
+- 2026-11-13：计划确认并落文档；水平速度误差从 body frame 改为 heading frame；
+  确定 ANGLE 常开、失效锁存、飞控姿态回退、0.2 m 最低高度。
