@@ -27,7 +27,8 @@ python3 flyrat_pilot/tools/analyze_trace.py ./trace25 --skip 100
 `--trace DIR` 会生成：
 
 - `trace_pilot.csv`：`queue_ms, decode_ms, imu_wait_ms, collect_ms,
-  track_ms, publish_ms, age_ms`，以及 `state/valid`。
+  track_ms, tof_ms, vertical_ms, pose_ms, bag_ms, csv_ms, publish_ms,
+  interval_ms, age_ms, tof_age_ms`，以及 `tof_valid/vertical_valid/state/valid`。
 - `trace_frontend.csv`：SVO 内部计时，单位为秒；包含
   `pyramid_creation, sparse_img_align, reproject, pose_optimizer,
   point_optimizer, local_ba, frontend_time`。
@@ -130,6 +131,79 @@ p50/p95（ms）：
 
 CPU 约 123–144%。`track()` 降幅约 35%，25 fps 余量约 23 ms，
 30 fps 余量约 17 ms。`reproject` 仍占 67–72%，是后续首要目标。
+
+### 4.5 5 分钟全链路基准（ToF + MSP）
+
+`flyrat_pilot --benchmark-seconds N --benchmark-dir DIR` 在 SLAM 启动后
+计时 N 秒自动退出，并按 `--benchmark-interval`（默认 1 s）采样：
+
+- `benchmark_system.csv`：进程 CPU、RSS/峰值、线程数、SoC/GPU 温度、
+  各 CPU `scaling_cur_freq` 和 load1。
+- `benchmark_threads.csv`：按线程名（`pilot-main`、`pilot-decode`、
+  `pilot-camera`、`pilot-replay`、`msp-io`、`msp-dispatch`、`tof-reader`、
+  `pose-accept`、`pose-writer`）统计的 CPU。
+- `benchmark_summary.txt`：采样汇总以及帧数、ToF 帧数、解码错误。
+
+复现：
+
+```sh
+adb shell '/tmp/flyrat_pilot \
+    --camera-config /tmp/flyrat/config/camera.yaml \
+    --imu-config /tmp/flyrat/config/imu.yaml \
+    --decode mpp --fps 25 --tof \
+    --benchmark-seconds 300 --benchmark-dir /tmp/bench_5min \
+    --trace /tmp/bench_5min --velocity-log /tmp/bench_5min/velocity.csv'
+adb pull /tmp/bench_5min ./bench_5min
+python3 flyrat_pilot/tools/analyze_trace.py ./bench_5min --skip 100
+```
+
+`trace_pilot.csv` 新增 ToF 提取、垂直修正、位姿/日志输出、帧间隔和
+ToF/垂直有效标志，便于把 ToF 开销与 SLAM 前端分开。
+
+2026-11-13 RK3566 实测（`--decode mpp --fps 25 --tof`，同时开 trace 和
+velocity log，不录制 bag）：
+
+| 指标 | 5 min 实机 | 60 s static_75cm 回放 |
+|---|---:|---:|
+| 处理帧 / 有效帧率 | 7475 / 24.92 fps | 1444 / 24.05 fps |
+| 有效位姿 | 7040 / 7475 | 1263 / 1444 |
+| 进程 CPU（100% = 1 核） | avg 134.4%，max 187.5% | avg 108.6%，max 142.0% |
+| RSS | avg 32.5 MB，peak 35.9 MB | avg 24.3 MB，peak 25.3 MB |
+| SoC / GPU 温度 | avg 59.1 / 55.9 °C，max 64.4 / 59.4 °C | avg 57.1 / 54.1 °C，max 57.8 / 55.0 °C |
+| CPU 频率（4 核平均） | 约 0.96 GHz，多数样本 816 MHz | 约 0.74 GHz |
+| `track` p50/p95 | 19.8 / 28.9 ms | 20.3 / 28.5 ms |
+| `age` p50/p95 | 26.3 / 30.5 ms | 28.0 / 35.7 ms |
+| `decode` p50/p95 | 8.2 / 11.1 ms | 11.4 / 17.6 ms |
+| ToF 提取 p50/p95 | 0.005 / 0.008 ms | 0.013 / 0.022 ms |
+| 垂直修正 p50/p95 | 0.001 / 0.002 ms | 0.005 / 0.008 ms |
+
+前端分阶段（p50/p95，ms）：
+
+| 阶段 | 5 min 实机 | 60 s 回放 |
+|---|---:|---:|
+| pyramid_creation | 1.57 / 2.83 | 1.92 / 3.27 |
+| sparse_img_align | 1.34 / 3.53 | 1.38 / 3.92 |
+| reproject | 7.39 / 13.27 | 6.32 / 9.05 |
+| pose_optimizer | 4.88 / 8.37 | 5.27 / 9.97 |
+| point_optimizer | 0.87 / 1.73 | 0.85 / 2.29 |
+| frontend_time | 17.62 / 27.04 | 17.51 / 25.64 |
+
+结论：
+
+- 5 min 实机全程 25 fps，7475 帧中 141 个 2 s 统计窗口为 `tracking`、
+  7 个为 `recently_lost`，无 `lost`；ToF 共 68062 帧，约 56.7 Hz/颗。
+- 进程 CPU 约 1.34 核，RSS 约 33 MB；`pilot-main` 约 70%，
+  `pilot-decode` 18%，`msp-io` 13%，`tof-reader` 5.4%，其余线程 <2%。
+- SoC 在 5 min 内升到 64.4 °C，CPU 多数时间被限在 816 MHz，仍能维持
+  25 fps，但 `track` p95 升到 28.9 ms，帧间隔 p95 58 ms、最大 90 ms，
+  说明热/频率限制已经是长时运行的主要余量约束。
+- ToF 提取和垂直修正合计 p95 < 0.03 ms，可忽略；主要成本仍在
+  `reproject` 和 `pose_optimizer`。
+- 5 min 实机桌面放置时下视 ToF 距离 < 3 cm，`tof_valid=0`，因此该轮的
+  垂直修正未进入有效量测；60 s 回放使用 `static_75cm` bag，ToF 有效率
+  87.5%、垂直有效 86.8%，用于覆盖有效量测路径。
+- 原始 CSV 和日志保存在本地 `flyrat_bags/20261113_benchmark/`（已 git
+  exclude）；对应 bag 在 `flyrat_bags/20261113_tof_velocity/`。
 
 ## 5. MJPEG 硬件解码
 

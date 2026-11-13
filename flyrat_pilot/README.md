@@ -93,6 +93,11 @@ ToF 高度会与 VIO 内部 `vel.z` 做互补修正，修正后的 z/vz 通过�
 `--velocity-log PATH` 可把逐帧原始/融合值写成 CSV。格式和限制见
 [`docs/agent/hardware/sensor_forwarding.md`](../docs/agent/hardware/sensor_forwarding.md#7-机载-sensor-bag与速度观测数据)。
 
+直接运行 pilot 做全链路基准时，可用 `--benchmark-seconds N` 在 SLAM 启动后
+计时 N 秒退出，并用 `--benchmark-dir DIR` 采样进程/线程 CPU、RSS、温度、
+CPU 频率和 load，输出 `benchmark_system.csv`、`benchmark_threads.csv` 和
+`benchmark_summary.txt`；`--trace DIR` 同时给出 ToF/垂直修正/输出各阶段耗时。
+
 主机话题：
 
 ```text

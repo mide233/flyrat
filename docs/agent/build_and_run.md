@@ -181,11 +181,24 @@ build/host/pilot/flyrat_raw_recorder
 10 帧解码失败会自动回退到 CPU，并在统计行累加 `decode_fallbacks`。
 
 加 `--trace DIR` 可写出逐帧耗时：`DIR/trace_pilot.csv`（排队、解码、IMU
-等待、收集、`track()`、发布、帧年龄）和 `DIR/trace_frontend.csv`（SVO 的
+等待、收集、`track()`、ToF 高度提取、垂直修正、位姿/日志输出、帧间隔、
+帧年龄和 ToF/垂直有效标志）和 `DIR/trace_frontend.csv`（SVO 的
 `pyramid_creation`、`sparse_img_align`、`reproject`、`pose_optimizer`、
 `point_optimizer`、`frontend_time`）。随后用
-`python3 flyrat_pilot/tools/analyze_trace.py DIR` 汇总 p50/p95/p99 和阶段
-占比。不传 `--trace` 时不产生文件。
+`python3 flyrat_pilot/tools/analyze_trace.py DIR` 汇总 p50/p95/p99、帧间隔
+抖动和阶段占比。不传 `--trace` 时不产生文件。
+
+完整链路基准可用 `--benchmark-seconds N --benchmark-dir DIR` 在 SLAM
+启动后计时 N 秒自动退出，并按 `--benchmark-interval`（默认 1 s）采样：
+
+- `benchmark_system.csv`：进程 CPU、RSS/峰值、线程数、SoC/GPU 温度、
+  各 CPU 频率和 load1。
+- `benchmark_threads.csv`：按线程名统计的 CPU。
+- `benchmark_summary.txt`：上述采样和帧数、ToF、丢解码的汇总。
+
+```sh
+adb shell '/tmp/flyrat_pilot   --camera-config /tmp/flyrat/config/camera.yaml   --imu-config /tmp/flyrat/config/imu.yaml   --decode mpp --fps 25 --tof   --benchmark-seconds 300 --benchmark-dir /tmp/bench_5min   --trace /tmp/bench_5min --velocity-log /tmp/bench_5min/velocity.csv'
+```
 
 录制/回放机载传感器（相机 JPEG + IMU + ToF + VIO 位姿）：
 

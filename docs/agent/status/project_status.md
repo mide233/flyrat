@@ -158,6 +158,9 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   `odometry_map -> imu_link` 动态 TF 和相机静态 TF。
 - 已支持 `--decode cpu|mpp`（MPP 失败自动回退 CPU）、`--trace DIR`、
   `--record/--replay DIR`、`--msp-raw-rc-hz N` 等选项。
+- 已加入 `--benchmark-seconds N --benchmark-dir DIR`：1 Hz 采样进程/线程
+  CPU、RSS、SoC/GPU 温度、CPU 频率和 load，写 `benchmark_system.csv`、
+  `benchmark_threads.csv`、`benchmark_summary.txt` 并在到时自动退出。
 - `--msp-raw-rc-hz` 已接入 MSP 243，但只完成固件/客户端单次查询验证；
   pilot 端到端联调和 `MSP_SET_RAW_RC` 注入后的 `actual != raw` 验证尚未验收。
 - 相机固定以传感器最高帧率采集（1280x480 为 60 fps），按 `--fps` 丢帧交付，
@@ -216,6 +219,8 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 | 机载二进制 | 约 11 MB | 静态 OpenCV/glog/yaml-cpp，只依赖 libc/libm |
 | 里程计后端 | SchurVINS | 旧标定下实机 28 s bag：0.35 m 升降，结束水平漂移约 1.4 cm |
 | 机载 sensor bag（P0） | 11.3 s：253 相机 / 2257 IMU / 2541 ToF / 236 位姿 | `FLYRATB2`，4 颗 ToF 约 57 Hz，0 丢弃 |
+| 机载全链路 5 min | 7475 帧 / 24.92 fps；CPU 1.34 核，RSS 32–36 MB，SoC 64.4 °C | `track` p50/p95 19.8/28.9 ms，`age` 26.3/30.5 ms；CPU 多数 816 MHz |
+| 机载全链路 60 s 回放 | 1444 帧 / 24.05 fps；CPU 1.09 核，RSS 25 MB | ToF 有效 87.5%，垂直有效 86.8%；`track` p50/p95 20.3/28.5 ms |
 
 优化前基线和分阶段数据见 `docs/agent/odometry/performance.md`。
 
