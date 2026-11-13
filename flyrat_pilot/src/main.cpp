@@ -12,18 +12,14 @@
 
 #include <sys/resource.h>
 
-#include <sched.h>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cerrno>
 #include <cmath>
 #include <condition_variable>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <ctime>
 #include <deque>
 #include <filesystem>
@@ -101,7 +97,6 @@ struct Options {
     double imu_lookahead = 0.010;
     double imu_history = 0.1;
     int opencv_threads = 2;
-    int slam_cpu = -1;
     double warmup_s = 1.0;
     int max_frames = 0;
     std::string trace_dir;
@@ -147,8 +142,6 @@ void printUsage(const char* program)
         << "  --imu-lookahead SEC    IMU samples after each frame (default 0.010)\n"
         << "  --imu-history SEC      IMU history for the first frame (default 0.1)\n"
         << "  --opencv-threads N     OpenCV worker threads (default 2)\n"
-        << "  --slam-cpu N           pin the SLAM thread to CPU N (deprecated:\n"
-        << "                         conflicts with parallel reprojection)\n"
         << "  --warmup SEC           drop camera frames before SLAM starts (default 1.0)\n"
         << "  --max-frames N         stop after N processed frames (testing)\n"
         << "  --trace DIR            write per-frame timing CSVs to DIR\n"
@@ -222,8 +215,6 @@ Options parseOptions(int argc, char** argv)
             options.imu_history = std::stod(value("--imu-history"));
         } else if (arg == "--opencv-threads") {
             options.opencv_threads = std::stoi(value("--opencv-threads"));
-        } else if (arg == "--slam-cpu") {
-            options.slam_cpu = std::stoi(value("--slam-cpu"));
         } else if (arg == "--warmup") {
             options.warmup_s = std::stod(value("--warmup"));
         } else if (arg == "--max-frames") {
@@ -284,9 +275,6 @@ Options parseOptions(int argc, char** argv)
     if (options.opencv_threads < 1 || options.opencv_threads > 8) {
         throw std::runtime_error("opencv threads must be between 1 and 8");
     }
-    if (options.slam_cpu < -1 || options.slam_cpu > 64) {
-        throw std::runtime_error("invalid CPU index");
-    }
     if (options.warmup_s < 0.0 || options.warmup_s > 5.0) {
         throw std::runtime_error("warmup must be between 0 and 5 seconds");
     }
@@ -301,20 +289,6 @@ double processCpuTimeSeconds()
     }
     return static_cast<double>(value.tv_sec)
         + static_cast<double>(value.tv_nsec) * 1e-9;
-}
-
-void pinThread(int cpu)
-{
-    if (cpu < 0) {
-        return;
-    }
-    cpu_set_t set;
-    CPU_ZERO(&set);
-    CPU_SET(cpu, &set);
-    if (::sched_setaffinity(0, sizeof(set), &set) != 0) {
-        std::cerr << "flyrat_pilot: could not pin to CPU " << cpu << ": "
-                  << std::strerror(errno) << "\n";
-    }
 }
 
 // Maps CLOCK_MONOTONIC timestamps (MSP and V4L2) to Unix-epoch seconds. The
@@ -745,12 +719,6 @@ int main(int argc, char** argv)
         return 2;
     }
 
-    if (options.slam_cpu >= 0) {
-        std::cerr << "flyrat_pilot: warning: --slam-cpu conflicts with parallel "
-                     "stereo reprojection; the worker threads inherit the "
-                     "restricted CPU mask and reprojection may get slower\n";
-    }
-
     try {
         const ClockMapper clock;
         const auto intrinsics = flyrat::pilot::loadImuIntrinsics(options.imu_config);
@@ -1117,7 +1085,6 @@ int main(int argc, char** argv)
             camera.start();
         }
         pose_stream.start();
-        pinThread(options.slam_cpu);
         if (replaying) {
             replay_thread = std::thread(replay_loop);
         } else {

@@ -42,7 +42,7 @@ One-command onboard SLAM bring-up:
   adb push -> adb forward 5001 -> device flyrat_pilot (SchurVINS)
            -> host flyrat_pilot_bridge -> ROS 2 topics/TF -> Foxglove
 
-The RK3566 runs the whole SchurVINS frontend locally. Only 64-byte body poses
+The RK3566 runs the whole SchurVINS frontend locally. Only 88-byte body poses
 cross the USB link, so the camera and IMU streams stay on the device.
 
 Usage:
@@ -68,8 +68,6 @@ Options:
   tof_lever_z:=M      ToF z offset from IMU, down negative (default: 0).
   tof_delay_ms:=MS    ToF timestamp delay compensation (default: 0).
   velocity_log:=PATH  Write the per-frame VIO/ToF velocity CSV on the device.
-  slam_cpu:=N         Ignored: parallel stereo reprojection needs more than one
-                      core, and std::async workers inherit the SLAM affinity.
 
 EOF
 }
@@ -359,8 +357,6 @@ run_slam() {
     IMU_CONFIG="${REPO_ROOT}/flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml"
     FPS=25
     MAX_FRAMES=0
-    SLAM_CPU=-1
-    SLAM_CPU_SET=0
     DECODE=mpp
     TRACE=""
     RECORD=""
@@ -382,7 +378,6 @@ run_slam() {
             start_foxglove:=*) START_FOXGLOVE=0 ;;
             fps:=*) FPS="${arg#fps:=}" ;;
             max_frames:=*) MAX_FRAMES="${arg#max_frames:=}" ;;
-            slam_cpu:=*) SLAM_CPU="${arg#slam_cpu:=}"; SLAM_CPU_SET=1 ;;
             decode:=*) DECODE="${arg#decode:=}" ;;
             trace:=off|trace:=0) TRACE="" ;;
             trace:=*) TRACE="${arg#trace:=}" ;;
@@ -423,13 +418,6 @@ run_slam() {
         ""|*[!0-9eE+.-]*)
             echo "error: tof_lever_z/tof_delay_ms must be numbers" >&2; exit 2 ;;
     esac
-
-    if [ "${SLAM_CPU_SET}" -eq 1 ] && [ "${SLAM_CPU}" != "-1" ]; then
-        echo "[bringup] warning: ignoring slam_cpu:=${SLAM_CPU}; parallel stereo" >&2
-        echo "          reprojection workers inherit the affinity mask and would" >&2
-        echo "          be confined to one core." >&2
-        SLAM_CPU=-1
-    fi
 
     if [ ! -f "${ROS_SETUP}" ]; then
         echo "error: ROS 2 ${ROS_DISTRO} not found: ${ROS_SETUP}" >&2
@@ -519,7 +507,6 @@ run_slam() {
         --camera-device /dev/video10
         --fps "${FPS}"
         --max-frames "${MAX_FRAMES}"
-        --slam-cpu "${SLAM_CPU}"
         --decode "${DECODE}"
         --trajectory "${TRAJECTORY}"
     )

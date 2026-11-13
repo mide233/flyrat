@@ -214,7 +214,6 @@ target_include_directories(flyrat_vl53l5cx PUBLIC
 add_library(flyrat_hardware
   src/hardware/mpp_jpeg_decoder.cpp
   src/hardware/serial_transport.cpp
-  src/hardware/stereo_camera.cpp
   src/hardware/stereo_jpeg_source.cpp
   src/hardware/tcp_transport.cpp
   src/hardware/tof.cpp)
@@ -290,9 +289,6 @@ if(FLYRAT_BUILD_TOOLS)
   target_link_libraries(tof_bench PRIVATE flyrat_hardware)
   target_compile_options(tof_bench PRIVATE -Wall -Wextra)
 
-  add_executable(stereo_bench tools/stereo_bench.cpp)
-  target_link_libraries(stereo_bench PRIVATE flyrat_hardware)
-  target_compile_options(stereo_bench PRIVATE -Wall -Wextra)
 endif()
 
 if(FLYRAT_BUILD_TESTS)
