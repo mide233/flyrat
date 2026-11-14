@@ -303,6 +303,31 @@ ALT 阶段进入 `velocity` 并输出约 0.5 油门；FULL 阶段在油门 880 �
 - 线程异常保护已加：camera/replay/control 线程内部捕获异常，主线程用
   RAII guard 在栈展开时停止并 join，避免 `std::terminate` 掩盖原始错误。
 
+2026-11-14 分级台架复验（拆桨、动力电断开、不 arm、`--control-ignore-armed`，
+MSP 只做 override 输出；25 fps MPP + ToF）：
+
+- `alt`：`manual → wait 0.5 s → ramp 0.82 s → velocity 17.6 s`；override
+  880/880 行有效，`armed=0`、无 latched；油门目标均值 0.5309（1531 µs），
+  243 `actual` 经 0.8 s 由 1500 渐变到 1533；定高目标 0.735 m，误差
+  −9…+11 mm、均值 3 mm；pitch/roll 恒 0.000°；VIO 最长断点 0.06 s，
+  未误入 HOLD。
+- `forward`：三轮满杆前推，`vx_desired=0.81`、pitch +4.6°，`vy_desired`
+  与 roll 恒 0，无横移串扰。
+- `full`：单轴横滚满杆时 `vy_desired=0.84`、roll +4.8°、`vx_desired=0`；
+  右上斜向时两轴各 +4.78°。限幅是逐轴施加的，对角总倾角可达
+  √2×5.82°=8.2°，仍低于 FC `angle_limit=20`。
+- `full` 偏航行直通：`yaw_pulse` 1500→1919 保持约 4 s 后回落 1500。
+- `full` 阶段无定高（`hold_height=0`），油门杆即爬升率指令：
+  `vz_desired=0.33` 时油门输出 0.627，方向正确。
+- 摇杆归一化按 1500±500 µs，而接收机满舵约 1919 µs（与 FC
+  `min_check=1085`/`max_check=1912` 一致），因此满杆只得到
+  `vx_desired=0.838`：实际最大速度 0.84 m/s、最大倾角 4.8°。偏保守，
+  暂不做端点归一化，留待 Phase 3 看实际控制余量。
+- 低空（ToF 约 0.09 m）时 VIO 质量下降：出现逐帧 `tracking/recently_lost`
+  抖动（CSV 中 `vio_valid` 交替），状态机在 `manual/wait` 间来回跳，未进
+  速度环；同期 yaw 估计漂移约 0.5°/s。抬高到 0.5–1.5 m 且场景有纹理时
+  VIO 稳定（`alt`/`forward` 两次运行 `vio_valid` 均 >99%）。
+
 台架失效注入与限幅遍历已完成（临时合成 `v_W/ψ/ToF/RX` 输入，注入代码未提交）：
 
 - 倾角实际到 5.82°（由 `max_accel_mps2=1.0` 决定，20° 未触达；FC 的
@@ -310,8 +335,13 @@ ALT 阶段进入 `velocity` 并输出约 0.5 油门；FULL 阶段在油门 880 �
 - 最低高度 0.2 m 时下降指令被阻断；ToF 掉线后油门升到 0.655（退化到 `v_W.z`）。
 - VIO 断流 0.2 s 进 HOLD 并锁存，恢复后不自动退出；RAMP 中 RX 掉线直接进
   HOLD，不会进入 VELOCITY。
-- 已知偏差：水平积分无泄漏。饱和 3 s 后误差归零仍残留约 0.88° 倾角，
-  对应约 0.19 m/s 稳态速度偏差；是否加积分泄漏留待 Phase 3 决定。
+- 已知偏差：水平积分无泄漏。`horizontal_integral_limit=0.5`、
+  `ki_horizontal=0.3`，饱和后常驻 `ki×limit=0.15 m/s²`，即约 0.87° 倾角、
+  约 0.15 m/s 稳态速度偏差。2026-11-14 `full` 复验中满杆 4 s 松杆后残留
+  0.87°/0.88° 且 20 s 以上不衰减（台架无速度反馈，误差恒 0，积分不会回卷）；
+  飞行中误差会随速度收敛而反号，积分随之回卷，但满杆阶跃只用约 1.7 s
+  有效误差即可把积分打到限幅。是否改为条件积分（仅 `|e|<0.25 m/s` 时积分）
+  留待 Phase 3 判定。
 
 ### Phase 3：系留飞行
 
@@ -365,8 +395,8 @@ rates 与 `aux` 规则回读值；拆桨未解锁时 override 不触发 `ARMING_
 
 - 系留悬停的 `hover_throttle`（Phase 3 第 1 步，飞手手动悬停 + 飞控
   blackbox 记录，离线取 `rcCommand[3]` 均值）。
-- 水平积分饱和后的常驻倾角（约 0.19 m/s 稳态速度偏差）是否在 Phase 3 前
-  加积分泄漏。
+- 水平积分饱和后的常驻倾角（`ki×limit`=0.15 m/s²，约 0.87°、约 0.15 m/s
+  稳态偏差）是否在 Phase 3 前改为条件积分。
 
 ## 14. 变更记录
 
@@ -383,3 +413,8 @@ rates 与 `aux` 规则回读值；拆桨未解锁时 override 不触发 `ARMING_
 - 2026-11-14：台架失效注入与限幅遍历完成（临时合成输入，未提交）：限幅、
   最低高度、ToF/VIO/RX 失效锁存与渐变全部符合预期；记录水平积分无泄漏的
   已知偏差。Phase 3 第 1 步改为飞手手动悬停 + 飞控 blackbox 标定。
+- 2026-11-14：`MSP_STATUS` 的 flag 位改为按 `MSP_BOXIDS` 顺序解码（握手缓存
+  映射，重连刷新），`msp_override` 不再恒为 0。
+- 2026-11-14：`alt` / `forward` / `full` 三级台架复验通过；定高误差 ≤11 mm，
+  水平/横移/偏航通道无串扰；量化摇杆端点导致的 0.84 倍行程和一个
+  0.15 m/s² 的积分饱和残余。
