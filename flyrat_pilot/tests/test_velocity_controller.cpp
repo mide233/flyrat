@@ -203,7 +203,9 @@ void testForwardStage()
 
 void testHorizontalIntegralIgnoresLargeErrors()
 {
-    Rig rig(configFor(ControlStage::kForward));
+    VelocityControllerConfig config = configFor(ControlStage::kForward);
+    config.ki_horizontal = 0.3; // exercised explicitly; shipped default is 0
+    Rig rig(config);
     enterVelocity(rig);
 
     // Full stick, airframe stationary: the error stays at 1 m/s, far above the
@@ -225,7 +227,9 @@ void testHorizontalIntegralIgnoresLargeErrors()
 
 void testHorizontalIntegralCorrectsSmallErrors()
 {
-    Rig rig(configFor(ControlStage::kForward));
+    VelocityControllerConfig config = configFor(ControlStage::kForward);
+    config.ki_horizontal = 0.3; // exercised explicitly; shipped default is 0
+    Rig rig(config);
     enterVelocity(rig);
 
     // 0.2 m/s below the threshold: the integral must keep accumulating so it
@@ -236,6 +240,25 @@ void testHorizontalIntegralCorrectsSmallErrors()
         = std::atan2(0.8 * 0.2, 9.81) * 180.0 / M_PI;
     check(out.pitch_deg > proportional_tilt + 0.05,
         "small velocity error accumulates integral authority");
+}
+
+void testDefaultConfigHasNoIntegral()
+{
+    VelocityControllerConfig config = configFor(ControlStage::kForward);
+    check(config.ki_horizontal == 0.0 && config.ki_vertical == 0.0,
+        "default gains ship without integral action");
+
+    Rig rig(config);
+    enterVelocity(rig);
+
+    // A small command error would normally build integral authority; with the
+    // shipped gains the tilt must stay exactly proportional no matter how long
+    // the error persists.
+    rig.input.raw_rc[1] = 1600; // 0.2 m/s forward command
+    auto out = rig.run(4.0);
+    const double proportional_tilt = std::atan2(0.8 * 0.2, 9.81) * 180.0 / M_PI;
+    approx(out.pitch_deg, proportional_tilt, 0.02,
+        "default gains apply no integral authority");
 }
 
 void testAltStage()
@@ -419,6 +442,7 @@ int main()
     testForwardStage();
     testHorizontalIntegralIgnoresLargeErrors();
     testHorizontalIntegralCorrectsSmallErrors();
+    testDefaultConfigHasNoIntegral();
     testAltStage();
     testFullStageVertical();
     testMinimumHeightBlocksDescent();

@@ -49,9 +49,12 @@ struct VelocityControllerConfig {
     double hover_throttle = 0.5;
 
     double kp_horizontal = 0.8;
-    double ki_horizontal = 0.3;
+    // Integral terms are disabled until flight data shows a steady-state error
+    // worth removing. The integrators stay implemented (with conditional
+    // integration on the horizontal axes) but accumulate nothing at ki = 0.
+    double ki_horizontal = 0.0;
     double kp_vertical = 0.25;
-    double ki_vertical = 0.15;
+    double ki_vertical = 0.0;
     double kp_height = 0.8;
     double height_vz_lpf_s = 0.12;
 

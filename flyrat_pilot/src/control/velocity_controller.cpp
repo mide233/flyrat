@@ -233,7 +233,7 @@ VelocityController::Command VelocityController::normalCommand(
     }
 
     const double dt = clampValue(input.dt_s, 0.0, 0.1);
-    if (integrate && dt > 0.0) {
+    if (integrate && dt > 0.0 && config_.ki_horizontal > 0.0) {
         // Skip large errors so a commanded step cannot wind the integral to its
         // limit before the airframe responds; errors this large are handled by
         // the proportional term alone. Conditional integration is per axis, so
@@ -285,7 +285,7 @@ VelocityController::Command VelocityController::normalCommand(
             if (input.vio_valid) {
                 command.vz_measured = input.velocity_world.z();
                 const double ez = command.vz_desired - command.vz_measured;
-                if (integrate && dt > 0.0) {
+                if (integrate && dt > 0.0 && config_.ki_vertical > 0.0) {
                     iz_ += ez * dt;
                     iz_ = clampValue(iz_, -config_.vertical_integral_limit,
                         config_.vertical_integral_limit);
@@ -309,7 +309,7 @@ VelocityController::Command VelocityController::normalCommand(
                 -config_.max_climb_mps, config_.max_climb_mps);
             command.vz_measured = input.vertical_valid ? input.corrected_vz : tof_vz_;
             const double ez = command.vz_desired - command.vz_measured;
-            if (integrate && dt > 0.0) {
+            if (integrate && dt > 0.0 && config_.ki_vertical > 0.0) {
                 iz_ += ez * dt;
                 iz_ = clampValue(iz_, -config_.vertical_integral_limit,
                     config_.vertical_integral_limit);
@@ -333,7 +333,7 @@ VelocityController::Command VelocityController::normalCommand(
             command.vz_measured = input.velocity_world.z();
         }
         const double ez = command.vz_desired - command.vz_measured;
-        if (integrate && dt > 0.0) {
+        if (integrate && dt > 0.0 && config_.ki_vertical > 0.0) {
             iz_ += ez * dt;
             iz_ = clampValue(iz_, -config_.vertical_integral_limit,
                 config_.vertical_integral_limit);
@@ -382,7 +382,7 @@ VelocityController::Command VelocityController::holdCommand(
     command.vz_measured = tof_vz_;
     const double ez = command.vz_desired - command.vz_measured;
     const double dt = clampValue(input.dt_s, 0.0, 0.1);
-    if (integrate && dt > 0.0) {
+    if (integrate && dt > 0.0 && config_.ki_vertical > 0.0) {
         iz_ += ez * dt;
         iz_ = clampValue(iz_, -config_.vertical_integral_limit,
             config_.vertical_integral_limit);
