@@ -371,6 +371,79 @@ MSP 只做 override 输出；25 fps MPP + ToF）：
 4. `full`：完整速度保持，含横移和偏航。
 5. 验收：定高误差 <0.2 m、无持续振荡、手动接管正常、无异常偏航。
 
+#### 3.1 飞行前置检查（缺一不可）
+
+- 装桨、电池固定；桨叶方向与电机顺序按机架复核。
+- 系留：单点系留绳接到机架重心附近，绳长 ≤1.5 m，地面端固定。
+  绳长要短于场地的可用净高与水平净距，绳不能缠桨。
+- 场地：地面有纹理（VIO 需要），净高 ≥2.5 m，机身周围 2 m 无人；
+  ToF 正下方为硬质平面，避免强反光/透明地砖。
+- 飞手站在侧面，AUX4 开关随时可拨低；另有一人负责断电/灭火。
+- 飞控 blackbox 已开启（本次用于交叉验证悬停油门）。
+- 电池电压按组前测，低于阈值不飞。
+
+#### 3.2 地面检查（装桨前做完）
+
+```c
+# 主机侧只读核对（AUX4 低）
+msp_check /dev/ttyACM0 115200 3 50     # armed=0 override=0 flags=0x2
+```
+- 确认 `angle_limit=20`、`thr_mid=50`、`thr_expo=0`、`msp_override_channels_mask=15`。
+- 确认 AUX4 = `AUX 4 50 1700 2100`（box 永久 ID 50 = MSP OVERRIDE）。
+- 设备端：`md5sum /tmp/flyrat_pilot` 与 `build/arm/flyrat_pilot` 一致；
+  `/tmp/flyrat/config/{camera,imu}.yaml` 存在。
+- 先做一次无桨 dry-run：AUX4 高 → CSV 应出现 `wait→ramp→velocity`，
+  AUX4 低 → 立即 `manual`。
+
+#### 3.3 启动命令（设备端）
+
+```bash
+# 系留飞行：不加 --control-ignore-armed，必须真实解锁才会接管
+/tmp/flyrat_pilot \
+  --camera-config /tmp/flyrat/config/camera.yaml \
+  --imu-config /tmp/flyrat/config/imu.yaml \
+  --msp-device /dev/ttyS3 --camera-device /dev/video10 \
+  --fps 25 --decode mpp --tof --control \
+  --control-stage alt --hover-throttle 0.535 \
+  --control-log /tmp/control_flight.csv \
+  --trajectory /tmp/flight.tum
+```
+
+#### 3.4 分级流程
+
+1. **手动起飞**：AUX4 低，pilot 处于 `manual`（不发 MSP RC，杆量直通）。
+   手飞到 0.8–1.0 m 稳定悬停，油门回中位附近。
+2. **alt**：拨高 AUX4。约 0.5 s 后进 `wait`，再 0.8 s 渐变到 `velocity`；
+   观察飞机是否自行稳住高度、水平姿态回平。此时油门与俯仰/横滚杆量被接管，
+   手动升降要拨低 AUX4 才能拿回。
+3. **forward**：落地后把 `--control-stage` 改成 `forward` 重启 pilot，
+   起飞后拨高 AUX4，按 0.3 m/s 步进推拉俯仰杆（约 1 s 一档），
+   观察 `vx_heading` 是否跟随 `vx_desired`、松杆后是否平稳减速。
+4. **full**：同样重启换成 `full`，加横滚与偏航。`full` 阶段没有定高，
+   油门杆直接是爬升率指令，飞手必须自己保持高度。
+
+#### 3.5 中止与接管
+
+- 任何时候拨低 AUX4：立即回 `manual`，`send_rc=false`，杆量直通。
+- 出现以下任一情况立即拨低 AUX4 并手动接管：持续振荡、越飞越远、
+  高度不可控、VIO 报 `recently_lost` 超过 1 s、飞机朝人/墙漂移。
+- VIO 或 243 断流超过 0.2/0.1 s 会进 latched HOLD：水平回平 + 定高。
+  此时拨低再拨高 AUX4 会重新走 `wait→ramp`，不会自动恢复。
+- pilot 进程崩溃 → FC 约 300 ms 后回接收机值，飞机按 ANGLE 模式响应手杆。
+
+#### 3.6 落地后
+
+- 断电后再拔设备，避免 ToF 异常。
+- 拉取 `/tmp/control_flight.csv`、`/tmp/flight.tum` 与飞控 blackbox：
+  ```bash
+  adb pull /tmp/control_flight.csv /tmp/opencode/
+  adb pull /tmp/flight.tum /tmp/opencode/
+  ```
+- blackbox 解码后取稳定悬停窗口 `rcCommand[3]` 均值，复核 `hover_throttle`。
+- 用 `control_flight.csv` 复盘：`mode` 时间线、定高误差、`vx/vy_heading`
+  跟随误差、`msp_valid`/`vio_valid` 断点、倾角是否触限。
+
+
 ### Phase 4：全速度环与收尾
 
 - 阶跃、制动、扰动、失效注入、续航测试。
