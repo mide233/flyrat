@@ -962,9 +962,11 @@ int main(int argc, char** argv)
                         bag->writeImu(converted);
                     }
                 });
-            auto last_raw_rc_log = Clock::now();
+            // Captured by value: the callback outlives this block, so a
+            // reference to a block-scoped variable would dangle.
             msp->set_raw_rc_callback(
-                [&](const flyrat::Sample<flyrat::RawRcFrame>& sample) {
+                [&, last_raw_rc_log = Clock::now()](
+                    const flyrat::Sample<flyrat::RawRcFrame>& sample) mutable {
                     {
                         std::lock_guard<std::mutex> lock(control_snapshot.mutex);
                         auto& state = control_snapshot.state;

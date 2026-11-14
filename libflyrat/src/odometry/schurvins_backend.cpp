@@ -415,9 +415,13 @@ SchurvinsBackend::SchurvinsBackend(const std::string& camera_config_path,
 SchurvinsBackend::~SchurvinsBackend() = default;
 
 Result SchurvinsBackend::track(
-    const ImageView& left, const ImageView& right, double timestamp,
+    ImageView left, ImageView right, double timestamp,
     const std::vector<ImuSample>& imu)
 {
+    // Both views are taken by value. ImageView is a 24-byte non-owning view, so
+    // copying it at the API boundary costs nothing measurable and gives this
+    // function its own snapshot of the geometry: the estimator never reads
+    // through a caller-owned object that another thread could alias.
     if (!std::isfinite(timestamp))
     {
         throw OdometryError("frame timestamp is not finite");
@@ -465,6 +469,24 @@ Result SchurvinsBackend::track(
 
     if (!imu_ready)
     {
+        Result result;
+        result.timestamp = timestamp;
+        result.state = impl_->had_tracking ? State::kRecentlyLost : State::kNotInitialized;
+        return result;
+    }
+
+    // The cv::Mat(rows, cols, type, data, step) constructor asserts when
+    // step < cols. Reject malformed views here so a corrupt frame shows up as
+    // a skipped sample with a readable diagnostic instead of aborting the
+    // process inside OpenCV.
+    if (left.width <= 0 || left.height <= 0 || left.stride < left.width
+        || left.data == nullptr || right.width <= 0 || right.height <= 0
+        || right.stride < right.width || right.data == nullptr)
+    {
+        std::fprintf(stderr,
+            "flyrat: invalid image view L=%dx%d/%d R=%dx%d/%d\n",
+            left.width, left.height, left.stride, right.width, right.height,
+            right.stride);
         Result result;
         result.timestamp = timestamp;
         result.state = impl_->had_tracking ? State::kRecentlyLost : State::kNotInitialized;

@@ -23,8 +23,11 @@ public:
     SchurvinsBackend(const SchurvinsBackend&) = delete;
     SchurvinsBackend& operator=(const SchurvinsBackend&) = delete;
 
+    // The image views are taken by value: a non-owning view is a 24-byte value
+    // type, and copying it at this boundary keeps the estimator from reading
+    // geometry through a caller-owned object.
     Result track(
-        const ImageView& left, const ImageView& right, double timestamp,
+        ImageView left, ImageView right, double timestamp,
         const std::vector<ImuSample>& imu);
     void reset();
     void saveTrajectory(const std::string& path) const;

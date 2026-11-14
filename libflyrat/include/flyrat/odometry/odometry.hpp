@@ -9,6 +9,7 @@
 // stack consumes.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -54,6 +55,12 @@ struct ImageView {
         return static_cast<std::size_t>(stride) * static_cast<std::size_t>(height);
     }
 };
+
+static_assert(sizeof(ImageView) == 24, "ImageView layout changed");
+static_assert(offsetof(ImageView, width) == 0, "ImageView.width offset changed");
+static_assert(offsetof(ImageView, height) == 4, "ImageView.height offset changed");
+static_assert(offsetof(ImageView, stride) == 8, "ImageView.stride offset changed");
+static_assert(offsetof(ImageView, data) == 16, "ImageView.data offset changed");
 
 struct ImuSample {
     double timestamp = 0.0;
