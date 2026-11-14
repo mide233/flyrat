@@ -1234,6 +1234,34 @@ int main(int argc, char** argv)
         pose_stream.start();
         std::atomic<bool> control_stop { false };
         std::thread control_thread;
+        // Ensure an exception anywhere below cannot unwind while the camera,
+        // replay or control threads are still joinable. std::thread's
+        // destructor calls std::terminate in that case and hides the original
+        // error. The normal exit path calls std::_Exit(0) before this runs.
+        struct ThreadGuard {
+            std::atomic<bool>& control_stop;
+            flyrat::hardware::StereoJpegSource& camera;
+            std::thread& camera_thread;
+            std::thread& replay_thread;
+            std::thread& control_thread;
+            ~ThreadGuard()
+            {
+                g_stop = true;
+                control_stop = true;
+                camera.stop();
+                if (camera_thread.joinable()) {
+                    camera_thread.join();
+                }
+                if (replay_thread.joinable()) {
+                    replay_thread.join();
+                }
+                if (control_thread.joinable()) {
+                    control_thread.join();
+                }
+            }
+        } thread_guard {
+            control_stop, camera, camera_thread, replay_thread, control_thread
+        };
         std::ofstream control_log;
         std::unique_ptr<flyrat::pilot::VelocityController> controller;
         if (options.control) {
@@ -1272,6 +1300,7 @@ int main(int argc, char** argv)
             }
 
             control_thread = std::thread([&]() {
+                try {
                 flyrat::setThreadName("pilot-control");
                 const auto period = std::chrono::microseconds(
                     static_cast<std::int64_t>(
@@ -1404,12 +1433,44 @@ int main(int argc, char** argv)
                     }
                     std::this_thread::sleep_until(next);
                 }
+                } catch (const std::exception& error) {
+                    std::cerr << "flyrat_pilot: control thread failed: "
+                              << error.what() << "\n";
+                    g_stop = true;
+                } catch (...) {
+                    std::cerr << "flyrat_pilot: control thread failed: "
+                                 "unknown exception\n";
+                    g_stop = true;
+                }
+                control_stop = true;
             });
         }
         if (replaying) {
-            replay_thread = std::thread(replay_loop);
+            replay_thread = std::thread([&]() {
+                try {
+                    replay_loop();
+                } catch (const std::exception& error) {
+                    std::cerr << "flyrat_pilot: replay thread failed: "
+                              << error.what() << "\n";
+                } catch (...) {
+                    std::cerr << "flyrat_pilot: replay thread failed: "
+                                 "unknown exception\n";
+                }
+                g_stop = true;
+            });
         } else {
-            camera_thread = std::thread(camera_loop);
+            camera_thread = std::thread([&]() {
+                try {
+                    camera_loop();
+                } catch (const std::exception& error) {
+                    std::cerr << "flyrat_pilot: camera thread failed: "
+                              << error.what() << "\n";
+                } catch (...) {
+                    std::cerr << "flyrat_pilot: camera thread failed: "
+                                 "unknown exception\n";
+                }
+                g_stop = true;
+            });
         }
 
         std::cerr << "flyrat_pilot: SLAM started; pose stream on "
