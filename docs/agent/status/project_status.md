@@ -226,8 +226,10 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - 2026-11-14 三级台架复验（拆桨、不 arm）：`alt` 定高误差 ≤11 mm、油门
   1531 µs、override 全程有效；`forward` 前推只产生前向速度；`full` 横滚/斜向/
   偏航/油门爬升率均正确，通道间无串扰。满杆行程 0.84（遥控端点约 1919 µs）。
-- **尚未做系留悬停和飞行验证；水平积分饱和残余（0.15 m/s²）与低空 VIO
-  抖动待飞行中确认**。
+- 悬停油门已确认 1535 µs（`hover_throttle=0.535`）；水平两轴改为条件积分，
+  `full` 复测松杆 7.5 s 后残差仅 0.16°/0.10°（改前 0.87°）。
+- **尚未做系留悬停和飞行验证；低空 VIO 抖动、以及高处 `pose.valid` 仅约
+  63% 的逐帧跳变待飞行中确认**。
 
 ## 3. 实测指标
 
@@ -277,9 +279,9 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   遮挡和长时间漂移测试可按需补做。设计见
   [`estimation/velocity.md`](../estimation/velocity.md)。
 - VIO + ToF 速度保持：**代码完成，无桨 HIL 与台架失效/限幅遍历通过，
-  未飞行验证**。系留悬停 `hover_throttle` 标定与 `alt→forward→full` 飞行
-  验证未开始；水平积分无泄漏（饱和后约 0.19 m/s 稳态偏差）待定。设计见
-  [`control/velocity_hold.md`](../control/velocity_hold.md)。
+  未飞行验证**。`hover_throttle` 已确认 1535 µs（0.535），水平积分改为
+  条件积分并在台架复核；`alt→forward→full` 三级台架通过，系留飞行验证
+  未开始。设计见 [`control/velocity_hold.md`](../control/velocity_hold.md)。
 - `--decode mpp` 下里程计偶发栈损坏：**已修复，未再复现**。现象是
   `SchurvinsBackend::track` 读到被覆盖的 `left ImageView`（宽高变成单调时钟
   纳秒）。已修复两个能写入调用方栈的真实缺陷：`track` 按引用读取调用方栈上的
@@ -349,6 +351,7 @@ ab7aec1 feat(estimation): fuse down-facing ToF with VIO vertical velocity
 7. 将里程计参数 YAML 化，并补充录制 bag 的自动校验与回放回归测试（未开始）。
 8. 下视 ToF 辅助 VIO 的垂直速度观测：代码、ROS 发布与 `flyrat_play`
    转发链路已完成并实机验收；倾斜、遮挡和长时间漂移测试仍可按需补做。
-9. VIO + ToF 速度保持：代码完成，无桨 HIL 与台架失效/限幅遍历通过；
-   系留悬停 `hover_throttle` 标定和 `alt→forward→full` 飞行验证未开始。
+9. VIO + ToF 速度保持：代码完成，无桨 HIL、台架失效/限幅遍历与
+   `alt→forward→full` 三级复验通过；`hover_throttle` 已确认 0.535，
+   水平积分改为条件积分；下一步为系留飞行验证。
 10. 根据暗光拖影和带宽测试结果，评估更高采集帧率、分辨率或硬件编码方案（未开始，按需）。
