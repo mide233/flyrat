@@ -122,7 +122,7 @@ CPU 频率和 load，输出 `benchmark_system.csv`、`benchmark_threads.csv` 和
 `full` 阶段还要求油门杆在 1500±100 µs 内才进入速度模式，避免低位油门被
 解释为大下降率。VIO 失效 200 ms、MSP 243 失效 100 ms 或未解锁时进入 HOLD：
 回平、零偏航，ToF 有效时定高，否则固定悬停；锁存到 AUX4 关闭再打开。
-台架 dry-run 已跑通，首版未做飞行验证，
+台架 dry-run 和未解锁 HIL（拆桨、动力电断开）已跑通，首版未做飞行验证，
 且 pilot 死亡后飞控约 300 ms 回接收机杆量。完整设计、FC 配置和分阶段验收见
 [`docs/agent/control/velocity_hold.md`](../docs/agent/control/velocity_hold.md)。
 

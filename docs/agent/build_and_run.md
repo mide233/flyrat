@@ -457,7 +457,9 @@ control_ignore_armed:=true 仅拆桨台架，忽略 MSP armed
   [`control/velocity_hold.md`](control/velocity_hold.md)。
 - 台架 dry-run 已通过：ALT 阶段会进入 `velocity`；FULL 阶段低油门停在
   `wait`，确认门控生效。全程未发送 MSP RC。
-- 目前只完成 host/ARM 构建、控制器单测和 dry-run，**未做无桨 HIL、系留和
+- 未解锁 HIL 已通过（拆桨、动力电断开）：`actual` 跟随控制输出，pitch/roll/
+  油门方向正确，AUX4 关闭立即回手动，停发 RC 约 300 ms 后回接收机值。
+- 目前只完成 host/ARM 构建、控制器单测、dry-run 和未解锁 HIL，**未做系留和
   飞行验证**。
 
 性能基线（RK3566，640x480/眼，静态近距桌面）：

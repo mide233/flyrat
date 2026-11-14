@@ -219,7 +219,11 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - 已通过 host/ARM 构建、pilot 控制器 host 单测和 libflyrat 12 项测试。
 - 台架 dry-run（未注入 MSP RC）：ALT 300 帧进入 `velocity`，油门约 0.5；
   FULL 100 帧在油门 880 µs 时保持 `wait`，门控生效。
-- **尚未做无桨 HIL、系留悬停和飞行验证**。
+- 未解锁 HIL（拆桨、动力电断开）：FULL 阶段 `actual` 跟随控制输出，`raw`
+  保持接收机值；pitch/roll/油门方向均正确；AUX4 关闭立即回 `manual`；
+  停发 MSP RC 后约 305–318 ms 回接收机值。
+- 已加线程异常保护，避免栈展开时 joinable thread 触发 `std::terminate`。
+- **尚未做系留悬停和飞行验证；VIO/ToF 失效注入仍待补测**。
 
 ## 3. 实测指标
 

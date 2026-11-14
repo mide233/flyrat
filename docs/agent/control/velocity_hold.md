@@ -2,8 +2,8 @@
 
 最后更新：2026-11-14
 
-状态：Phase 1 代码已实现；台架 dry-run（不发送 MSP RC）已跑通，待 Phase 2
-台架 HIL 与 Phase 3 系留验证。本文同时作为设计说明和分阶段实施计划。
+状态：Phase 1 代码已实现；台架 dry-run 与未解锁 HIL（允许发送 MSP RC）
+已跑通，待 Phase 3 系留验证。本文同时作为设计说明和分阶段实施计划。
 
 ## 1. 目标与非目标
 
@@ -288,15 +288,23 @@ tof_valid, tof_height, hold_height
 ALT 阶段进入 `velocity` 并输出约 0.5 油门；FULL 阶段在油门 880 µs 时停在
 `wait`，确认低油门不会进入速度模式。全程未发送 `MSP_SET_RAW_RC`。
 
-以下 HIL 需要用户明确同意后才能注入 MSP RC：
+台架 HIL 已完成（拆桨、动力电断开、未解锁）：
 
-- 拆桨、未解锁、`--control-ignore-armed`。
-- 验证 `actual` 跟随计算值、`raw` 保持接收机值。
-- 验证 AUX4 关立即回手动。
-- 验证停发 300 ms 后回接收机。
-- 验证 VIO/ToF/243 失效进入 HOLD、锁存、关再开恢复。
-- 验证渐变、限幅、无 NaN、无积分饱和。
-- 可用实时 VIO 手移，或增加 bench-only 合成 `v_W/ψ` 输入。
+- AUX4 高后 MSP 243 `active=1 valid=1`；`raw` 始终是接收机杆量，`actual`
+  跟随控制输出。FULL 阶段进入 `velocity`，油门约 1549 µs。
+- 右摇杆前推：`vx_desired` 最大 0.474 m/s，`pitch_deg` 最大 3.09°，
+  `actual[1]` 到 1522，pitch 方向正确。
+- 横滚：`vy_desired` 最大 0.446 m/s，`roll_deg` 最大 2.81°，`actual[0]`
+  到 1570，roll 方向正确。
+- 油门推高：`vz_desired` 最大 0.469 m/s，控制器油门到 0.697，方向正确。
+- AUX4 拨低后 CSV 立即回到 `manual`，主机探针确认 `MSP_RC` 全回 1500。
+- 单独停发测试：停止 `MSP_SET_RAW_RC` 后约 305–318 ms，`actual` 回接收机值，
+  与固件 300 ms 新鲜窗口一致。
+- 线程异常保护已加：camera/replay/control 线程内部捕获异常，主线程用
+  RAII guard 在栈展开时停止并 join，避免 `std::terminate` 掩盖原始错误。
+
+仍需补测：VIO/ToF/243 失效注入后的 HOLD 锁存与恢复、渐变和限幅的完整
+遍历；可用实时 VIO 手移或 bench-only 合成 `v_W/ψ` 输入。
 
 ### Phase 3：系留飞行
 
