@@ -486,6 +486,52 @@ pilot 每 2 s 输出的 `camera_fps/slam_fps/track_ms/age_ms/cam_throttled/cpu/r
 状态话题中的 `state` 会显示当前状态。跟踪失败后发送 `adb shell kill -USR1
 $(pidof flyrat_pilot)` 可重建前端并重新初始化。
 
+### 4.6 开机自启与持久化日志
+
+试飞时不能连着 adb，pilot 需要开机自启并把日志写进持久分区。设备上 `/tmp`
+是 tmpfs（重启清空），`/userdata`（`/dev/mmcblk0p8`，ext4）和 `/` 才是持久的。
+
+```bash
+.script/deploy_pilot_autostart.sh                # 安装并立即启动（默认 alt 级）
+.script/deploy_pilot_autostart.sh --no-start     # 只安装，不启动
+FLYRAT_STAGE=forward .script/deploy_pilot_autostart.sh
+```
+
+脚本安装的内容：
+
+```text
+/userdata/flyrat/bin/flyrat_pilot            交叉编译的二进制
+/userdata/flyrat/config/{camera,imu}.yaml    配置（从仓库推上去）
+/userdata/flyrat/run/pilot.sh                生成的启动脚本（含重试与清理）
+/userdata/flyrat/run/autostart               存在才自启，删掉即禁用
+/userdata/flyrat/data/{log,control,traj}/    每次运行的日志、CSV、轨迹
+/etc/init.d/S60flyrat-pilot                  sysvinit 服务
+```
+
+行为与注意事项：
+
+- 启动脚本最多等 30 s 等相机（用 `/dev/v4l/by-id/...-video-index0` 软链，避免
+  `/dev/videoN` 编号漂移）、等 10 s 等 `/dev/ttyS3`，然后以
+  `--fps 25 --decode mpp --tof --control --control-stage <stage>
+  --hover-throttle 0.535` 运行；**不带** `--control-ignore-armed`，所以必须真的
+  解锁才会发杆量。
+- 每次运行的文件名带时间戳和尝试次数，例如
+  `control_20261114_135626_try1.csv`；每类保留最新 20 个。
+- 只有上一次运行短于 60 s 才自动重试（最多 3 次）。运行超过 60 s 视为可能已
+  升空，不会自动重启去抢 MSP 控制权。
+- 服务管理：`/etc/init.d/S60flyrat-pilot {start|stop|restart|status}`；禁用自启
+  删除 `/userdata/flyrat/run/autostart` 即可。
+- **AUX4 启动互锁**：如果开机时 AUX4 已经在高位，pilot 不会接管，日志会打印
+  `AUX4 high at startup; velocity hold stays off until AUX4 is lowered once`；
+  必须先把 AUX4 拨低一次。正常路径下日志只打印一次
+  `AUX4 seen low; velocity hold will engage when AUX4 goes high`。
+- 日志中每 1 s 一行 `control: aux4=<0|1> raw_valid=<0|1> raw=a/b/c/d`，可用于
+  确认链路与开关状态，不再按 243 帧率刷屏。
+- ToF 高度无效时（`tof_h=0 tof_age=-1 vflag=0`，例如机身贴地或正对反光面）
+  `alt` 阶段不会定高，只按固定 `hover_throttle` 加 VIO 垂速阻尼，起飞前务必
+  确认 `vflag=1`。
+
+
 ## 5. ROS 2
 
 ### 5.1 构建

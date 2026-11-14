@@ -962,35 +962,21 @@ int main(int argc, char** argv)
                         bag->writeImu(converted);
                     }
                 });
-            // Captured by value: the callback outlives this block, so a
-            // reference to a block-scoped variable would dangle.
+            // MspInteract copies a callback before it posts each event, so
+            // mutable state captured here is discarded after every sample.
+            // Keep the snapshot update only; main logs raw RC from the
+            // control loop at 1 Hz.
             msp->set_raw_rc_callback(
-                [&, last_raw_rc_log = Clock::now()](
-                    const flyrat::Sample<flyrat::RawRcFrame>& sample) mutable {
-                    {
-                        std::lock_guard<std::mutex> lock(control_snapshot.mutex);
-                        auto& state = control_snapshot.state;
-                        state.msp_active = sample.value.active;
-                        state.msp_valid = sample.value.valid;
-                        state.raw_rc = sample.value.raw;
-                        state.raw_rc_stamp_s
-                            = std::chrono::duration<double>(
-                                  Clock::now().time_since_epoch())
-                                  .count();
-                    }
-                    const auto now = Clock::now();
-                    if (now - last_raw_rc_log < std::chrono::seconds(1)) {
-                        return;
-                    }
-                    last_raw_rc_log = now;
-                    const auto& value = sample.value;
-                    std::cerr << "msp raw rc: active=" << (value.active ? 1 : 0)
-                              << " valid=" << (value.valid ? 1 : 0)
-                              << " age=" << value.age_ms << "ms mask=0x" << std::hex
-                              << value.mask << std::dec << " raw=" << value.raw[0] << "/"
-                              << value.raw[1] << "/" << value.raw[2] << "/" << value.raw[3]
-                              << " actual=" << value.actual[0] << "/" << value.actual[1]
-                              << "/" << value.actual[2] << "/" << value.actual[3] << "\n";
+                [&](const flyrat::Sample<flyrat::RawRcFrame>& sample) {
+                    std::lock_guard<std::mutex> lock(control_snapshot.mutex);
+                    auto& state = control_snapshot.state;
+                    state.msp_active = sample.value.active;
+                    state.msp_valid = sample.value.valid;
+                    state.raw_rc = sample.value.raw;
+                    state.raw_rc_stamp_s
+                        = std::chrono::duration<double>(
+                              Clock::now().time_since_epoch())
+                              .count();
                 });
             msp->set_status_callback(
                 [&](const flyrat::Sample<flyrat::StatusFrame>& sample) {
@@ -1310,6 +1296,9 @@ int main(int argc, char** argv)
                 auto next = Clock::now();
                 double last_s = 0.0;
                 std::uint64_t log_counter = 0;
+                bool aux_clear_since_start = false;
+                bool aux_high_reported = false;
+                double last_raw_log_s = 0.0;
                 while (!g_stop && !control_stop) {
                     const auto cycle_start = Clock::now();
                     const double now_s = std::chrono::duration<double>(
@@ -1381,10 +1370,44 @@ int main(int argc, char** argv)
                         }
                     }
 
+                    // Autostart hazard: if the pilot comes up with AUX4 already
+                    // high (switch left on), the velocity hold would grab control
+                    // right after arming, while the aircraft is still on the
+                    // ground. Require one sample with AUX4 low first. Note the
+                    // FC reports 243 as invalid while AUX4 is low, so presence
+                    // of a sample is tracked by its timestamp, not by valid.
+                    const bool raw_seen = snap.raw_rc_stamp_s > 0.0;
+                    if (raw_seen && !snap.msp_active) {
+                        if (!aux_clear_since_start) {
+                            std::cout << "flyrat_pilot: AUX4 seen low; velocity hold"
+                                         " will engage when AUX4 goes high"
+                                      << std::endl;
+                        }
+                        aux_clear_since_start = true;
+                    }
+                    if (raw_seen && snap.msp_active && !aux_clear_since_start
+                        && !aux_high_reported) {
+                        aux_high_reported = true;
+                        std::cout << "flyrat_pilot: AUX4 high at startup; velocity hold"
+                                     " stays off until AUX4 is lowered once"
+                                  << std::endl;
+                    }
+                    if (now_s - last_raw_log_s >= 1.0) {
+                        last_raw_log_s = now_s;
+                        std::cerr << "control: aux4=" << (snap.msp_active ? 1 : 0)
+                                  << " raw_valid=" << (snap.msp_valid && raw_fresh ? 1 : 0);
+                        if (snap.raw_rc.size() >= 4) {
+                            std::cerr << " raw=" << snap.raw_rc[0] << "/"
+                                      << snap.raw_rc[1] << "/" << snap.raw_rc[2]
+                                      << "/" << snap.raw_rc[3];
+                        }
+                        std::cerr << std::endl;
+                    }
+
                     flyrat::pilot::VelocityControllerInput input;
                     input.now_s = now_s;
                     input.dt_s = dt;
-                    input.msp_active = snap.msp_active;
+                    input.msp_active = snap.msp_active && aux_clear_since_start;
                     input.msp_valid = snap.msp_valid && raw_fresh;
                     input.armed = snap.armed && status_fresh;
                     input.vio_valid = snap.vio_valid && vio_fresh;
