@@ -57,6 +57,12 @@ struct VelocityControllerConfig {
 
     double horizontal_integral_limit = 0.5;
     double vertical_integral_limit = 0.2;
+    // Conditional integration: the horizontal integral only accumulates while
+    // the velocity error is below this threshold. A full-stick step asks for
+    // 1 m/s, and integrating that error would drive the integral to its limit
+    // within a couple of seconds, leaving a `ki * limit` tilt that persists
+    // after the stick returns to center.
+    double horizontal_integral_error_mps = 0.25;
     double throttle_min = 0.1;
     double throttle_max = 0.9;
 

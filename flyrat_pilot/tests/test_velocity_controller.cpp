@@ -201,6 +201,43 @@ void testForwardStage()
     check(out.pitch_deg > 0.0, "forward speed error produces forward tilt");
 }
 
+void testHorizontalIntegralIgnoresLargeErrors()
+{
+    Rig rig(configFor(ControlStage::kForward));
+    enterVelocity(rig);
+
+    // Full stick, airframe stationary: the error stays at 1 m/s, far above the
+    // conditional-integration threshold. The proportional term alone must set
+    // the tilt, with no integral wind-up.
+    rig.input.raw_rc[1] = 2000;
+    auto out = rig.run(5.0);
+    const double proportional_tilt
+        = std::atan2(0.8 * 1.0, 9.81) * 180.0 / M_PI;
+    approx(out.pitch_deg, proportional_tilt, 0.1,
+        "large velocity error is corrected by the proportional term only");
+
+    // Release with the airframe still stationary: the error returns to zero and
+    // the airframe must level out instead of holding a wound-up tilt.
+    rig.input.raw_rc[1] = 1500;
+    out = rig.run(3.0);
+    approx(out.pitch_deg, 0.0, 0.05, "no residual tilt after stick release");
+}
+
+void testHorizontalIntegralCorrectsSmallErrors()
+{
+    Rig rig(configFor(ControlStage::kForward));
+    enterVelocity(rig);
+
+    // 0.2 m/s below the threshold: the integral must keep accumulating so it
+    // can remove a small steady-state drag error.
+    rig.input.raw_rc[1] = 1600; // 0.2 m/s forward command
+    auto out = rig.run(2.0);
+    const double proportional_tilt
+        = std::atan2(0.8 * 0.2, 9.81) * 180.0 / M_PI;
+    check(out.pitch_deg > proportional_tilt + 0.05,
+        "small velocity error accumulates integral authority");
+}
+
 void testAltStage()
 {
     Rig rig(configFor(ControlStage::kAlt));
@@ -380,6 +417,8 @@ int main()
     testAltEntryIgnoresThrottle();
     testHeadingFrameRotation();
     testForwardStage();
+    testHorizontalIntegralIgnoresLargeErrors();
+    testHorizontalIntegralCorrectsSmallErrors();
     testAltStage();
     testFullStageVertical();
     testMinimumHeightBlocksDescent();

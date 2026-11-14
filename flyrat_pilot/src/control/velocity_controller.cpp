@@ -234,12 +234,20 @@ VelocityController::Command VelocityController::normalCommand(
 
     const double dt = clampValue(input.dt_s, 0.0, 0.1);
     if (integrate && dt > 0.0) {
-        ix_ += ex * dt;
-        iy_ += ey * dt;
-        ix_ = clampValue(ix_, -config_.horizontal_integral_limit,
-            config_.horizontal_integral_limit);
-        iy_ = clampValue(iy_, -config_.horizontal_integral_limit,
-            config_.horizontal_integral_limit);
+        // Skip large errors so a commanded step cannot wind the integral to its
+        // limit before the airframe responds; errors this large are handled by
+        // the proportional term alone. Conditional integration is per axis, so
+        // a lateral transient does not freeze the forward channel.
+        if (std::fabs(ex) < config_.horizontal_integral_error_mps) {
+            ix_ += ex * dt;
+            ix_ = clampValue(ix_, -config_.horizontal_integral_limit,
+                config_.horizontal_integral_limit);
+        }
+        if (std::fabs(ey) < config_.horizontal_integral_error_mps) {
+            iy_ += ey * dt;
+            iy_ = clampValue(iy_, -config_.horizontal_integral_limit,
+                config_.horizontal_integral_limit);
+        }
     }
 
     command.ax = config_.kp_horizontal * ex + config_.ki_horizontal * ix_;
