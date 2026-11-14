@@ -272,10 +272,11 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   ROS 速度发布均已接入；静态 75 cm 与 0.5→1.5 m 升降数据通过验收，倾斜、
   遮挡和长时间漂移测试可按需补做。设计见
   [`estimation/velocity.md`](../estimation/velocity.md)。
-- VIO + ToF 速度保持：**代码完成，无桨 HIL 通过，未飞行验证**。系留悬停
-  标定、单轴速度、全速度环和失效注入未开始；设计见
+- VIO + ToF 速度保持：**代码完成，无桨 HIL 与台架失效/限幅遍历通过，
+  未飞行验证**。系留悬停 `hover_throttle` 标定与 `alt→forward→full` 飞行
+  验证未开始；水平积分无泄漏（饱和后约 0.19 m/s 稳态偏差）待定。设计见
   [`control/velocity_hold.md`](../control/velocity_hold.md)。
- - `--decode mpp` 下里程计偶发栈损坏：**已修复，未再复现**。现象是
+- `--decode mpp` 下里程计偶发栈损坏：**已修复，未再复现**。现象是
   `SchurvinsBackend::track` 读到被覆盖的 `left ImageView`（宽高变成单调时钟
   纳秒）。已修复两个能写入调用方栈的真实缺陷：`track` 按引用读取调用方栈上的
   `ImageView`（改为按值传参），以及 raw-RC 回调引用捕获块作用域变量（改为
@@ -344,6 +345,6 @@ ab7aec1 feat(estimation): fuse down-facing ToF with VIO vertical velocity
 7. 将里程计参数 YAML 化，并补充录制 bag 的自动校验与回放回归测试（未开始）。
 8. 下视 ToF 辅助 VIO 的垂直速度观测：代码、ROS 发布与 `flyrat_play`
    转发链路已完成并实机验收；倾斜、遮挡和长时间漂移测试仍可按需补做。
-9. VIO + ToF 速度保持：完成无桨 HIL、系留悬停 `hover_throttle` 标定、
-   `alt→forward→full` 分阶段验证和失效注入（代码完成，未开始台架/飞行）。
+9. VIO + ToF 速度保持：代码完成，无桨 HIL 与台架失效/限幅遍历通过；
+   系留悬停 `hover_throttle` 标定和 `alt→forward→full` 飞行验证未开始。
 10. 根据暗光拖影和带宽测试结果，评估更高采集帧率、分辨率或硬件编码方案（未开始，按需）。

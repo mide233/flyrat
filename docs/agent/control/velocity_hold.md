@@ -303,12 +303,23 @@ ALT 阶段进入 `velocity` 并输出约 0.5 油门；FULL 阶段在油门 880 �
 - 线程异常保护已加：camera/replay/control 线程内部捕获异常，主线程用
   RAII guard 在栈展开时停止并 join，避免 `std::terminate` 掩盖原始错误。
 
-仍需补测：VIO/ToF/243 失效注入后的 HOLD 锁存与恢复、渐变和限幅的完整
-遍历；可用实时 VIO 手移或 bench-only 合成 `v_W/ψ` 输入。
+台架失效注入与限幅遍历已完成（临时合成 `v_W/ψ/ToF/RX` 输入，注入代码未提交）：
+
+- 倾角实际到 5.82°（由 `max_accel_mps2=1.0` 决定，20° 未触达；FC 的
+  `angle_limit=20` 作为第二层保护）；水平 1.0 m/s、垂直 ±0.8 m/s 限幅生效。
+- 最低高度 0.2 m 时下降指令被阻断；ToF 掉线后油门升到 0.655（退化到 `v_W.z`）。
+- VIO 断流 0.2 s 进 HOLD 并锁存，恢复后不自动退出；RAMP 中 RX 掉线直接进
+  HOLD，不会进入 VELOCITY。
+- 已知偏差：水平积分无泄漏。饱和 3 s 后误差归零仍残留约 0.88° 倾角，
+  对应约 0.19 m/s 稳态速度偏差；是否加积分泄漏留待 Phase 3 决定。
 
 ### Phase 3：系留飞行
 
-1. 手动 ANGLE 悬停 10–20 s，标定 `hover_throttle`。
+1. 标定 `hover_throttle`：AUX4 低、纯手动 ANGLE 悬停 10–20 s，油门保持
+   稳定、不动俯仰/横滚/偏航，飞控开 blackbox 记录。落地后解码日志，取稳定
+   悬停窗口内 `rcCommand[3]` 均值，按 `hover_throttle = (mean_us - 1000) / 1000`
+   换算（pilot 油门映射是 `1000 + 1000 * throttle`；FC `thr_mid=50`、
+   `thr_expo=0` 时为线性）。窗口要求高度变化 < 0.3 m、油门抖动 < ±20 µs。
 2. `alt`：只回平 + 定高，不响应水平速度。
 3. `forward`：只允许前向速度，0.3 m/s 步进。
 4. `full`：完整速度保持，含横移和偏航。
@@ -352,9 +363,10 @@ rates 与 `aux` 规则回读值；拆桨未解锁时 override 不触发 `ARMING_
 
 仍待确认：
 
-- 系留悬停的 `hover_throttle`（Phase 3 第 1 步现场标定）。
-- VIO / ToF / MSP 243 失效注入后的 HOLD 锁存与恢复，以及渐变和限幅的完整
-  遍历（可用台架合成 `v_W/ψ` 输入完成，尚未执行）。
+- 系留悬停的 `hover_throttle`（Phase 3 第 1 步，飞手手动悬停 + 飞控
+  blackbox 记录，离线取 `rcCommand[3]` 均值）。
+- 水平积分饱和后的常驻倾角（约 0.19 m/s 稳态速度偏差）是否在 Phase 3 前
+  加积分泄漏。
 
 ## 14. 变更记录
 
@@ -368,3 +380,6 @@ rates 与 `aux` 规则回读值；拆桨未解锁时 override 不触发 `ARMING_
   做了两项结构性修复：`ImageView` 改为按值传参（估计器持有自己的几何快照），
   并修正 raw-RC 回调对块作用域 `last_raw_rc_log` 的悬空引用捕获。修复后
   MPP + ToF 台架运行未再复现该损坏。
+- 2026-11-14：台架失效注入与限幅遍历完成（临时合成输入，未提交）：限幅、
+  最低高度、ToF/VIO/RX 失效锁存与渐变全部符合预期；记录水平积分无泄漏的
+  已知偏差。Phase 3 第 1 步改为飞手手动悬停 + 飞控 blackbox 标定。
