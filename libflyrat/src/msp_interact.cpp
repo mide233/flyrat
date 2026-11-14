@@ -69,6 +69,9 @@ struct MspInteract::Impl {
     detail::FrameParser parser;
     std::uint64_t parser_checksum_seen = 0;
     int consecutive_timeouts = 0;
+    // MSP_BOXIDS page 0: bit i of StatusFrame::flight_mode_flags belongs to
+    // box_ids[i]. Written during handshake, then only read by the I/O thread.
+    std::vector<std::uint8_t> box_ids;
 
     struct PollItem {
         MspCommand cmd;
@@ -307,10 +310,10 @@ struct MspInteract::Impl {
         return slot;
     }
 
-    bool handshake(int timeout_ms)
+    bool handshake_command(detail::FrameParser& parser, MspCommand cmd, int timeout_ms,
+        const std::function<bool(const std::vector<std::uint8_t>&)>& accept)
     {
-        detail::FrameParser handshake_parser;
-        const auto request = detail::encode_request(MspCommand::kApiVersion, nullptr, 0);
+        const auto request = detail::encode_request(cmd, nullptr, 0);
         std::string error;
         if (!transport->write_all(request.data(), request.size(), config.write_timeout_ms, error)) {
             set_error("handshake write: " + error);
@@ -322,6 +325,7 @@ struct MspInteract::Impl {
         }
 
         const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+        const auto cmd_byte = static_cast<std::uint8_t>(cmd);
         std::uint8_t buffer[256];
         while (Clock::now() < deadline) {
             const int remaining = std::max(
@@ -344,26 +348,46 @@ struct MspInteract::Impl {
             if (n == 0) {
                 continue;
             }
-            handshake_parser.append(buffer, static_cast<std::size_t>(n));
+            parser.append(buffer, static_cast<std::size_t>(n));
             detail::Frame frame;
-            while (handshake_parser.next(frame)) {
-                if (frame.direction != '>'
-                    || frame.cmd != static_cast<std::uint8_t>(MspCommand::kApiVersion)) {
+            while (parser.next(frame)) {
+                if (frame.direction != '>' || frame.cmd != cmd_byte) {
                     continue;
                 }
-                ApiVersion version;
-                if (!detail::parse_api_version(frame.payload, version)) {
-                    continue;
+                if (accept(frame.payload)) {
+                    return true;
                 }
-                {
-                    std::lock_guard<std::mutex> lock(state_mu);
-                    api_version_sample = version;
-                }
-                return true;
             }
         }
-        set_error("MSP_ApiVersion handshake timeout");
         return false;
+    }
+
+    bool handshake(int timeout_ms)
+    {
+        detail::FrameParser handshake_parser;
+        ApiVersion version;
+        if (!handshake_command(handshake_parser, MspCommand::kApiVersion, timeout_ms,
+                [&](const std::vector<std::uint8_t>& payload) {
+                    return detail::parse_api_version(payload, version);
+                })) {
+            set_error("MSP_ApiVersion handshake timeout");
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(state_mu);
+            api_version_sample = version;
+        }
+
+        std::vector<std::uint8_t> ids;
+        if (!handshake_command(handshake_parser, MspCommand::kBoxIds, timeout_ms,
+                [&](const std::vector<std::uint8_t>& payload) {
+                    return detail::parse_box_ids(payload, ids);
+                })) {
+            set_error("MSP_BOXIDS handshake timeout");
+            return false;
+        }
+        box_ids = std::move(ids);
+        return true;
     }
 
     bool send_request(MspCommand cmd, const std::vector<std::uint8_t>& payload,
@@ -666,7 +690,7 @@ struct MspInteract::Impl {
         }
         case MspCommand::kStatus: {
             StatusFrame value;
-            if (detail::parse_status(frame.payload, config.status_extended, value)) {
+            if (detail::parse_status(frame.payload, box_ids, config.status_extended, value)) {
                 store(status_sample, value, now, status_cb, kStatusKey);
             } else {
                 mark_malformed();

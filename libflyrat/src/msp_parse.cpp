@@ -55,22 +55,19 @@ bool read_i32(const std::vector<std::uint8_t>& p, std::size_t offset, std::int32
     return true;
 }
 
-bool box_active(const std::vector<std::uint8_t>& p, std::uint16_t box)
+// MSP_STATUS packs flight-mode flags in the order of the currently active
+// boxes, not by permanent box id. MSP_BOXIDS returns that order; its first
+// page (32 entries) covers every bit that MSP_STATUS can carry.
+bool box_active(const std::vector<std::uint8_t>& box_ids, std::uint32_t flags,
+    std::uint16_t id)
 {
-    if (box < 32U) {
-        std::uint32_t flags = 0;
-        if (!read_u32(p, 6, flags)) {
-            return false;
+    const std::size_t count = box_ids.size() < 32U ? box_ids.size() : 32U;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (box_ids[i] == id) {
+            return (flags & (1U << i)) != 0U;
         }
-        return (flags & (1U << box)) != 0U;
     }
-
-    const std::size_t index = box - 32U;
-    const std::size_t offset = 16U + index / 8U;
-    if (offset >= p.size()) {
-        return false;
-    }
-    return (p[offset] & (1U << (index % 8U))) != 0U;
+    return false;
 }
 
 } // namespace
@@ -180,8 +177,19 @@ bool parse_raw_imu(const std::vector<std::uint8_t>& payload, ImuSample& out)
     return true;
 }
 
-bool parse_status(
-    const std::vector<std::uint8_t>& payload, bool extended, StatusFrame& out)
+bool parse_box_ids(const std::vector<std::uint8_t>& payload, std::vector<std::uint8_t>& out)
+{
+    // One byte per active box, in the order used by MSP_STATUS's flag bits.
+    // The reply is paged in groups of 32; an empty request gets page 0.
+    if (payload.empty()) {
+        return false;
+    }
+    out = payload;
+    return true;
+}
+
+bool parse_status(const std::vector<std::uint8_t>& payload,
+    const std::vector<std::uint8_t>& box_ids, bool extended, StatusFrame& out)
 {
     if (payload.size() < 8U) {
         return false;
@@ -191,8 +199,10 @@ bool parse_status(
         || !read_u32(payload, 6, out.flight_mode_flags)) {
         return false;
     }
-    out.armed = box_active(payload, static_cast<std::uint16_t>(BoxId::kBoxArm));
-    out.msp_override = box_active(payload, static_cast<std::uint16_t>(BoxId::kBoxMspOverride));
+    out.armed = box_active(box_ids, out.flight_mode_flags,
+        static_cast<std::uint16_t>(BoxId::kBoxArm));
+    out.msp_override = box_active(box_ids, out.flight_mode_flags,
+        static_cast<std::uint16_t>(BoxId::kBoxMspOverride));
     out.arming_disable_flags = 0;
     if (extended && payload.size() >= 12U) {
         read_u32(payload, payload.size() - 4U, out.arming_disable_flags);

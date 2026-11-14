@@ -22,6 +22,7 @@ enum class MspCommand : std::uint8_t {
     kAttitude = 108,
     kAltitude = 109,
     kAnalog = 110,
+    kBoxIds = 119,
     kStatusEx = 150,
     kAttitudeQuaternion = 167,
     kSetRawRc = 200,
@@ -29,6 +30,9 @@ enum class MspCommand : std::uint8_t {
     kDebug = 254,
 };
 
+// Permanent box identifiers. These are stable across firmware versions, unlike
+// the bit positions in StatusFrame::flight_mode_flags, which follow the order
+// of the currently active boxes (see MspInteract, which caches MSP_BOXIDS).
 enum class BoxId : std::uint16_t {
     kBoxArm = 0,
     kBoxMspOverride = 50,

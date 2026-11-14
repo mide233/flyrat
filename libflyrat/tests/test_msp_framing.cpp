@@ -107,9 +107,25 @@ void test_parsers()
 
     flyrat::StatusFrame status;
     std::vector<std::uint8_t> status_payload(16, 0);
-    status_payload[6] = 0x01; // ARM box (box 0) active.
-    check(flyrat::detail::parse_status(status_payload, true, status), "status parse");
-    check(status.armed, "status armed");
+    status_payload[6] = 0x01; // bit 0 = ARM box (permanent id 0)
+    const std::vector<std::uint8_t> box_ids { 0, 1, 50 };
+    check(flyrat::detail::parse_status(status_payload, box_ids, true, status), "status parse");
+    check(status.armed && !status.msp_override, "status armed");
+
+    status_payload[6] = 0x04; // bit 2 = MSP OVERRIDE (permanent id 50)
+    check(flyrat::detail::parse_status(status_payload, box_ids, true, status),
+        "status override parse");
+    check(!status.armed && status.msp_override, "status override");
+
+    const std::vector<std::uint8_t> reordered_box_ids { 1, 0, 50 };
+    status_payload[6] = 0x02; // ARM is second in this box order
+    check(flyrat::detail::parse_status(status_payload, reordered_box_ids, true, status),
+        "status reordered parse");
+    check(status.armed && !status.msp_override, "status armed by box id");
+
+    std::vector<std::uint8_t> parsed_box_ids;
+    check(flyrat::detail::parse_box_ids(box_ids, parsed_box_ids), "box ids parse");
+    check(parsed_box_ids == box_ids, "box ids values");
 
     flyrat::GpsFrame gps;
     std::vector<std::uint8_t> gps_payload(22, 0);

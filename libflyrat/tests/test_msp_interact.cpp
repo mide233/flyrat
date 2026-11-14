@@ -201,11 +201,14 @@ private:
         case 108:
             payload = { 10, 0, 0xF6, 0xFF, 90, 0 }; // roll 1.0, pitch -1.0, yaw 90
             break;
+        case 119:
+            payload = { 0, 1, 50 }; // ARM, ANGLE, MSP OVERRIDE
+            break;
         case 101: {
             payload.assign(16, 0);
             payload[0] = 0xD2;
             payload[1] = 0x04; // cycletime 1234
-            payload[6] = 0x01; // ARM box active
+            payload[6] = 0x05; // ARM (bit 0) and MSP OVERRIDE (bit 2) active
             break;
         }
         case 109: {
@@ -337,6 +340,8 @@ void test_basic_polling_and_rc()
     std::atomic<int> statuses { 0 };
     std::atomic<double> roll { 0.0 };
     std::atomic<std::uint32_t> cycletime { 0 };
+    std::atomic<bool> armed { false };
+    std::atomic<bool> msp_override { false };
 
     msp.set_attitude_callback([&](const flyrat::Sample<flyrat::Attitude>& sample) {
         roll = sample.value.roll_deg;
@@ -345,6 +350,8 @@ void test_basic_polling_and_rc()
     msp.set_imu_callback([&](const flyrat::Sample<flyrat::ImuSample>&) { ++imus; });
     msp.set_status_callback([&](const flyrat::Sample<flyrat::StatusFrame>& sample) {
         cycletime = sample.value.cycletime;
+        armed = sample.value.armed;
+        msp_override = sample.value.msp_override;
         ++statuses;
     });
 
@@ -354,6 +361,8 @@ void test_basic_polling_and_rc()
         "telemetry callbacks");
     check(std::abs(roll.load() - 1.0) < 0.01, "attitude roll");
     check(cycletime == 1234, "status cycletime");
+    check(armed.load(), "status armed from box ids");
+    check(msp_override.load(), "status msp override from box ids");
 
     const auto version = msp.api_version();
     check(version.has_value() && version->api_major == 1, "api version snapshot");
