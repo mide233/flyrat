@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-11-13
+最后更新：2026-11-14
 
 ## 1. 项目目标
 
@@ -272,9 +272,14 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   ROS 速度发布均已接入；静态 75 cm 与 0.5→1.5 m 升降数据通过验收，倾斜、
   遮挡和长时间漂移测试可按需补做。设计见
   [`estimation/velocity.md`](../estimation/velocity.md)。
-- VIO + ToF 速度保持：**代码完成，未飞行验证**。无桨 HIL、系留悬停标定、
-  单轴速度、全速度环和失效注入均未开始；设计见
+- VIO + ToF 速度保持：**代码完成，无桨 HIL 通过，未飞行验证**。系留悬停
+  标定、单轴速度、全速度环和失效注入未开始；设计见
   [`control/velocity_hold.md`](../control/velocity_hold.md)。
+ - `--decode mpp` 下里程计偶发栈损坏：**已修复，未再复现**。现象是
+  `SchurvinsBackend::track` 读到被覆盖的 `left ImageView`（宽高变成单调时钟
+  纳秒）。已修复两个能写入调用方栈的真实缺陷：`track` 按引用读取调用方栈上的
+  `ImageView`（改为按值传参），以及 raw-RC 回调引用捕获块作用域变量（改为
+  按值捕获）。修复后台架 MPP + ToF 运行未再出现 `invalid image view`。
 
 以下为其他已知限制：
 

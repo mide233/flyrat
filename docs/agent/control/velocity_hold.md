@@ -343,17 +343,18 @@ ALT 阶段进入 `velocity` 并输出约 0.5 油门；FULL 阶段在油门 880 �
 6. **VIO/ToF 只在台架静态、升降验证过**：飞行倾斜、桨流、遮挡、
    长时间漂移需在 Phase 3/4 验证。
 
-## 13. 待台架确认
+## 13. 待现场确认（Phase 3 前）
 
-- 当前 FC 的 `angle_limit`、`thr_mid`、`thr_expo`、`rc_rate`、
-  `super_rate`、`rc_expo` 实际值。
-- `aux` 规则索引和 channel 索引；ANGLE 常开候选规则是否可用。
-- `MSP_STATUS.flight_mode_flags` 中 ANGLE 的位。
-- 拆桨、未解锁时 override 是否触发 `ARMING_DISABLED_MSP`。
-- `MSP 243` 的 `raw/actual` 在 override 激活和停发后的行为。
-- `MSP_ATTITUDE` 的速率、延迟和符号。
-- 50 Hz `MSP_SET_RAW_RC` 的 ACK、延迟、丢包和 CPU 负载。
-- 系留悬停的 `hover_throttle`。
+Phase 2 台架 HIL 已确认：FC 的 `angle_limit=20`、`thr_mid=50`、`thr_expo=0`、
+rates 与 `aux` 规则回读值；拆桨未解锁时 override 不触发 `ARMING_DISABLED_MSP`；
+`MSP 243` 的 `raw/actual` 行为与停发约 305–318 ms 回接收机；`MSP_ATTITUDE`
+的速率与符号；50 Hz `MSP_SET_RAW_RC` 的 ACK 与延迟（飞行中需复测负载）。
+
+仍待确认：
+
+- 系留悬停的 `hover_throttle`（Phase 3 第 1 步现场标定）。
+- VIO / ToF / MSP 243 失效注入后的 HOLD 锁存与恢复，以及渐变和限幅的完整
+  遍历（可用台架合成 `v_W/ψ` 输入完成，尚未执行）。
 
 ## 14. 变更记录
 
@@ -362,3 +363,8 @@ ALT 阶段进入 `velocity` 并输出约 0.5 油门；FULL 阶段在油门 880 �
 - 2026-11-13：Phase 0B 配置已写入并持久化；Phase 1 控制器、pilot 控制线程、
   bringup 参数和 host 单测已实现；host/ARM 构建和 libflyrat 12 项测试通过。
   `--pitch-sign` / `--roll-sign` 用于台架标定输出方向。
+- 2026-11-14：无桨 HIL 通过（AUX4 override、方向、停发回退、AUX4 关闭回 manual）。
+  针对 `--decode mpp` 下 `SchurvinsBackend::track` 的 `left ImageView` 栈损坏
+  做了两项结构性修复：`ImageView` 改为按值传参（估计器持有自己的几何快照），
+  并修正 raw-RC 回调对块作用域 `last_raw_rc_log` 的悬空引用捕获。修复后
+  MPP + ToF 台架运行未再复现该损坏。
