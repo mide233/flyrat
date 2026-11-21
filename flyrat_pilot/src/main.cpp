@@ -43,6 +43,8 @@
 #include "capture/frame_decoder.hpp"
 #include "capture/replay_source.hpp"
 #include "core/clock_mapper.hpp"
+#include "core/body_camera.hpp"
+#include "core/odometry_state.hpp"
 #include "core/frame_buffer.hpp"
 #include "core/imu_buffer.hpp"
 #include "control/velocity_controller.hpp"
@@ -80,6 +82,10 @@ using flyrat::pilot::FramePacket;
 using flyrat::pilot::ImuBuffer;
 using flyrat::pilot::Options;
 using flyrat::pilot::BagWriter;
+using flyrat::pilot::loadBodyCamera;
+using flyrat::pilot::stateCode;
+using flyrat::pilot::stateName;
+using flyrat::pilot::toEigen;
 using flyrat::pilot::parseOptions;
 using flyrat::pilot::printUsage;
 using flyrat::pilot::TraceRow;
@@ -97,56 +103,6 @@ void handleSignal(int signal)
     }
 }
 
-struct Options {
-    std::string camera_config
-        = "/workspaces/flyrat/libflyrat/configs/camera/uvc_640x480.yaml";
-    std::string imu_config
-        = "/workspaces/flyrat/flyrat_play/ros2_ws/src/flyrat_sensors/config/"
-          "imu_intrinsics.yaml";
-    std::string msp_device = "/dev/ttyS3";
-    int msp_baud = 921600;
-    int msp_raw_rc_hz = 50;
-    bool tof = false;
-    std::string tof_i2c = "/dev/i2c-2";
-    int tof_hz = 60;
-    double tof_lever_z = 0.0;
-    double tof_delay_ms = 0.0;
-    double vertical_kz = 0.25;
-    double vertical_kv = 0.8;
-    std::string camera_device = "/dev/video10";
-    int width = 1280;
-    int height = 480;
-    int fps = 25;
-    std::string decode = "cpu";
-    std::string pose_address = "127.0.0.1";
-    int pose_port = 5001;
-    std::string trajectory = "/tmp/flyrat_pilot.tum";
-    double imu_lookahead = 0.010;
-    double imu_history = 0.1;
-    int opencv_threads = 2;
-    double warmup_s = 1.0;
-    int max_frames = 0;
-    std::string trace_dir;
-    std::string record_dir;
-    std::string replay_dir;
-    std::string velocity_log;
-    bool control = false;
-    bool control_dry_run = false;
-    std::string control_stage = "alt";
-    double hover_throttle = 0.5;
-    double control_max_speed = 1.0;
-    double control_max_climb = 0.8;
-    double control_max_tilt = 20.0;
-    double control_min_height = 0.2;
-    double control_pitch_sign = 1.0;
-    double control_roll_sign = 1.0;
-    std::string control_log;
-    int control_rate_hz = 50;
-    bool control_ignore_armed = false;
-    bool check_config = false;
-};
-
-
 double processCpuTimeSeconds()
 {
     timespec value {};
@@ -155,57 +111,6 @@ double processCpuTimeSeconds()
     }
     return static_cast<double>(value.tv_sec)
         + static_cast<double>(value.tv_nsec) * 1e-9;
-}
-
-cv::Matx44d loadBodyCamera(const std::string& path)
-{
-    cv::FileStorage fs(path, cv::FileStorage::READ);
-    if (!fs.isOpened()) {
-        throw std::runtime_error("cannot open camera calibration: " + path);
-    }
-    cv::Mat matrix;
-    fs["imu"]["T_body_camera"] >> matrix;
-    if (matrix.rows != 4 || matrix.cols != 4) {
-        throw std::runtime_error("imu.T_body_camera must be a 4x4 matrix");
-    }
-    cv::Matx44d result;
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
-            result(row, col) = matrix.at<double>(row, col);
-        }
-    }
-    return result;
-}
-
-const char* stateName(flyrat::odometry::State state)
-{
-    switch (state) {
-    case flyrat::odometry::State::kNotInitialized:
-        return "not_initialized";
-    case flyrat::odometry::State::kTracking:
-        return "tracking";
-    case flyrat::odometry::State::kRecentlyLost:
-        return "recently_lost";
-    case flyrat::odometry::State::kLost:
-        return "lost";
-    }
-    return "unknown";
-}
-
-std::uint8_t stateCode(flyrat::odometry::State state)
-{
-    return static_cast<std::uint8_t>(state);
-}
-
-Eigen::Matrix4d toEigen(const cv::Matx44d& matrix)
-{
-    Eigen::Matrix4d result;
-    for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 4; ++col) {
-            result(row, col) = matrix(row, col);
-        }
-    }
-    return result;
 }
 
 } // namespace
