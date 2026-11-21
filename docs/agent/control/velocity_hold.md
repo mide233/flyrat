@@ -275,8 +275,10 @@ tof_valid, tof_height, hold_height
 
 修改：
 
-- `flyrat_pilot/src/main.cpp`：参数、MSP 轮询、控制快照、控制线程、
-  CSV、退出 join。
+- `flyrat_pilot/src/control/control_thread.{hpp,cpp}`：控制快照和 50 Hz
+  控制线程（AUX4 互锁、ToF 姿态回退、CSV）。
+- `flyrat_pilot/src/slam/msp_link.{hpp,cpp}`：MSP 轮询和 IMU/RC/状态/姿态回调。
+- `flyrat_pilot/src/main.cpp`：参数、装配、退出 join。
 - `flyrat_pilot/CMakeLists.txt`：控制源文件、host-only 测试 target。
 - `.script/bringup.sh`：控制参数、控制 CSV 拉取。
 - `flyrat_pilot/README.md`、`docs/agent/build_and_run.md`、

@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-11-14
+最后更新：2026-11-21
 
 ## 1. 项目目标
 
@@ -155,9 +155,13 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
   `odometry_map -> imu_link` 动态 TF 和相机静态 TF。
 - 已支持 `--decode cpu|mpp`（MPP 失败自动回退 CPU）、`--trace DIR`、
   `--record/--replay DIR`、`--msp-raw-rc-hz N` 等选项。
-- 已加入 `--benchmark-seconds N --benchmark-dir DIR`：1 Hz 采样进程/线程
-  CPU、RSS、SoC/GPU 温度、CPU 频率和 load，写 `benchmark_system.csv`、
-  `benchmark_threads.csv`、`benchmark_summary.txt` 并在到时自动退出。
+- 进程内 benchmark 采样器已删除（2026-11-21）。逐帧耗时看 `--trace DIR`，
+  CPU/RSS/温度用外部工具采样；历史数据仍保留在
+  `docs/agent/odometry/performance.md`。
+- `flyrat_pilot/src/` 已按职责拆分：`app_options`、`core/`、`capture/`、
+  `control/`、`diagnostics/`、`pipeline/`、`slam/`，`main.cpp` 只负责装配
+  和退出清理（约 500 行）。拆分只搬代码不改逻辑，`--check-config` 输出与
+  拆分前逐字节一致。
 - `--msp-raw-rc-hz` 已接入 MSP 243，但只完成固件/客户端单次查询验证；
   pilot 端到端联调和 `MSP_SET_RAW_RC` 注入后的 `actual != raw` 验证尚未验收。
 - 相机固定以传感器最高帧率采集（1280x480 为 60 fps），按 `--fps` 丢帧交付，
@@ -329,6 +333,17 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 ## 6. 最近提交
 
 ```text
+fcf46e4 refactor(pilot): move the frame loop into pipeline/pipeline_loop
+a955961 refactor(pilot): move the MSP link setup into slam/msp_link
+2c61b63 refactor(pilot): drop the duplicated Options and move shared helpers to core/
+58920bf refactor(pilot): move the ToF/vertical correction step into pipeline/
+4e8eec6 refactor(pilot): move the velocity-hold loop into control/control_thread
+e27cd1a refactor(pilot): move camera and replay sources into capture/
+fe87820 refactor(pilot): move clock mapper, IMU buffer and frame buffer into core/
+ee5dcb8 refactor(pilot): move the CLI options into app_options
+76d4901 refactor(pilot): move the per-frame trace writer into diagnostics/
+004ee34 refactor(pilot): drop the benchmark sampler
+2c735c0 fix(schurvins): do not abort on a frame/IMU timestamp gap
 27692ba feat(pilot): integrate VIO and ToF velocity hold
 4c41c4c docs: add VIO and ToF velocity hold plan
 199c9be fix(bringup): validate ToF numeric options separately

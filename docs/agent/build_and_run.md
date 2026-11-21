@@ -178,6 +178,26 @@ build/host/pilot/flyrat_raw_recorder
 解码（`MppJpegDecoder`，需 `librockchip_mpp.so`）；MPP 初始化失败或连续
 10 帧解码失败会自动回退到 CPU，并在统计行累加 `decode_fallbacks`。
 
+源码按职责拆分，排错时只看相关目录即可（`main.cpp` 只剩装配和退出清理）：
+
+```text
+flyrat_pilot/src/
+├── main.cpp              参数入口、对象装配、信号、退出顺序
+├── app_options.*         Options、命令行解析与用法
+├── core/                 ClockMapper、ImuBuffer、FrameBuffer、
+│                         T_body_camera 读取、状态名/编码
+├── capture/              相机线程、回放线程、MJPEG 解码（MPP/CPU）
+├── control/              velocity_controller + 50 Hz 控制线程
+├── diagnostics/          逐帧 trace CSV
+├── pipeline/             主循环、ToF 提取与垂直修正
+├── slam/                 MSP 链路、IMU 标定转换、位姿流
+└── sensor_bag.*          bag 读写
+```
+
+数据流：`capture` 把帧推进 `FrameBuffer`（只保留最新帧）→ `pipeline/
+pipeline_loop` 等 IMU、跑估计器、做垂直修正 → 位姿交给 `slam/pose_stream`
+和 `sensor_bag`，同时 `control/control_thread` 以 50 Hz 读同一份快照。
+
 加 `--trace DIR` 可写出逐帧耗时：`DIR/trace_pilot.csv`（排队、解码、IMU
 等待、收集、`track()`、ToF 高度提取、垂直修正、位姿/日志输出、帧间隔、
 帧年龄和 ToF/垂直有效标志）和 `DIR/trace_frontend.csv`（SVO 的
@@ -186,17 +206,10 @@ build/host/pilot/flyrat_raw_recorder
 `python3 flyrat_pilot/tools/analyze_trace.py DIR` 汇总 p50/p95/p99、帧间隔
 抖动和阶段占比。不传 `--trace` 时不产生文件。
 
-完整链路基准可用 `--benchmark-seconds N --benchmark-dir DIR` 在 SLAM
-启动后计时 N 秒自动退出，并按 `--benchmark-interval`（默认 1 s）采样：
-
-- `benchmark_system.csv`：进程 CPU、RSS/峰值、线程数、SoC/GPU 温度、
-  各 CPU 频率和 load1。
-- `benchmark_threads.csv`：按线程名统计的 CPU。
-- `benchmark_summary.txt`：上述采样和帧数、ToF、丢解码的汇总。
-
-```sh
-adb shell '/tmp/flyrat_pilot   --camera-config /tmp/flyrat/config/camera.yaml   --imu-config /tmp/flyrat/config/imu.yaml   --decode mpp --fps 25 --tof   --benchmark-seconds 300 --benchmark-dir /tmp/bench_5min   --trace /tmp/bench_5min --velocity-log /tmp/bench_5min/velocity.csv'
-```
+`--benchmark-seconds/--benchmark-interval/--benchmark-dir` 已移除（2026-11-21）。
+统计行本身仍打印 CPU、RSS、帧数和各阶段耗时；需要更细的采样时，用
+`--trace DIR` 加外部采样（例如 `pidstat -t -p $(pidof flyrat_pilot) 1`）
+即可，不必在进程内再挂一套采集器。
 
 录制/回放机载传感器（相机 JPEG + IMU + ToF + VIO 位姿）：
 

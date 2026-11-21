@@ -134,17 +134,17 @@ CPU 约 123–144%。`track()` 降幅约 35%，25 fps 余量约 23 ms，
 
 ### 4.5 5 分钟全链路基准（ToF + MSP）
 
-`flyrat_pilot --benchmark-seconds N --benchmark-dir DIR` 在 SLAM 启动后
-计时 N 秒自动退出，并按 `--benchmark-interval`（默认 1 s）采样：
+> 本节数据由已移除的进程内采样器（`--benchmark-seconds/--benchmark-dir`）
+> 采集，采样器于 2026-11-21 删除；数据保留作为优化前后的对照。现在复测请用
+> `--trace DIR` 看逐帧耗时，CPU/RSS/温度用外部工具采样
+> （`pidstat -t -p $(pidof flyrat_pilot) 1`）。
 
-- `benchmark_system.csv`：进程 CPU、RSS/峰值、线程数、SoC/GPU 温度、
-  各 CPU `scaling_cur_freq` 和 load1。
-- `benchmark_threads.csv`：按线程名（`pilot-main`、`pilot-decode`、
-  `pilot-camera`、`pilot-replay`、`msp-io`、`msp-dispatch`、`tof-reader`、
-  `pose-accept`、`pose-writer`）统计的 CPU。
-- `benchmark_summary.txt`：采样汇总以及帧数、ToF 帧数、解码错误。
+采样器当时按 1 s 输出：进程 CPU、RSS/峰值、线程数、SoC/GPU 温度、各 CPU
+`scaling_cur_freq` 和 load1，以及按线程名统计的 CPU（`pilot-main`、
+`pilot-decode`、`pilot-camera`、`pilot-replay`、`msp-io`、`msp-dispatch`、
+`tof-reader`、`pose-accept`、`pose-writer`）。
 
-复现：
+原始命令（参数已不存在，仅作记录）：
 
 ```sh
 adb shell '/tmp/flyrat_pilot \
@@ -156,6 +156,7 @@ adb shell '/tmp/flyrat_pilot \
 adb pull /tmp/bench_5min ./bench_5min
 python3 flyrat_pilot/tools/analyze_trace.py ./bench_5min --skip 100
 ```
+
 
 `trace_pilot.csv` 新增 ToF 提取、垂直修正、位姿/日志输出、帧间隔和
 ToF/垂直有效标志，便于把 ToF 开销与 SLAM 前端分开。
