@@ -241,6 +241,14 @@ python3 flyrat_pilot/tools/evaluate_imu_vio.py - --imu-config \
 不加 `--imu-config` 时不做"原始计数 vs 标定后"的幅值对比。链路核对和
 字段含义见 [`odometry/imu_vio_input_eval.md`](odometry/imu_vio_input_eval.md)。
 
+按时间裁剪 bag（记录逐字节复制，保留原时间戳，可直接 `--replay`）：
+
+```sh
+python3 flyrat_pilot/tools/trim_bag.py IN OUT --from-seconds 1040
+python3 flyrat_pilot/tools/trim_bag.py IN OUT --last-seconds 80
+python3 flyrat_pilot/tools/trim_bag.py IN OUT --from-seconds 1040 --to-seconds 1090
+```
+
 只校验标定、不打开硬件：
 
 ```sh
