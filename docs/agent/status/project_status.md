@@ -150,8 +150,11 @@ flyrat 是一个面向 Betaflight 飞控的四旋翼自驾栈：
 - 位姿语义为 `T_world_body`，body 为 `imu_link`；通过 TCP 5001 发送 88 字节
   `kPose` 包（位置、四元数、世界系速度、valid/state/velocity/vertical 标志、
   epoch 时间戳）。64 字节旧包仍可解码，速度按零处理。
+- 同一连接还发送 18 字节 `kImu`（MSP 原始计数，200 Hz）和 260 字节 `kTof`
+  （四路 ToF 各 64 区，约 60 Hz）；相机图像不回传。
 - 主机 ROS 2 包 `flyrat_pilot_bridge` 发布 `/flyrat/odometry/*` 话题、
-  `/flyrat/velocity`（VIO world）、`/flyrat/velocity_body`（FLU）及
+  `/flyrat/velocity`（VIO world）、`/flyrat/velocity_body`（FLU）、
+  `/flyrat/sensors/imu`、`/flyrat/sensors/tof_0..3`，以及
   `odometry_map -> imu_link` 动态 TF 和相机静态 TF。
 - 已支持 `--decode cpu|mpp`（MPP 失败自动回退 CPU）、`--trace DIR`、
   `--record/--replay DIR`、`--msp-raw-rc-hz N` 等选项。

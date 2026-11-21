@@ -9,8 +9,9 @@
 - `flyrat_raw_recorder`：为重新标定直接录制 MSP IMU 原始计数和原生 MJPEG，
   不应用旧内参、轴映射、时间偏移或去畸变。
 
-主机侧 `flyrat_pilot_bridge` 把位姿流转换成 `nav_msgs/Odometry`、
-`nav_msgs/Path` 和 TF，供 Foxglove 查看。
+主机侧 `flyrat_pilot_bridge` 把位姿、IMU 和 ToF 流转换成
+`nav_msgs/Odometry`、`nav_msgs/Path`、`sensor_msgs/Imu`、
+`flyrat_sensors_interfaces/TofFrame` 和 TF，供 Foxglove 查看。
 
 ## 1. 快速构建
 
@@ -151,10 +152,11 @@ bag。完整流程、参数和导出格式以
 [`docs/agent/calibration/raw_recording.md`](../docs/agent/calibration/raw_recording.md)
 为准。
 
-## 6. 位姿协议
+## 6. 回传协议
 
-设备回传 88 字节 `PosePayload`，外层复用
-`libflyrat/include/flyrat/sensors/protocol.hpp` 的 28 字节帧头：
+设备回传位姿、IMU 和 ToF，外层复用
+`libflyrat/include/flyrat/sensors/protocol.hpp` 的 28 字节帧头。位姿
+（`type = 6`）为 88 字节 `PosePayload`：
 
 ```text
 uint8  type = 6 (kPose)
@@ -170,8 +172,15 @@ uint8  reserved[4]
 
 旧的 64 字节包仍可解码，速度按零处理。
 
+IMU（`type = 2`）为 18 字节 `ImuPayload`：`int16 acc[3]`、`int16 gyro[3]`、
+`int16 mag[3]`，是 MSP 原始计数，不在设备端换算。ToF（`type = 3`）为
+260 字节 `TofPayload`：`sensor_id`、`resolution`、`temperature_c` 和 64 个
+`{distance_mm, target_status, nb_target}`。主机按 `acc_lsb_per_g`
+（默认 2048）和 `gyro_lsb_per_dps`（默认 16.4）换算成 SI 单位。
+
 `device_time_ns` 是 Unix epoch 纳秒。body 为 `imu_link`（FLU），world 原点在
-首次初始化位置。服务只保留最新位姿，主机断线重连不会补发历史帧。
+首次初始化位置。服务按先进先出排队（上限 512 帧，满时丢最旧帧），
+主机断线重连不会补发历史帧。
 
 ## 7. 行为与限制
 

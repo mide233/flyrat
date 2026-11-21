@@ -377,9 +377,10 @@ ros2 run flyrat_sensors sensor_receiver_node
 
 ### 4.4 机载 SLAM 与位姿回传
 
-`flyrat_pilot` 在设备上本地运行 SchurVINS，只通过 TCP 5001 回传 88 字节
-位姿（含世界系速度）；主机 `flyrat_pilot_bridge` 发布 ROS 2 话题和 TF。这样相机/IMU 数据不再
-经过 adb，主机只负责可视化和录包。
+`flyrat_pilot` 在设备上本地运行 SchurVINS，通过 TCP 5001 回传位姿
+（88 字节 `kPose`，含世界系速度）、IMU 原始计数（18 字节 `kImu`，200 Hz）
+和四路 ToF（260 字节 `kTof`）。相机图像仍在设备上解码，不回传。主机
+`flyrat_pilot_bridge` 发布 ROS 2 话题和 TF，主机只负责可视化和录包。
 
 ```sh
 # 推送 + adb forward + 设备 SLAM + 主机 bridge + Foxglove
@@ -579,7 +580,7 @@ bash -lc 'source /opt/ros/jazzy/setup.bash && \
 | `flyrat_sensors_interfaces` | `TofZone`、`TofFrame` 自定义消息 |
 | `flyrat_sensors` | TCP 接收、MJPEG 解码、ROS 发布 |
 | `flyrat_odometry` | 里程计节点（SchurVINS 双目惯性后端、TF、状态） |
-| `flyrat_pilot_bridge` | 接收设备位姿流，发布 Odometry/Path/TF |
+| `flyrat_pilot_bridge` | 接收设备位姿/IMU/ToF 流，发布 Odometry/Path/TF 与 `/flyrat/sensors/*` |
 | `flyrat_msp` | MSP 协议接入 |
 | `flyrat_control` | 控制节点与 SITL launch |
 
