@@ -59,6 +59,7 @@
 #include "pipeline/vertical_pipeline.hpp"
 
 #include "slam/imu_converter.hpp"
+#include "slam/msp_link.hpp"
 #include "slam/pose_stream.hpp"
 #include "sensor_bag.hpp"
 
@@ -80,6 +81,8 @@ using flyrat::pilot::ClockMapper;
 using flyrat::pilot::FrameBuffer;
 using flyrat::pilot::FramePacket;
 using flyrat::pilot::ImuBuffer;
+using flyrat::pilot::make_msp_link;
+using flyrat::pilot::MspLinkContext;
 using flyrat::pilot::Options;
 using flyrat::pilot::BagWriter;
 using flyrat::pilot::loadBodyCamera;
@@ -227,82 +230,14 @@ int main(int argc, char** argv)
 
         std::unique_ptr<flyrat::MspInteract> msp;
         if (!replaying) {
-            flyrat::MspConfig msp_config;
-            msp_config.poll.imu_hz = 200;
-            msp_config.poll.attitude_hz = options.control ? 25 : 0;
-            msp_config.poll.status_hz = options.control ? 10 : 0;
-            msp_config.poll.altitude_hz = 0;
-            msp_config.poll.rc_hz = 0;
-            msp_config.poll.analog_hz = 0;
-            msp_config.poll.motor_hz = 0;
-            msp_config.poll.gps_hz = 0;
-            msp_config.poll.debug_hz = 0;
-            msp_config.poll.raw_rc_hz
-                = options.control ? 50 : options.msp_raw_rc_hz;
-
-            msp = std::make_unique<flyrat::MspInteract>(msp_config,
-                std::make_unique<flyrat::hardware::SerialTransport>(
-                    options.msp_device, options.msp_baud));
-            msp->set_imu_callback(
-                [&](const flyrat::Sample<flyrat::ImuSample>& sample) {
-                    flyrat::sensors::ImuPayload raw;
-                    for (std::size_t i = 0; i < 3; ++i) {
-                        raw.acc[i] = sample.value.acc[i];
-                        raw.gyro[i] = sample.value.gyro[i];
-                        raw.mag[i] = sample.value.mag[i];
-                    }
-                    const double stamp_s = clock.toEpoch(sample.stamp);
-                    const auto converted
-                        = flyrat::pilot::convertImuSample(intrinsics, raw, stamp_s);
-                    imu_buffer.push(converted);
-                    if (bag) {
-                        bag->writeImu(converted);
-                    }
-                });
-            // MspInteract copies a callback before it posts each event, so
-            // mutable state captured here is discarded after every sample.
-            // Keep the snapshot update only; main logs raw RC from the
-            // control loop at 1 Hz.
-            msp->set_raw_rc_callback(
-                [&](const flyrat::Sample<flyrat::RawRcFrame>& sample) {
-                    std::lock_guard<std::mutex> lock(control_snapshot.mutex);
-                    auto& state = control_snapshot.state;
-                    state.msp_active = sample.value.active;
-                    state.msp_valid = sample.value.valid;
-                    state.raw_rc = sample.value.raw;
-                    state.raw_rc_stamp_s
-                        = std::chrono::duration<double>(
-                              Clock::now().time_since_epoch())
-                              .count();
-                });
-            msp->set_status_callback(
-                [&](const flyrat::Sample<flyrat::StatusFrame>& sample) {
-                    std::lock_guard<std::mutex> lock(control_snapshot.mutex);
-                    control_snapshot.state.armed = sample.value.armed;
-                    control_snapshot.state.status_stamp_s
-                        = std::chrono::duration<double>(
-                              Clock::now().time_since_epoch())
-                              .count();
-                });
-            msp->set_attitude_callback(
-                [&](const flyrat::Sample<flyrat::Attitude>& sample) {
-                    constexpr double kDegToRad
-                        = 3.14159265358979323846 / 180.0;
-                    std::lock_guard<std::mutex> lock(control_snapshot.mutex);
-                    auto& state = control_snapshot.state;
-                    state.fc_roll_rad = sample.value.roll_deg * kDegToRad;
-                    state.fc_pitch_rad = sample.value.pitch_deg * kDegToRad;
-                    state.fc_yaw_rad = sample.value.yaw_deg * kDegToRad;
-                    state.fc_attitude_valid = true;
-                    state.attitude_stamp_s
-                        = std::chrono::duration<double>(
-                              Clock::now().time_since_epoch())
-                              .count();
-                });
-            msp->set_link_callback([](bool connected, const std::string& why) {
-                std::cerr << "msp: " << (connected ? "connected" : "disconnected")
-                          << (why.empty() ? "" : " (" + why + ")") << "\n";
-            });
+            MspLinkContext msp_context;
+            msp_context.options = &options;
+            msp_context.clock = &clock;
+            msp_context.intrinsics = &intrinsics;
+            msp_context.imu_buffer = &imu_buffer;
+            msp_context.bag = bag.get();
+            msp_context.control = &control_snapshot;
+            msp = make_msp_link(msp_context);
         }
 
         FrameBuffer frame_buffer;

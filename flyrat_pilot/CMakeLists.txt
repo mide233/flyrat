@@ -55,6 +55,7 @@ add_executable(flyrat_pilot
   src/pipeline/vertical_pipeline.cpp
   src/sensor_bag.cpp
   src/slam/imu_converter.cpp
+  src/slam/msp_link.cpp
   src/slam/pose_stream.cpp)
 target_include_directories(flyrat_pilot PRIVATE src ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(flyrat_pilot PRIVATE
