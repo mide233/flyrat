@@ -45,7 +45,7 @@ struct Options {
     double odometry_gyro_scale = 1.0;
     double odometry_imu_delay_s = 0.0;
     double odometry_obs_stddev = 2.0;
-    double odometry_acc_noise_scale = 1.0;
+    double odometry_acc_noise_scale = 10.0;
     double odometry_gyro_noise_scale = 1.0;
     double odometry_acc_walk_scale = 100.0;
     double odometry_gyro_walk_scale = 1.0;

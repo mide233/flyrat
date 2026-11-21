@@ -28,6 +28,7 @@ def generate_launch_description():
     vertical_kz = LaunchConfiguration('vertical_kz')
     vertical_kv = LaunchConfiguration('vertical_kv')
     acc_walk_scale = LaunchConfiguration('acc_walk_scale')
+    acc_noise_scale = LaunchConfiguration('acc_noise_scale')
     zupt_sigma = LaunchConfiguration('zupt_sigma')
 
     params_file = PathJoinSubstitution(
@@ -79,6 +80,10 @@ def generate_launch_description():
             description='Multiplier on the accelerometer bias random walk; '
                         'tracks the throttle-dependent magnitude offset.'),
         DeclareLaunchArgument(
+            'acc_noise_scale', default_value='10.0',
+            description='Multiplier on the accelerometer noise density; '
+                        'accounts for prop-wash vibration.'),
+        DeclareLaunchArgument(
             'zupt_sigma', default_value='0.0',
             description='Zero-velocity update sigma in m/s; 0 disables it.'),
         Node(
@@ -106,6 +111,7 @@ def generate_launch_description():
                     'vertical_kz': vertical_kz,
                     'vertical_kv': vertical_kv,
                     'acc_walk_scale': acc_walk_scale,
+                    'acc_noise_scale': acc_noise_scale,
                     'zupt_sigma': zupt_sigma,
                 },
             ],

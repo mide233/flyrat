@@ -177,6 +177,7 @@ SchurVINS 需要 IMU，因此 `mode:=stereo` 只对桩后端有意义；启用 S
 | `status_period` | `1.0` | 诊断发布周期，秒 |
 | `trajectory_path` | 空 | 退出时写 TUM 轨迹 |
 | `acc_walk_scale` | `100.0` | 加速度偏置随机游走的放大倍数，见下 |
+| `acc_noise_scale` | `10.0` | 加速度计噪声密度的放大倍数，见下 |
 | `zupt_sigma` | `0.0` | 零速伪观测的标准差，m/s；0 表示关闭 |
 
 `acc_walk_scale` 默认 100 是因为加速度计幅值会随油门变化（地面静止
@@ -185,6 +186,14 @@ SchurVINS 需要 IMU，因此 `mode:=stereo` 只对桩后端有意义；启用 S
 后，504 s 飞行录制的 max\|xy\| 从 85 629 m 降到 8.0 m、max\|z\| 从
 10 186 m 降到 0.92 m。根因、实验和 ZUPT 说明见
 [`vio_divergence.md`](vio_divergence.md) §8。
+
+`acc_noise_scale` 默认 10 是因为标定的 2.99e-3 m/s²/√Hz 只描述安静传感器，
+电机起转后有约 1.4 m/s² RMS 的宽带振动（实测见
+[`imu_vio_input_eval.md`](imu_vio_input_eval.md)）。放大噪声会抬高预测
+协方差，让视觉更新吸收振动整流带来的加速度偏差。`5/10/20` 是平台区，
+取中间值 10；在 2026-11-22 的复现包上，悬停高度从 0.04 m 恢复到 0.155 m、
+落地偏移从 −0.12 m 变为 0.00 m，504 s 飞行的水平漂移进一步从 10.4 m
+降到 8.2 m。
 
 ## 5. 构建与运行
 

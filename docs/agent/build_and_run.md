@@ -241,8 +241,8 @@ python3 flyrat_pilot/tools/evaluate_imu_vio.py - --imu-config \
 不加 `--imu-config` 时不做"原始计数 vs 标定后"的幅值对比。链路核对和
 字段含义见 [`odometry/imu_vio_input_eval.md`](odometry/imu_vio_input_eval.md)。
 
-回放/飞行时可用参数覆盖估计器默认值（都对应 `Tuning` 字段，默认值即
-原配置，只有 `--acc-walk-scale` 默认 100）：`--acc-scale`、
+回放/飞行时可用参数覆盖估计器默认值（都对应 `Tuning` 字段；默认值与原配置
+不同的只有 `--acc-walk-scale` 100 和 `--acc-noise-scale` 10）：`--acc-scale`、
 `--acc-bias X,Y,Z`、`--gyro-scale`、`--imu-delay`、`--obs-stddev`、
 `--acc-noise-scale`、`--gyro-noise-scale`、`--acc-walk-scale`、
 `--gyro-walk-scale`、`--zupt-sigma`、`--zupt-accel-std`、`--zupt-gyro-max`。

@@ -175,6 +175,7 @@ public:
         vertical_kz_ = declare_parameter<double>("vertical_kz", 0.25);
         vertical_kv_ = declare_parameter<double>("vertical_kv", 0.8);
         acc_walk_scale_ = declare_parameter<double>("acc_walk_scale", 100.0);
+        acc_noise_scale_ = declare_parameter<double>("acc_noise_scale", 10.0);
         zupt_sigma_ = declare_parameter<double>("zupt_sigma", 0.0);
 
         if (camera_config_path_.empty()) {
@@ -221,9 +222,11 @@ public:
             throw std::runtime_error("path_max_poses must be at least 2");
         }
         if (!std::isfinite(acc_walk_scale_) || acc_walk_scale_ <= 0.0 ||
+            !std::isfinite(acc_noise_scale_) || acc_noise_scale_ <= 0.0 ||
             !std::isfinite(zupt_sigma_) || zupt_sigma_ < 0.0) {
             throw std::runtime_error(
-                "acc_walk_scale must be positive and zupt_sigma non-negative");
+                "acc_walk_scale and acc_noise_scale must be positive and "
+                "zupt_sigma non-negative");
         }
 
         odom_pub_ = create_publisher<nav_msgs::msg::Odometry>(
@@ -293,6 +296,7 @@ public:
         options.mode = use_imu ? Mode::kImuStereo : Mode::kStereo;
         options.camera_config_path = camera_config_path_;
         options.tuning.acc_walk_scale = acc_walk_scale_;
+        options.tuning.acc_noise_scale = acc_noise_scale_;
         options.tuning.zupt_sigma = zupt_sigma_;
         RCLCPP_INFO(get_logger(), "loading %s odometry calibration %s",
             use_imu ? "IMU-stereo" : "stereo", camera_config_path_.c_str());
@@ -1043,6 +1047,7 @@ private:
     double vertical_kz_ = 0.25;
     double vertical_kv_ = 0.8;
     double acc_walk_scale_ = 100.0;
+    double acc_noise_scale_ = 10.0;
     double zupt_sigma_ = 0.0;
     estimation::TofHeightConfig tof_height_config_;
     std::unique_ptr<estimation::VerticalCorrector> vertical_corrector_;

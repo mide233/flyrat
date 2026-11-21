@@ -192,6 +192,7 @@ def _launch_setup(context, *args, **kwargs):
                     'vertical_kz': LaunchConfiguration('vertical_kz'),
                     'vertical_kv': LaunchConfiguration('vertical_kv'),
                     'acc_walk_scale': LaunchConfiguration('acc_walk_scale'),
+                    'acc_noise_scale': LaunchConfiguration('acc_noise_scale'),
                     'zupt_sigma': LaunchConfiguration('zupt_sigma'),
                 }.items(),
             )],
@@ -301,6 +302,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'acc_walk_scale', default_value='100.0',
             description='Multiplier on the accelerometer bias random walk.'),
+        DeclareLaunchArgument(
+            'acc_noise_scale', default_value='10.0',
+            description='Multiplier on the accelerometer noise density.'),
         DeclareLaunchArgument(
             'zupt_sigma', default_value='0.0',
             description='Zero-velocity update sigma in m/s; 0 disables it.'),

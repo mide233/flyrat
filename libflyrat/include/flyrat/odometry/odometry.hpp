@@ -95,11 +95,12 @@ struct Result {
     double timestamp = 0.0;
 };
 
-// Runtime tuning of the estimator. The defaults match the flight configuration
-// except for acc_walk_scale, which is raised to keep the accelerometer bias
-// observable under throttle-dependent vibration (see its comment below). Every
-// other field is a knob for offline experiments and field diagnostics, not
-// something the flight stack normally changes.
+// Runtime tuning of the estimator. The defaults match the calibrated flight
+// configuration except for acc_walk_scale and acc_noise_scale, which are
+// raised so the accelerometer bias stays observable under the
+// throttle-dependent vibration of this airframe (see the comments below).
+// Every other field is a knob for offline experiments and field diagnostics,
+// not something the flight stack normally changes.
 struct Tuning {
     // Applied to every IMU sample before it reaches the estimator:
     // accel = accel * acc_scale + acc_bias, same for the gyro.
@@ -115,7 +116,17 @@ struct Tuning {
     double obs_stddev = 2.0;
     // Multipliers for the IMU noise densities given to the estimator. Values
     // above 1 make the filter trust the IMU less and the vision more.
-    double acc_noise_scale = 1.0;
+    //
+    // The calibrated accel noise density (2.99e-3 m/s^2/sqrt(Hz)) describes a
+    // quiet sensor, but prop-wash vibration adds ~1.4 m/s^2 RMS of broadband
+    // acceleration, so the effective noise is much larger for whole intervals
+    // of a flight. Default 10 is the middle of the plateau that keeps height
+    // during motor-on hover on the 2026-11-22 repro bag (5, 10 and 20 behave
+    // identically) and is equal or better on every other recording: 504 s
+    // flight 10.4 -> 8.2 m horizontal, 76 s flight zmax 2.52 -> 1.04 m.
+    // 5 is too close to the unstable edge when combined with the calibrated
+    // bias walk, hence 10.
+    double acc_noise_scale = 10.0;
     double gyro_noise_scale = 1.0;
     // Multipliers for the IMU bias random-walk sigmas. The accelerometer bias
     // is not constant in flight: prop wash rectifies into a magnitude offset
