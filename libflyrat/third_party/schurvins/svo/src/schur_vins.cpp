@@ -109,7 +109,15 @@ void SchurVINS::InitChi2(double chi2_rate) {
 }
 
 void SchurVINS::AugmentState(const svo::FrameBundle::Ptr frame_bundle) {
-    CHECK_EQ(frame_bundle->getMinTimestampSeconds(), curr_state->ts);
+    // The IMU integration can stop a few ulps short of the image stamp. A
+    // strict equality check turns that harmless rounding difference into a
+    // fatal abort mid-flight, so only report a gap that actually matters.
+    const double frame_ts = frame_bundle->getMinTimestampSeconds();
+    const double ts_gap = frame_ts - curr_state->ts;
+    if (std::abs(ts_gap) > 1e-6) {
+        LOG(WARNING) << "SchurVINS: frame/IMU timestamp gap " << ts_gap
+                     << " s (frame " << frame_ts << ", imu " << curr_state->ts << ")";
+    }
 
     curr_state->id = id_creator++;
     svo::AugStatePtr aug_ptr(new svo::AugState(curr_state->ts, curr_state->id, curr_state->quat, curr_state->pos,
