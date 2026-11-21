@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: MIT
+//
+// Command line options for flyrat_pilot.
+//
+// Options is a plain data struct so tests and tools can build a configuration
+// without going through argv; parseOptions() is the only place that knows the
+// flag names and the valid ranges.
+#pragma once
+
+#include <string>
+
+namespace flyrat::pilot {
+
+struct Options {
+    std::string camera_config
+        = "/workspaces/flyrat/libflyrat/configs/camera/uvc_640x480.yaml";
+    std::string imu_config
+        = "/workspaces/flyrat/flyrat_play/ros2_ws/src/flyrat_sensors/config/"
+          "imu_intrinsics.yaml";
+    std::string msp_device = "/dev/ttyS3";
+    int msp_baud = 921600;
+    int msp_raw_rc_hz = 50;
+    bool tof = false;
+    std::string tof_i2c = "/dev/i2c-2";
+    int tof_hz = 60;
+    double tof_lever_z = 0.0;
+    double tof_delay_ms = 0.0;
+    double vertical_kz = 0.25;
+    double vertical_kv = 0.8;
+    std::string camera_device = "/dev/video10";
+    int width = 1280;
+    int height = 480;
+    int fps = 25;
+    std::string decode = "cpu";
+    std::string pose_address = "127.0.0.1";
+    int pose_port = 5001;
+    std::string trajectory = "/tmp/flyrat_pilot.tum";
+    double imu_lookahead = 0.010;
+    double imu_history = 0.1;
+    int opencv_threads = 2;
+    double warmup_s = 1.0;
+    int max_frames = 0;
+    std::string trace_dir;
+    std::string record_dir;
+    std::string replay_dir;
+    std::string velocity_log;
+    bool control = false;
+    bool control_dry_run = false;
+    std::string control_stage = "alt";
+    double hover_throttle = 0.5;
+    double control_max_speed = 1.0;
+    double control_max_climb = 0.8;
+    double control_max_tilt = 20.0;
+    double control_min_height = 0.2;
+    double control_pitch_sign = 1.0;
+    double control_roll_sign = 1.0;
+    std::string control_log;
+    int control_rate_hz = 50;
+    bool control_ignore_armed = false;
+    bool check_config = false;
+};
+
+// Print the flag list to stdout. Called for --help.
+void printUsage(const char* program);
+
+// Parse argv into Options. Throws std::runtime_error on an unknown flag or an
+// out-of-range value.
+Options parseOptions(int argc, char** argv);
+
+} // namespace flyrat::pilot
