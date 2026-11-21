@@ -48,10 +48,10 @@ add_executable(flyrat_pilot
   src/capture/replay_source.cpp
   src/control/control_thread.cpp
   src/core/body_camera.cpp
-  src/core/body_camera.cpp
   src/core/frame_buffer.cpp
   src/core/imu_buffer.cpp
   src/diagnostics/trace_writer.cpp
+  src/pipeline/pipeline_loop.cpp
   src/pipeline/vertical_pipeline.cpp
   src/sensor_bag.cpp
   src/slam/imu_converter.cpp

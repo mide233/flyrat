@@ -58,7 +58,7 @@ void run_control_thread(const ControlThreadContext& ctx)
         {
             std::lock_guard<std::mutex> lock((*ctx.tof_mutex));
             tof_frame = (*ctx.latest_down_tof);
-            tof_stamp_s = (*ctx.(*ctx.latest_down_tof)_stamp_s);
+            tof_stamp_s = (*ctx.latest_down_tof_stamp_s);
         }
         bool tof_valid = false;
         double tof_height = 0.0;
