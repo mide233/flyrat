@@ -207,13 +207,16 @@ public:
             "/flyrat/velocity_body", 10);
         status_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticStatus>(
             "/flyrat/odometry/status", 10);
+        // Reliable QoS: ros2 topic hz/echo and the Foxglove bridge subscribe
+        // reliable by default, and a best-effort publisher is invisible to
+        // them even though the data is flowing.
         imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(
-            "/flyrat/sensors/imu", rclcpp::SensorDataQoS().keep_last(2));
+            "/flyrat/sensors/imu", rclcpp::QoS(10));
         for (std::size_t i = 0; i < tof_pubs_.size(); ++i) {
             tof_pubs_[i]
                 = create_publisher<flyrat_sensors_interfaces::msg::TofFrame>(
                     "/flyrat/sensors/" + tof_frame_prefix_ + std::to_string(i),
-                    rclcpp::SensorDataQoS().keep_last(2));
+                    rclcpp::QoS(10));
         }
 
         if (publish_tf_) {
