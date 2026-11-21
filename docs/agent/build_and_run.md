@@ -229,6 +229,18 @@ pipeline_loop` 等 IMU、跑估计器、做垂直修正 → 位姿交给 `slam/p
 `--velocity-log PATH` 输出逐帧 VIO/ToF 融合 CSV。bag 格式见
 [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md#7-机载-sensor-bag与速度观测数据)。
 
+离线评估 bag 里的 IMU 是否与送入 VIO 的那份一致（采样完整性、逐帧窗口
+覆盖、去重后的积分流、零偏、频谱、az 区间占用）：
+
+```sh
+python3 flyrat_pilot/tools/evaluate_imu_vio.py <bag 文件或目录>
+python3 flyrat_pilot/tools/evaluate_imu_vio.py - --imu-config \
+  flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml  # 从 stdin 读
+```
+
+不加 `--imu-config` 时不做"原始计数 vs 标定后"的幅值对比。链路核对和
+字段含义见 [`odometry/imu_vio_input_eval.md`](odometry/imu_vio_input_eval.md)。
+
 只校验标定、不打开硬件：
 
 ```sh

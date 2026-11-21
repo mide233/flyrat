@@ -90,6 +90,10 @@ Foxglove 直接使用对应的专用脚本。
   构建运行方式和后端接入点。
 - [`odometry/coordinates.md`](odometry/coordinates.md)
   IMU/相机坐标系、`imu.T_body_camera` 方向、TF 链、当前标定外参和逐步调试方法。
+- [`odometry/imu_vio_input_eval.md`](odometry/imu_vio_input_eval.md)
+  录制/转发/送入 VIO 的 IMU 链路核对、重叠窗口去重、离线评估工具用法与判读。
+- [`odometry/vio_divergence.md`](odometry/vio_divergence.md)
+  2026-11-21 飞行录制的变散复盘：加速度幅值亏欠、视觉更新与 ToF 兜底失效。
 
 ### 报告
 
