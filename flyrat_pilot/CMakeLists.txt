@@ -46,6 +46,7 @@ add_executable(flyrat_pilot
   src/capture/camera_source.cpp
   src/capture/frame_decoder.cpp
   src/capture/replay_source.cpp
+  src/control/control_thread.cpp
   src/core/frame_buffer.cpp
   src/core/imu_buffer.cpp
   src/diagnostics/trace_writer.cpp

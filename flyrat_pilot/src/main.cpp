@@ -39,6 +39,7 @@
 
 #include "app_options.hpp"
 #include "capture/camera_source.hpp"
+#include "control/control_thread.hpp"
 #include "capture/frame_decoder.hpp"
 #include "capture/replay_source.hpp"
 #include "core/clock_mapper.hpp"
@@ -66,6 +67,10 @@ using Clock = std::chrono::steady_clock;
 using flyrat::pilot::BagReader;
 using flyrat::pilot::BagRecord;
 using flyrat::pilot::CameraLoopContext;
+using flyrat::pilot::ControlSnapshot;
+using flyrat::pilot::ControlState;
+using flyrat::pilot::ControlThreadContext;
+using flyrat::pilot::run_control_thread;
 using flyrat::pilot::FrameDecoder;
 using flyrat::pilot::ReplayLoopContext;
 using flyrat::pilot::run_camera_loop;
@@ -142,32 +147,6 @@ struct Options {
     bool check_config = false;
 };
 
-struct ControlState {
-    bool vio_valid = false;
-    bool msp_active = false;
-    bool msp_valid = false;
-    bool armed = false;
-    bool fc_attitude_valid = false;
-    bool have_body_attitude = false;
-    double yaw_rad = 0.0;
-    double corrected_vz = 0.0;
-    bool vertical_valid = false;
-    double fc_roll_rad = 0.0;
-    double fc_pitch_rad = 0.0;
-    double fc_yaw_rad = 0.0;
-    Eigen::Vector3d velocity_world = Eigen::Vector3d::Zero();
-    Eigen::Quaterniond body_to_world = Eigen::Quaterniond::Identity();
-    std::array<std::uint16_t, 16> raw_rc {};
-    double raw_rc_stamp_s = 0.0;
-    double status_stamp_s = 0.0;
-    double attitude_stamp_s = 0.0;
-    double vio_stamp_s = 0.0;
-};
-
-struct ControlSnapshot {
-    std::mutex mutex;
-    ControlState state;
-};
 
 double processCpuTimeSeconds()
 {
@@ -508,187 +487,20 @@ int main(int argc, char** argv)
                             << std::flush;
             }
 
-            control_thread = std::thread([&]() {
-                try {
-                flyrat::setThreadName("pilot-control");
-                const auto period = std::chrono::microseconds(
-                    static_cast<std::int64_t>(
-                        1.0e6 / static_cast<double>(options.control_rate_hz)));
-                auto next = Clock::now();
-                double last_s = 0.0;
-                std::uint64_t log_counter = 0;
-                bool aux_clear_since_start = false;
-                bool aux_high_reported = false;
-                double last_raw_log_s = 0.0;
-                while (!g_stop && !control_stop) {
-                    const auto cycle_start = Clock::now();
-                    const double now_s = std::chrono::duration<double>(
-                        cycle_start.time_since_epoch())
-                                             .count();
-                    ControlState snap;
-                    {
-                        std::lock_guard<std::mutex> lock(control_snapshot.mutex);
-                        snap = control_snapshot.state;
-                    }
-                    double dt = last_s > 0.0 ? now_s - last_s
-                                             : 1.0 / options.control_rate_hz;
-                    last_s = now_s;
-                    if (dt <= 0.0 || dt > 0.25) {
-                        dt = 1.0 / options.control_rate_hz;
-                    }
-
-                    const bool raw_fresh = snap.raw_rc_stamp_s > 0.0
-                        && now_s - snap.raw_rc_stamp_s <= 0.1;
-                    const bool status_fresh = snap.status_stamp_s > 0.0
-                        && now_s - snap.status_stamp_s <= 0.5;
-                    const bool attitude_fresh = snap.attitude_stamp_s > 0.0
-                        && now_s - snap.attitude_stamp_s <= 0.5;
-                    const bool vio_fresh = snap.vio_stamp_s > 0.0
-                        && now_s - snap.vio_stamp_s <= 0.3;
-                    std::optional<flyrat::hardware::TofFrame> tof_frame;
-                    double tof_stamp_s = 0.0;
-                    {
-                        std::lock_guard<std::mutex> lock(tof_state_mutex);
-                        tof_frame = latest_down_tof;
-                        tof_stamp_s = latest_down_tof_stamp_s;
-                    }
-                    bool tof_valid = false;
-                    double tof_height = 0.0;
-                    if (tof_frame) {
-                        Eigen::Quaterniond attitude;
-                        bool have_attitude = false;
-                        if (snap.vio_valid && vio_fresh && snap.have_body_attitude) {
-                            attitude = snap.body_to_world;
-                            have_attitude = true;
-                        } else if (snap.fc_attitude_valid && attitude_fresh) {
-                            attitude
-                                = Eigen::AngleAxisd(snap.fc_yaw_rad,
-                                      Eigen::Vector3d::UnitZ())
-                                * Eigen::AngleAxisd(snap.fc_pitch_rad,
-                                      Eigen::Vector3d::UnitY())
-                                * Eigen::AngleAxisd(snap.fc_roll_rad,
-                                      Eigen::Vector3d::UnitX());
-                            have_attitude = true;
-                        } else if (snap.have_body_attitude) {
-                            attitude = snap.body_to_world;
-                            have_attitude = true;
-                        }
-                        const double system_now_s
-                            = std::chrono::duration<double>(
-                                  std::chrono::system_clock::now()
-                                      .time_since_epoch())
-                                  .count();
-                        const double tof_age_s = system_now_s - tof_stamp_s;
-                        if (have_attitude && tof_age_s >= 0.0
-                            && tof_age_s < 0.2) {
-                            const auto height
-                                = flyrat::estimation::extract_downward_height(
-                                    *tof_frame, attitude,
-                                    tof_stamp_s - options.tof_delay_ms / 1000.0,
-                                    tof_height_config);
-                            tof_valid = height.valid;
-                            tof_height = height.height_m;
-                        }
-                    }
-
-                    // Autostart hazard: if the pilot comes up with AUX4 already
-                    // high (switch left on), the velocity hold would grab control
-                    // right after arming, while the aircraft is still on the
-                    // ground. Require one sample with AUX4 low first. Note the
-                    // FC reports 243 as invalid while AUX4 is low, so presence
-                    // of a sample is tracked by its timestamp, not by valid.
-                    const bool raw_seen = snap.raw_rc_stamp_s > 0.0;
-                    if (raw_seen && !snap.msp_active) {
-                        if (!aux_clear_since_start) {
-                            std::cout << "flyrat_pilot: AUX4 seen low; velocity hold"
-                                         " will engage when AUX4 goes high"
-                                      << std::endl;
-                        }
-                        aux_clear_since_start = true;
-                    }
-                    if (raw_seen && snap.msp_active && !aux_clear_since_start
-                        && !aux_high_reported) {
-                        aux_high_reported = true;
-                        std::cout << "flyrat_pilot: AUX4 high at startup; velocity hold"
-                                     " stays off until AUX4 is lowered once"
-                                  << std::endl;
-                    }
-                    if (now_s - last_raw_log_s >= 1.0) {
-                        last_raw_log_s = now_s;
-                        std::cerr << "control: aux4=" << (snap.msp_active ? 1 : 0)
-                                  << " raw_valid=" << (snap.msp_valid && raw_fresh ? 1 : 0);
-                        if (snap.raw_rc.size() >= 4) {
-                            std::cerr << " raw=" << snap.raw_rc[0] << "/"
-                                      << snap.raw_rc[1] << "/" << snap.raw_rc[2]
-                                      << "/" << snap.raw_rc[3];
-                        }
-                        std::cerr << std::endl;
-                    }
-
-                    flyrat::pilot::VelocityControllerInput input;
-                    input.now_s = now_s;
-                    input.dt_s = dt;
-                    input.msp_active = snap.msp_active && aux_clear_since_start;
-                    input.msp_valid = snap.msp_valid && raw_fresh;
-                    input.armed = snap.armed && status_fresh;
-                    input.vio_valid = snap.vio_valid && vio_fresh;
-                    input.yaw_rad = snap.yaw_rad;
-                    input.velocity_world = snap.velocity_world;
-                    input.tof_valid = tof_valid;
-                    input.tof_height_m = tof_height;
-                    input.corrected_vz = snap.corrected_vz;
-                    input.vertical_valid = snap.vertical_valid;
-                    input.raw_rc = snap.raw_rc;
-
-                    const auto output = controller->update(input);
-                    if (!options.control_dry_run && output.send_rc) {
-                        msp->send_rc(std::vector<std::uint16_t>(
-                            output.channels.begin(), output.channels.end()));
-                    }
-                    if (control_log) {
-                        control_log << now_s << ','
-                                    << flyrat::pilot::controlModeName(output.mode)
-                                    << ',' << (controller->latched() ? 1 : 0)
-                                    << ',' << (input.msp_active ? 1 : 0) << ','
-                                    << (input.msp_valid ? 1 : 0) << ','
-                                    << (input.armed ? 1 : 0) << ','
-                                    << (input.vio_valid ? 1 : 0) << ','
-                                    << output.yaw_rad << ',' << output.vx_world
-                                    << ',' << output.vy_world << ','
-                                    << output.vx_heading << ','
-                                    << output.vy_heading << ','
-                                    << output.vx_desired << ','
-                                    << output.vy_desired << ','
-                                    << output.vz_desired << ','
-                                    << output.vz_measured << ',' << output.ax
-                                    << ',' << output.ay << ','
-                                    << output.pitch_deg << ','
-                                    << output.roll_deg << ',' << output.throttle
-                                    << ',' << output.yaw_pulse << ','
-                                    << (tof_valid ? 1 : 0) << ',' << tof_height
-                                    << ',' << output.hold_height << '\n';
-                        if (++log_counter % 10 == 0) {
-                            control_log.flush();
-                        }
-                    }
-
-                    next += period;
-                    const auto after = Clock::now();
-                    if (next < after - period) {
-                        next = after;
-                    }
-                    std::this_thread::sleep_until(next);
-                }
-                } catch (const std::exception& error) {
-                    std::cerr << "flyrat_pilot: control thread failed: "
-                              << error.what() << "\n";
-                    g_stop = true;
-                } catch (...) {
-                    std::cerr << "flyrat_pilot: control thread failed: "
-                                 "unknown exception\n";
-                    g_stop = true;
-                }
-                control_stop = true;
+            ControlThreadContext control_ctx;
+            control_ctx.options = &options;
+            control_ctx.snapshot = &control_snapshot;
+            control_ctx.tof_mutex = &tof_state_mutex;
+            control_ctx.latest_down_tof = &latest_down_tof;
+            control_ctx.latest_down_tof_stamp_s = &latest_down_tof_stamp_s;
+            control_ctx.tof_height_config = &tof_height_config;
+            control_ctx.msp = msp.get();
+            control_ctx.controller = controller.get();
+            control_ctx.control_log = &control_log;
+            control_ctx.stop = &g_stop;
+            control_ctx.control_stop = &control_stop;
+            control_thread = std::thread([&, control_ctx]() {
+                run_control_thread(control_ctx);
             });
         }
         if (replaying) {
