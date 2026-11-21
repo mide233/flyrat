@@ -21,11 +21,6 @@ namespace flyrat::pilot {
 std::unique_ptr<flyrat::MspInteract> make_msp_link(const MspLinkContext& context)
 {
     const auto& options = *context.options;
-    const auto& clock = *context.clock;
-    const auto& intrinsics = *context.intrinsics;
-    auto& imu_buffer = *context.imu_buffer;
-    auto& control_snapshot = *context.control;
-    BagWriter* bag = context.bag;
 
     flyrat::MspConfig msp_config;
     msp_config.poll.imu_hz = 200;
@@ -39,36 +34,48 @@ std::unique_ptr<flyrat::MspInteract> make_msp_link(const MspLinkContext& context
     msp_config.poll.debug_hz = 0;
     msp_config.poll.raw_rc_hz = options.control ? 50 : options.msp_raw_rc_hz;
 
+    // MspInteract owns these callbacks for its whole lifetime, which outlives
+    // this function (and the caller's MspLinkContext block). Capture the
+    // pointed-to objects by value instead of capturing the context or the
+    // local references by reference.
+    const auto* clock_p = context.clock;
+    const auto* intrinsics_p = context.intrinsics;
+    auto* imu_buffer_p = context.imu_buffer;
+    auto* bag_p = context.bag;
+    auto* telemetry_p = context.telemetry;
+    auto* control_p = context.control;
+
     auto msp = std::make_unique<flyrat::MspInteract>(msp_config,
         std::make_unique<flyrat::hardware::SerialTransport>(
             options.msp_device, options.msp_baud));
     msp->set_imu_callback(
-        [&](const flyrat::Sample<flyrat::ImuSample>& sample) {
+        [clock_p, intrinsics_p, imu_buffer_p, bag_p,
+            telemetry_p](const flyrat::Sample<flyrat::ImuSample>& sample) {
             flyrat::sensors::ImuPayload raw;
             for (std::size_t i = 0; i < 3; ++i) {
                 raw.acc[i] = sample.value.acc[i];
                 raw.gyro[i] = sample.value.gyro[i];
                 raw.mag[i] = sample.value.mag[i];
             }
-            const double stamp_s = clock.toEpoch(sample.stamp);
+            const double stamp_s = clock_p->toEpoch(sample.stamp);
             const auto converted
-                = flyrat::pilot::convertImuSample(intrinsics, raw, stamp_s);
-            imu_buffer.push(converted);
-            if (bag) {
-                bag->writeImu(converted);
+                = flyrat::pilot::convertImuSample(
+                    *intrinsics_p, raw, stamp_s);
+            imu_buffer_p->push(converted);
+            if (bag_p) {
+                bag_p->writeImu(converted);
             }
-            if (context.telemetry) {
-                context.telemetry->publishImu(
-                    raw, std::llround(stamp_s * 1e9));
+            if (telemetry_p) {
+                telemetry_p->publishImu(raw, std::llround(stamp_s * 1e9));
             }
         });
     // MspInteract copies a callback before it posts each event, so mutable
     // state captured here is discarded after every sample. Keep the snapshot
     // update only; the control loop logs raw RC at 1 Hz.
     msp->set_raw_rc_callback(
-        [&](const flyrat::Sample<flyrat::RawRcFrame>& sample) {
-            std::lock_guard<std::mutex> lock(control_snapshot.mutex);
-            auto& state = control_snapshot.state;
+        [control_p](const flyrat::Sample<flyrat::RawRcFrame>& sample) {
+            std::lock_guard<std::mutex> lock(control_p->mutex);
+            auto& state = control_p->state;
             state.msp_active = sample.value.active;
             state.msp_valid = sample.value.valid;
             state.raw_rc = sample.value.raw;
@@ -78,19 +85,19 @@ std::unique_ptr<flyrat::MspInteract> make_msp_link(const MspLinkContext& context
                       .count();
         });
     msp->set_status_callback(
-        [&](const flyrat::Sample<flyrat::StatusFrame>& sample) {
-            std::lock_guard<std::mutex> lock(control_snapshot.mutex);
-            control_snapshot.state.armed = sample.value.armed;
-            control_snapshot.state.status_stamp_s
+        [control_p](const flyrat::Sample<flyrat::StatusFrame>& sample) {
+            std::lock_guard<std::mutex> lock(control_p->mutex);
+            control_p->state.armed = sample.value.armed;
+            control_p->state.status_stamp_s
                 = std::chrono::duration<double>(
                       std::chrono::steady_clock::now().time_since_epoch())
                       .count();
         });
     msp->set_attitude_callback(
-        [&](const flyrat::Sample<flyrat::Attitude>& sample) {
+        [control_p](const flyrat::Sample<flyrat::Attitude>& sample) {
             constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
-            std::lock_guard<std::mutex> lock(control_snapshot.mutex);
-            auto& state = control_snapshot.state;
+            std::lock_guard<std::mutex> lock(control_p->mutex);
+            auto& state = control_p->state;
             state.fc_roll_rad = sample.value.roll_deg * kDegToRad;
             state.fc_pitch_rad = sample.value.pitch_deg * kDegToRad;
             state.fc_yaw_rad = sample.value.yaw_deg * kDegToRad;
