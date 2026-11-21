@@ -37,7 +37,6 @@
 
 #include <Eigen/Geometry>
 
-#include "benchmark_monitor.hpp"
 #include "control/velocity_controller.hpp"
 #include "flyrat/hardware/mpp_jpeg_decoder.hpp"
 #include "flyrat/hardware/serial_transport.hpp"
@@ -118,9 +117,6 @@ struct Options {
     std::string control_log;
     int control_rate_hz = 50;
     bool control_ignore_armed = false;
-    int benchmark_seconds = 0;
-    std::string benchmark_dir;
-    double benchmark_interval_s = 1.0;
     bool check_config = false;
 };
 
@@ -182,9 +178,6 @@ void printUsage(const char* program)
         << "  --control-log PATH     write control CSV to PATH\n"
         << "  --control-rate HZ      control loop rate (default 50)\n"
         << "  --control-ignore-armed bench only: ignore MSP armed flag\n"
-        << "  --benchmark-seconds N  stop after N seconds of SLAM (0 disables)\n"
-        << "  --benchmark-dir DIR    write benchmark_system/threads CSVs to DIR\n"
-        << "  --benchmark-interval S system sample interval (default 1.0 s)\n"
         << "  --camera-device DEV    V4L2 MJPEG device (default /dev/video10)\n"
         << "  --width N              side-by-side width (default 1280)\n"
         << "  --height N             image height (default 480)\n"
@@ -268,12 +261,6 @@ Options parseOptions(int argc, char** argv)
             options.control_rate_hz = std::stoi(value("--control-rate"));
         } else if (arg == "--control-ignore-armed") {
             options.control_ignore_armed = true;
-        } else if (arg == "--benchmark-seconds") {
-            options.benchmark_seconds = std::stoi(value("--benchmark-seconds"));
-        } else if (arg == "--benchmark-dir") {
-            options.benchmark_dir = value("--benchmark-dir");
-        } else if (arg == "--benchmark-interval") {
-            options.benchmark_interval_s = std::stod(value("--benchmark-interval"));
         } else if (arg == "--camera-device") {
             options.camera_device = value("--camera-device");
         } else if (arg == "--width") {
@@ -366,13 +353,6 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.control && !options.replay_dir.empty()) {
         throw std::runtime_error("control is only supported with live MSP");
-    }
-    if (options.benchmark_seconds < 0) {
-        throw std::runtime_error("benchmark seconds must be non-negative");
-    }
-    if (!(options.benchmark_interval_s > 0.0)
-        || options.benchmark_interval_s > 60.0) {
-        throw std::runtime_error("benchmark interval must be in (0, 60]");
     }
     if (!options.record_dir.empty() && !options.replay_dir.empty()) {
         throw std::runtime_error("--record and --replay are mutually exclusive");
@@ -1528,21 +1508,7 @@ int main(int argc, char** argv)
         std::uint64_t report_frames = 0;
         double last_cpu_s = processCpuTimeSeconds();
 
-        std::unique_ptr<flyrat::pilot::BenchmarkMonitor> benchmark;
-        if (!options.benchmark_dir.empty()) {
-            benchmark = std::make_unique<flyrat::pilot::BenchmarkMonitor>();
-            flyrat::pilot::BenchmarkConfig benchmark_config;
-            benchmark_config.directory = options.benchmark_dir;
-            benchmark_config.interval_s = options.benchmark_interval_s;
-            if (!benchmark->start(benchmark_config)) {
-                benchmark.reset();
-            } else {
-                std::cerr << "flyrat_pilot: benchmark sampling to "
-                          << options.benchmark_dir << " every "
-                          << options.benchmark_interval_s << " s\n";
-            }
-        }
-        const auto benchmark_start = Clock::now();
+        const auto run_start = Clock::now();
         double last_processed_wall_s = -1.0;
 
         while (!g_stop) {
@@ -1873,49 +1839,18 @@ int main(int argc, char** argv)
                 && processed >= static_cast<std::uint64_t>(options.max_frames)) {
                 break;
             }
-            if (options.benchmark_seconds > 0) {
-                const double elapsed_s
-                    = std::chrono::duration<double>(Clock::now() - benchmark_start)
-                          .count();
-                if (elapsed_s >= options.benchmark_seconds) {
-                    break;
-                }
-            }
         }
 
         // The main loop can end on --max-frames or an internal error, not only
         // on SIGINT. Tell the camera thread to leave before joining it.
         g_stop = true;
 
-        const double benchmark_duration_s
-            = std::chrono::duration<double>(Clock::now() - benchmark_start).count();
-        std::string benchmark_text;
-        if (benchmark) {
-            benchmark->stop();
-            benchmark_text = benchmark->summary();
-            std::cerr << benchmark_text;
-        }
-        if (!options.benchmark_dir.empty()) {
-            std::ofstream summary_file(
-                options.benchmark_dir + "/benchmark_summary.txt", std::ios::trunc);
-            if (summary_file) {
-                summary_file << "duration_s=" << std::fixed
-                             << std::setprecision(3) << benchmark_duration_s
-                             << "\nframes=" << processed
-                             << "\nposes=" << published
-                             << "\ninvalid=" << invalid
-                             << "\nskipped=" << skipped
-                             << "\ntof_frames=" << tof_frames.load()
-                             << "\ndecode_errors=" << decode_errors.load()
-                             << "\ndecode_fallbacks=" << decode_fallbacks.load()
-                             << "\n";
-                summary_file << benchmark_text;
-            }
-        }
-        std::cerr << "flyrat_pilot: benchmark duration=" << benchmark_duration_s
+        const double run_duration_s
+            = std::chrono::duration<double>(Clock::now() - run_start).count();
+        std::cerr << "flyrat_pilot: duration=" << run_duration_s
                   << "s frames=" << processed << " fps="
-                  << (benchmark_duration_s > 0.0
-                         ? static_cast<double>(processed) / benchmark_duration_s
+                  << (run_duration_s > 0.0
+                         ? static_cast<double>(processed) / run_duration_s
                          : 0.0)
                   << "\n";
 

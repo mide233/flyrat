@@ -41,7 +41,6 @@ find_package(Threads REQUIRED)
 
 add_executable(flyrat_pilot
   src/main.cpp
-  src/benchmark_monitor.cpp
   src/control/velocity_controller.cpp
   src/sensor_bag.cpp
   src/slam/imu_converter.cpp
