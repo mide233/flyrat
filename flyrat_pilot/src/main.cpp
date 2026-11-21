@@ -38,6 +38,9 @@
 #include <Eigen/Geometry>
 
 #include "app_options.hpp"
+#include "core/clock_mapper.hpp"
+#include "core/frame_buffer.hpp"
+#include "core/imu_buffer.hpp"
 #include "control/velocity_controller.hpp"
 #include "diagnostics/trace_writer.hpp"
 #include "flyrat/hardware/mpp_jpeg_decoder.hpp"
@@ -59,6 +62,10 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using flyrat::pilot::BagReader;
 using flyrat::pilot::BagRecord;
+using flyrat::pilot::ClockMapper;
+using flyrat::pilot::FrameBuffer;
+using flyrat::pilot::FramePacket;
+using flyrat::pilot::ImuBuffer;
 using flyrat::pilot::Options;
 using flyrat::pilot::BagWriter;
 using flyrat::pilot::parseOptions;
@@ -163,130 +170,6 @@ double processCpuTimeSeconds()
     return static_cast<double>(value.tv_sec)
         + static_cast<double>(value.tv_nsec) * 1e-9;
 }
-
-// Maps CLOCK_MONOTONIC timestamps (MSP and V4L2) to Unix-epoch seconds. The
-// offset is sampled once: both clocks come from the same kernel oscillator, so
-// drift over a flight is far below the camera/IMU tolerances.
-class ClockMapper {
-public:
-    ClockMapper()
-    {
-        const auto now = Clock::now().time_since_epoch();
-        const auto wall = std::chrono::system_clock::now().time_since_epoch();
-        offset_s_ = std::chrono::duration<double>(wall - now).count();
-    }
-
-    double toEpoch(Clock::time_point stamp) const
-    {
-        return std::chrono::duration<double>(stamp.time_since_epoch()).count() + offset_s_;
-    }
-
-private:
-    double offset_s_ = 0.0;
-};
-
-class ImuBuffer {
-public:
-    void push(const flyrat::odometry::ImuSample& sample)
-    {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            samples_.push_back(sample);
-            while (!samples_.empty()
-                && samples_.front().timestamp < sample.timestamp - 5.0) {
-                samples_.pop_front();
-            }
-        }
-        cv_.notify_all();
-    }
-
-    bool waitFor(double timestamp, std::chrono::milliseconds timeout)
-    {
-        std::unique_lock<std::mutex> lock(mutex_);
-        return cv_.wait_for(lock, timeout, [&] {
-            return !samples_.empty() && samples_.back().timestamp > timestamp;
-        });
-    }
-
-    std::vector<flyrat::odometry::ImuSample> collect(double begin, double end) const
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        std::vector<flyrat::odometry::ImuSample> result;
-        for (const auto& sample : samples_) {
-            if (sample.timestamp > begin && sample.timestamp <= end) {
-                result.push_back(sample);
-            }
-        }
-        return result;
-    }
-
-    std::size_t size() const
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return samples_.size();
-    }
-
-    double latest() const
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return samples_.empty() ? -1.0 : samples_.back().timestamp;
-    }
-
-private:
-    mutable std::mutex mutex_;
-    std::condition_variable cv_;
-    std::deque<flyrat::odometry::ImuSample> samples_;
-};
-
-struct FramePacket {
-    // The MPP decoder owns the NV12/NV16 luma plane, the CPU fallback owns a
-    // cv::Mat. left/right are strided views into one of them; keeping the
-    // owner alive keeps those views valid in the queue.
-    std::shared_ptr<std::vector<std::uint8_t>> storage;
-    cv::Mat owner;
-    cv::Mat left;
-    cv::Mat right;
-    double stamp_s = 0.0;
-    std::uint64_t sequence = 0;
-    Clock::time_point decoded_at {};
-    double decode_ms = 0.0;
-};
-
-class FrameBuffer {
-public:
-    void push(FramePacket packet)
-    {
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            latest_ = std::move(packet);
-            ++received_;
-        }
-        cv_.notify_all();
-    }
-
-    std::optional<FramePacket> takeLatest()
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (!latest_) {
-            return std::nullopt;
-        }
-        auto packet = std::move(*latest_);
-        latest_.reset();
-        return packet;
-    }
-
-    std::uint64_t received() const
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return received_;
-    }
-
-private:
-    mutable std::mutex mutex_;
-    std::condition_variable cv_;
-    std::optional<FramePacket> latest_;
-    std::uint64_t received_ = 0;
-};
 
 cv::Matx44d loadBodyCamera(const std::string& path)
 {

@@ -43,6 +43,8 @@ add_executable(flyrat_pilot
   src/main.cpp
   src/control/velocity_controller.cpp
   src/app_options.cpp
+  src/core/frame_buffer.cpp
+  src/core/imu_buffer.cpp
   src/diagnostics/trace_writer.cpp
   src/sensor_bag.cpp
   src/slam/imu_converter.cpp
