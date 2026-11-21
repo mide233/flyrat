@@ -38,6 +38,9 @@
 #include <Eigen/Geometry>
 
 #include "app_options.hpp"
+#include "capture/camera_source.hpp"
+#include "capture/frame_decoder.hpp"
+#include "capture/replay_source.hpp"
 #include "core/clock_mapper.hpp"
 #include "core/frame_buffer.hpp"
 #include "core/imu_buffer.hpp"
@@ -62,6 +65,11 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using flyrat::pilot::BagReader;
 using flyrat::pilot::BagRecord;
+using flyrat::pilot::CameraLoopContext;
+using flyrat::pilot::FrameDecoder;
+using flyrat::pilot::ReplayLoopContext;
+using flyrat::pilot::run_camera_loop;
+using flyrat::pilot::run_replay_loop;
 using flyrat::pilot::ClockMapper;
 using flyrat::pilot::FrameBuffer;
 using flyrat::pilot::FramePacket;
@@ -220,34 +228,6 @@ Eigen::Matrix4d toEigen(const cv::Matx44d& matrix)
         }
     }
     return result;
-}
-
-bool decode_tof_record(const std::vector<std::uint8_t>& payload,
-    flyrat::hardware::TofFrame& frame)
-{
-    if (payload.size() < 8) {
-        return false;
-    }
-    const int zone_count = payload[3];
-    if (zone_count < 0 || zone_count > flyrat::hardware::kTofMaxZones
-        || payload.size() != 8U + 4U * static_cast<std::size_t>(zone_count)) {
-        return false;
-    }
-    frame.sensor = payload[0];
-    frame.resolution = payload[1];
-    frame.silicon_temp_degc = static_cast<std::int8_t>(payload[2]);
-    std::uint32_t sequence = 0;
-    std::memcpy(&sequence, payload.data() + 4, sizeof(sequence));
-    frame.sequence = sequence;
-    for (int i = 0; i < zone_count; ++i) {
-        const std::size_t offset = 8U + 4U * static_cast<std::size_t>(i);
-        std::int16_t distance = 0;
-        std::memcpy(&distance, payload.data() + offset, sizeof(distance));
-        frame.zones[static_cast<std::size_t>(i)].distance_mm = distance;
-        frame.zones[static_cast<std::size_t>(i)].target_status = payload[offset + 2];
-        frame.zones[static_cast<std::size_t>(i)].nb_target = payload[offset + 3];
-    }
-    return true;
 }
 
 } // namespace
@@ -449,211 +429,12 @@ int main(int argc, char** argv)
         }
 
         FrameBuffer frame_buffer;
-        std::atomic<std::uint64_t> decode_errors { 0 };
-        std::atomic<std::uint64_t> decode_fallbacks { 0 };
-        flyrat::hardware::MppJpegDecoder mpp_decoder;
-        std::atomic<bool> hardware_decode { false };
-        if (options.decode == "mpp") {
-            hardware_decode = mpp_decoder.start();
-            if (hardware_decode) {
-                std::cerr << "flyrat_pilot: MPP JPEG decode enabled\n";
-            } else {
-                std::cerr << "flyrat_pilot: MPP JPEG decode unavailable ("
-                          << mpp_decoder.lastError()
-                          << "), falling back to cv::imdecode\n";
-            }
-        }
-        flyrat::hardware::StereoJpegConfig camera_config;
-        camera_config.device = options.camera_device;
-        camera_config.width = options.width;
-        camera_config.height = options.height;
-        camera_config.fps = options.fps;
-        flyrat::hardware::StereoJpegSource camera(camera_config);
+        FrameDecoder decoder(options.width, options.height, options.decode);
 
         std::thread camera_thread;
         std::thread replay_thread;
         std::atomic<std::uint64_t> replay_frames { 0 };
         std::atomic<bool> replay_finished { false };
-        int consecutive_failures = 0;
-
-        auto decode_and_push = [&](const std::vector<std::uint8_t>& jpeg,
-                                   std::uint64_t sequence, double stamp_s) {
-            const auto decode_start = Clock::now();
-            if (hardware_decode) {
-                flyrat::hardware::DecodedJpeg decoded;
-                if (mpp_decoder.decode(jpeg.data(), jpeg.size(), decoded)
-                    && decoded.width == options.width
-                    && decoded.height == options.height
-                    && decoded.stride >= decoded.width
-                    && decoded.luma.size()
-                        >= static_cast<std::size_t>(decoded.stride)
-                            * static_cast<std::size_t>(decoded.height)) {
-                    FramePacket packet;
-                    const int half = decoded.width / 2;
-                    packet.storage = std::make_shared<std::vector<std::uint8_t>>(
-                        std::move(decoded.luma));
-                    packet.left = cv::Mat(decoded.height, half, CV_8UC1,
-                        packet.storage->data(), decoded.stride);
-                    packet.right = cv::Mat(decoded.height, half, CV_8UC1,
-                        packet.storage->data() + half, decoded.stride);
-                    packet.stamp_s = stamp_s;
-                    packet.sequence = sequence;
-                    packet.decoded_at = Clock::now();
-                    packet.decode_ms = std::chrono::duration<double, std::milli>(
-                        packet.decoded_at - decode_start)
-                                           .count();
-                    frame_buffer.push(std::move(packet));
-                    consecutive_failures = 0;
-                    return;
-                }
-
-                ++decode_fallbacks;
-                ++consecutive_failures;
-                if (consecutive_failures >= 10) {
-                    hardware_decode = false;
-                    std::cerr << "flyrat_pilot: MPP decode failed "
-                              << consecutive_failures
-                              << " frames in a row, using cv::imdecode\n";
-                }
-            }
-
-            cv::Mat encoded(1, static_cast<int>(jpeg.size()), CV_8UC1,
-                const_cast<std::uint8_t*>(jpeg.data()));
-            cv::Mat image = cv::imdecode(encoded, cv::IMREAD_GRAYSCALE);
-            if (image.empty() || image.cols != options.width
-                || image.rows != options.height) {
-                ++decode_errors;
-                return;
-            }
-
-            FramePacket packet;
-            const int half = image.cols / 2;
-            packet.owner = image;
-            packet.left = image.colRange(0, half);
-            packet.right = image.colRange(half, image.cols);
-            packet.stamp_s = stamp_s;
-            packet.sequence = sequence;
-            packet.decoded_at = Clock::now();
-            packet.decode_ms = std::chrono::duration<double, std::milli>(
-                packet.decoded_at - decode_start)
-                                   .count();
-            frame_buffer.push(std::move(packet));
-        };
-
-        auto camera_loop = [&] {
-            flyrat::setThreadName("pilot-decode");
-            const auto warmup_end = Clock::now()
-                + std::chrono::duration_cast<Clock::duration>(
-                      std::chrono::duration<double>(options.warmup_s));
-            double last_stamp = -1.0;
-            while (!g_stop) {
-                auto frame = camera.takeLatest();
-                if (!frame) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                    continue;
-                }
-                if (Clock::now() < warmup_end) {
-                    continue;
-                }
-                const double stamp_s = clock.toEpoch(frame->stamp);
-                if (stamp_s <= last_stamp + 1e-6) {
-                    continue;
-                }
-                last_stamp = stamp_s;
-                if (bag) {
-                    bag->writeFrame(frame->sequence, stamp_s,
-                        frame->jpeg.data(), frame->jpeg.size());
-                }
-                decode_and_push(frame->jpeg, frame->sequence, stamp_s);
-            }
-        };
-
-        auto replay_loop = [&] {
-            flyrat::setThreadName("pilot-replay");
-            BagReader reader;
-            if (!reader.open(options.replay_dir)) {
-                std::cerr << "flyrat_pilot: " << reader.lastError() << "\n";
-                g_stop = true;
-                return;
-            }
-            const auto& info = reader.info();
-            std::cerr << "flyrat_pilot: replaying " << reader.path() << ": "
-                      << info.frames << " frames, " << info.imu_samples
-                      << " IMU samples, " << info.duration_s << " s, "
-                      << info.width << "x" << info.height << "@" << info.fps
-                      << " fps\n";
-            if (info.width != static_cast<std::uint32_t>(options.width)
-                || info.height != static_cast<std::uint32_t>(options.height)) {
-                std::cerr << "flyrat_pilot: warning: bag is " << info.width
-                          << "x" << info.height << ", expected " << options.width
-                          << "x" << options.height << "\n";
-            }
-
-            // Replay sensor time on the wall clock so the SLAM stale-frame
-            // check, IMU lookahead and age metrics keep their usual meaning.
-            const auto wall_start = Clock::now() + std::chrono::seconds(1);
-            const double base_stamp = info.first_stamp_s;
-            const double base_epoch
-                = std::chrono::duration<double>(
-                      std::chrono::system_clock::now().time_since_epoch())
-                      .count()
-                + 1.0;
-
-            BagRecord record;
-            while (!g_stop && reader.next(record)) {
-                const double stamp_s = base_epoch + (record.stamp_s - base_stamp);
-                const auto target = wall_start
-                    + std::chrono::duration_cast<Clock::duration>(
-                        std::chrono::duration<double>(record.stamp_s - base_stamp));
-                while (!g_stop && Clock::now() < target) {
-                    const auto left = target - Clock::now();
-                    std::this_thread::sleep_for(std::min<Clock::duration>(left,
-                        std::chrono::milliseconds(20)));
-                }
-                if (g_stop) {
-                    break;
-                }
-                // Stop after the last image frame (plus a small margin): the
-                // tail of a live bag may contain IMU-only records written while
-                // the process was shutting down.
-                if (reader.info().last_frame_stamp_s > 0.0
-                    && record.stamp_s > reader.info().last_frame_stamp_s + 0.5) {
-                    break;
-                }
-                if (record.type
-                    == static_cast<std::uint32_t>(BagReader::Type::kFrame)) {
-                    ++replay_frames;
-                    decode_and_push(record.payload, record.sequence, stamp_s);
-                } else if (record.type
-                    == static_cast<std::uint32_t>(BagReader::Type::kImu)) {
-                    if (record.payload.size() != 6 * sizeof(double)) {
-                        continue;
-                    }
-                    double values[6];
-                    std::memcpy(values, record.payload.data(), sizeof(values));
-                    flyrat::odometry::ImuSample sample;
-                    sample.timestamp = stamp_s;
-                    sample.accel = Eigen::Vector3d(values[0], values[1], values[2]);
-                    sample.gyro = Eigen::Vector3d(values[3], values[4], values[5]);
-                    imu_buffer.push(sample);
-                } else if (record.type
-                    == static_cast<std::uint32_t>(BagReader::Type::kTof)) {
-                    flyrat::hardware::TofFrame tof_frame;
-                    if (!decode_tof_record(record.payload, tof_frame)) {
-                        continue;
-                    }
-                    ++tof_frames;
-                    if (tof_frame.sensor == 0) {
-                        std::lock_guard<std::mutex> lock(tof_state_mutex);
-                        latest_down_tof = tof_frame;
-                        latest_down_tof_stamp_s = stamp_s;
-                    }
-                }
-            }
-            // Let the SLAM loop consume the last decoded frame.
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-            replay_finished = true;
-        };
 
         if (!replaying) {
             msp->start();
@@ -911,9 +692,23 @@ int main(int argc, char** argv)
             });
         }
         if (replaying) {
-            replay_thread = std::thread([&]() {
+            ReplayLoopContext replay_ctx;
+            replay_ctx.directory = options.replay_dir;
+            replay_ctx.width = options.width;
+            replay_ctx.height = options.height;
+            replay_ctx.decoder = &decoder;
+            replay_ctx.frame_buffer = &frame_buffer;
+            replay_ctx.imu_buffer = &imu_buffer;
+            replay_ctx.replay_frames = &replay_frames;
+            replay_ctx.replay_finished = &replay_finished;
+            replay_ctx.tof_frames = &tof_frames;
+            replay_ctx.tof_mutex = &tof_state_mutex;
+            replay_ctx.latest_down_tof = &latest_down_tof;
+            replay_ctx.latest_down_tof_stamp_s = &latest_down_tof_stamp_s;
+            replay_ctx.stop = &g_stop;
+            replay_thread = std::thread([&, replay_ctx]() {
                 try {
-                    replay_loop();
+                    run_replay_loop(replay_ctx);
                 } catch (const std::exception& error) {
                     std::cerr << "flyrat_pilot: replay thread failed: "
                               << error.what() << "\n";
@@ -924,9 +719,17 @@ int main(int argc, char** argv)
                 g_stop = true;
             });
         } else {
-            camera_thread = std::thread([&]() {
+            CameraLoopContext camera_ctx;
+            camera_ctx.camera = &camera;
+            camera_ctx.clock = &clock;
+            camera_ctx.decoder = &decoder;
+            camera_ctx.frame_buffer = &frame_buffer;
+            camera_ctx.bag = bag.get();
+            camera_ctx.warmup_s = options.warmup_s;
+            camera_ctx.stop = &g_stop;
+            camera_thread = std::thread([&, camera_ctx]() {
                 try {
-                    camera_loop();
+                    run_camera_loop(camera_ctx);
                 } catch (const std::exception& error) {
                     std::cerr << "flyrat_pilot: camera thread failed: "
                               << error.what() << "\n";
@@ -947,7 +750,7 @@ int main(int argc, char** argv)
         if (!replaying) {
             std::cerr << " (capture " << camera.stats().capture_fps << " fps)";
         }
-        std::cerr << ", decode " << (hardware_decode ? "mpp" : "cpu")
+        std::cerr << ", decode " << (decoder.hardware_enabled() ? "mpp" : "cpu")
                   << (bag ? ", record " + bag->path() : "")
                   << (trace.enabled() ? ", trace " + options.trace_dir : "")
                   << "\n";
@@ -1271,8 +1074,8 @@ int main(int argc, char** argv)
                           << " tof_h=" << report_tof_h
                           << " tof_age=" << report_tof_age
                           << " vflag=" << (report_vertical_valid ? 1 : 0)
-                          << " camera_drops=" << decode_errors.load()
-                          << " decode_fallbacks=" << decode_fallbacks.load()
+                          << " camera_drops=" << decoder.errors()
+                          << " decode_fallbacks=" << decoder.fallbacks()
                           << " cam_frames=" << source_frames
                           << " cam_running=" << source_running
                           << " cam_errors=" << source_errors
@@ -1338,7 +1141,7 @@ int main(int argc, char** argv)
         if (replay_thread.joinable()) {
             replay_thread.join();
         }
-        mpp_decoder.stop();
+        decoder.stop();
         control_stop = true;
         if (control_thread.joinable()) {
             control_thread.join();
