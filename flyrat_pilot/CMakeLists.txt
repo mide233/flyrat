@@ -50,6 +50,7 @@ add_executable(flyrat_pilot
   src/core/frame_buffer.cpp
   src/core/imu_buffer.cpp
   src/diagnostics/trace_writer.cpp
+  src/pipeline/vertical_pipeline.cpp
   src/sensor_bag.cpp
   src/slam/imu_converter.cpp
   src/slam/pose_stream.cpp)

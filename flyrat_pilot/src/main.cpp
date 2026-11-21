@@ -50,12 +50,11 @@
 #include "flyrat/hardware/mpp_jpeg_decoder.hpp"
 #include "flyrat/hardware/serial_transport.hpp"
 #include "flyrat/hardware/stereo_jpeg_source.hpp"
-#include "flyrat/estimation/tof_height.hpp"
-#include "flyrat/estimation/vertical_corrector.hpp"
 #include "flyrat/hardware/tof.hpp"
 #include "flyrat/msp_interact.hpp"
 #include "flyrat/odometry/odometry.hpp"
 #include "flyrat/thread_name.hpp"
+#include "pipeline/vertical_pipeline.hpp"
 
 #include "slam/imu_converter.hpp"
 #include "slam/pose_stream.hpp"
@@ -278,12 +277,8 @@ int main(int argc, char** argv)
         std::optional<flyrat::hardware::TofFrame> latest_down_tof;
         double latest_down_tof_stamp_s = 0.0;
 
-        flyrat::estimation::TofHeightConfig tof_height_config;
-        tof_height_config.lever_arm_z = options.tof_lever_z;
-        flyrat::estimation::VerticalCorrectorConfig vertical_config;
-        vertical_config.kz = options.vertical_kz;
-        vertical_config.kv = options.vertical_kv;
-        flyrat::estimation::VerticalCorrector vertical_corrector(vertical_config);
+        VerticalPipeline vertical_pipeline(
+            options.tof_lever_z, options.vertical_kz, options.vertical_kv);
         ControlSnapshot control_snapshot;
         control_snapshot.state.raw_rc.fill(1500);
         std::ofstream velocity_log;
@@ -293,10 +288,8 @@ int main(int argc, char** argv)
                 throw std::runtime_error(
                     "cannot open velocity log " + options.velocity_log);
             }
-            velocity_log << std::setprecision(17)
-                         << "time,vio_z,vio_vz,tof_h,fused_z,fused_vz,error,"
-                            "tof_age,vertical_valid,degraded\n"
-                         << std::flush;
+            velocity_log << std::setprecision(17);
+            writeVerticalCsvHeader(velocity_log);
         }
 
         std::unique_ptr<flyrat::hardware::TofArray> tof;
@@ -493,7 +486,7 @@ int main(int argc, char** argv)
             control_ctx.tof_mutex = &tof_state_mutex;
             control_ctx.latest_down_tof = &latest_down_tof;
             control_ctx.latest_down_tof_stamp_s = &latest_down_tof_stamp_s;
-            control_ctx.tof_height_config = &tof_height_config;
+            control_ctx.tof_height_config = &vertical_pipeline.tof_config();
             control_ctx.msp = msp.get();
             control_ctx.controller = controller.get();
             control_ctx.control_log = &control_log;
@@ -589,7 +582,7 @@ int main(int argc, char** argv)
         while (!g_stop) {
             if (g_reset.exchange(false)) {
                 odometry.reset();
-                vertical_corrector.reset();
+                vertical_pipeline.reset();
                 last_frame_s = -1.0;
                 last_pose_s = -1.0;
                 std::cerr << "flyrat_pilot: odometry reset\n";
@@ -693,15 +686,7 @@ int main(int argc, char** argv)
 
                 const double raw_z = T_world_body(2, 3);
                 Eigen::Vector3d world_velocity = result.velocity.world;
-                double corrected_z = raw_z;
-                double corrected_vz = world_velocity.z();
-                double tof_height = 0.0;
-                double vertical_error = 0.0;
-                double tof_age = 0.0;
-                bool vertical_valid = false;
-                bool vertical_degraded = true;
 
-                const auto tof_start = Clock::now();
                 std::optional<flyrat::hardware::TofFrame> tof_frame;
                 double tof_stamp_s = 0.0;
                 {
@@ -709,40 +694,20 @@ int main(int argc, char** argv)
                     tof_frame = latest_down_tof;
                     tof_stamp_s = latest_down_tof_stamp_s;
                 }
-                flyrat::estimation::TofHeightSample height;
-                if (tof_frame) {
-                    height = flyrat::estimation::extract_downward_height(*tof_frame,
-                        orientation, tof_stamp_s - options.tof_delay_ms / 1000.0,
-                        tof_height_config);
-                    tof_height = height.height_m;
-                }
-                tof_ms = std::chrono::duration<double, std::milli>(
-                    Clock::now() - tof_start)
-                             .count();
-
-                flyrat::estimation::VerticalInput vertical_input;
-                vertical_input.stamp_s = result.timestamp;
-                vertical_input.z = raw_z;
-                vertical_input.vz = world_velocity.z();
-                vertical_input.vio_valid = result.velocity.valid;
-                vertical_input.tof = height;
-                const auto vertical_start = Clock::now();
-                const auto vertical_output
-                    = vertical_corrector.update(vertical_input);
-                vertical_ms = std::chrono::duration<double, std::milli>(
-                    Clock::now() - vertical_start)
-                                  .count();
-                corrected_z = vertical_output.z;
-                corrected_vz = vertical_output.vz;
-                vertical_valid = vertical_output.vertical_valid;
-                vertical_degraded = vertical_output.degraded;
-                vertical_error = vertical_output.error_m;
-                tof_age = vertical_output.tof_age_s;
+                const VerticalSample vertical
+                    = vertical_pipeline.update(result.timestamp, raw_z,
+                        world_velocity, result.velocity.valid, tof_frame,
+                        tof_stamp_s, options.tof_delay_ms / 1000.0, orientation);
+                const double corrected_z = vertical.z;
+                const double corrected_vz = vertical.vz;
+                tof_ms = vertical.tof_ms;
+                vertical_ms = vertical.vertical_ms;
                 report_vz = corrected_vz;
-                report_tof_h = tof_height;
-                report_tof_age = std::isfinite(tof_age) ? tof_age : -1.0;
-                report_tof_valid = height.valid;
-                report_vertical_valid = vertical_valid;
+                report_tof_h = vertical.tof_height;
+                report_tof_age
+                    = std::isfinite(vertical.tof_age_s) ? vertical.tof_age_s : -1.0;
+                report_tof_valid = vertical.tof_valid;
+                report_vertical_valid = vertical.vertical_valid;
 
                 {
                     std::lock_guard<std::mutex> lock(control_snapshot.mutex);
@@ -755,7 +720,7 @@ int main(int argc, char** argv)
                     state.body_to_world = orientation;
                     state.have_body_attitude = true;
                     state.corrected_vz = corrected_vz;
-                    state.vertical_valid = vertical_valid;
+                    state.vertical_valid = vertical.vertical_valid;
                     state.vio_stamp_s
                         = std::chrono::duration<double>(
                               Clock::now().time_since_epoch())
@@ -771,7 +736,7 @@ int main(int argc, char** argv)
                         corrected_vz };
                     payload.velocity_valid = 1;
                 }
-                payload.vertical_valid = vertical_valid ? 1 : 0;
+                payload.vertical_valid = vertical.vertical_valid ? 1 : 0;
                 payload.valid = 1;
                 last_pose_s = result.timestamp;
                 ++published;
@@ -787,13 +752,8 @@ int main(int argc, char** argv)
                 }
                 if (velocity_log) {
                     const auto csv_start = Clock::now();
-                    velocity_log << result.timestamp << "," << raw_z << ","
-                                 << world_velocity.z() << "," << tof_height << ","
-                                 << corrected_z << "," << corrected_vz << ","
-                                 << vertical_error << "," << tof_age << ","
-                                 << (vertical_valid ? 1 : 0) << ","
-                                 << (vertical_degraded ? 1 : 0) << "\n"
-                                 << std::flush;
+                    writeVerticalCsvRow(velocity_log, result.timestamp, raw_z,
+                        world_velocity, vertical);
                     csv_ms = std::chrono::duration<double, std::milli>(
                         Clock::now() - csv_start)
                                  .count();
