@@ -191,6 +191,8 @@ def _launch_setup(context, *args, **kwargs):
                     'tof_delay_ms': LaunchConfiguration('tof_delay_ms'),
                     'vertical_kz': LaunchConfiguration('vertical_kz'),
                     'vertical_kv': LaunchConfiguration('vertical_kv'),
+                    'acc_walk_scale': LaunchConfiguration('acc_walk_scale'),
+                    'zupt_sigma': LaunchConfiguration('zupt_sigma'),
                 }.items(),
             )],
         ))
@@ -296,5 +298,11 @@ def generate_launch_description():
             description='ToF timestamp delay in milliseconds.'),
         DeclareLaunchArgument('vertical_kz', default_value='0.25'),
         DeclareLaunchArgument('vertical_kv', default_value='0.8'),
+        DeclareLaunchArgument(
+            'acc_walk_scale', default_value='100.0',
+            description='Multiplier on the accelerometer bias random walk.'),
+        DeclareLaunchArgument(
+            'zupt_sigma', default_value='0.0',
+            description='Zero-velocity update sigma in m/s; 0 disables it.'),
         OpaqueFunction(function=_launch_setup),
     ])
