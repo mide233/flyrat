@@ -18,6 +18,9 @@ def generate_launch_description():
     publish_tf = LaunchConfiguration('publish_tf')
     stamp_source = LaunchConfiguration('stamp_source')
     time_offset = LaunchConfiguration('time_offset')
+    imu_frame_id = LaunchConfiguration('imu_frame_id')
+    acc_lsb_per_g = LaunchConfiguration('acc_lsb_per_g')
+    gyro_lsb_per_dps = LaunchConfiguration('gyro_lsb_per_dps')
 
     params_file = PathJoinSubstitution(
         [FindPackageShare('flyrat_pilot_bridge'), 'config', 'pilot_bridge.yaml'])
@@ -39,6 +42,15 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'time_offset', default_value='0.0',
             description='Seconds added to device timestamps (for clock skew).'),
+        DeclareLaunchArgument(
+            'imu_frame_id', default_value='imu_link',
+            description='Frame used by the forwarded IMU messages.'),
+        DeclareLaunchArgument(
+            'acc_lsb_per_g', default_value='2048.0',
+            description='MSP accelerometer counts per g.'),
+        DeclareLaunchArgument(
+            'gyro_lsb_per_dps', default_value='16.4',
+            description='MSP gyroscope counts per degree/s.'),
         Node(
             package='flyrat_pilot_bridge',
             executable='pilot_bridge_node',
@@ -55,6 +67,9 @@ def generate_launch_description():
                     'publish_tf': publish_tf,
                     'stamp_source': stamp_source,
                     'time_offset': time_offset,
+                    'imu_frame_id': imu_frame_id,
+                    'acc_lsb_per_g': acc_lsb_per_g,
+                    'gyro_lsb_per_dps': gyro_lsb_per_dps,
                 },
             ],
         ),

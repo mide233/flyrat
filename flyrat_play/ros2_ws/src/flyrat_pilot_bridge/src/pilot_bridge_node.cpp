@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -31,11 +32,13 @@
 #include <opencv2/core.hpp>
 
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
+#include <flyrat_sensors_interfaces/msg/tof_frame.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_ros/static_transform_broadcaster.h>
@@ -179,9 +182,16 @@ public:
         status_period_s_ = declare_parameter<double>("status_period", 1.0);
         stamp_source_ = declare_parameter<std::string>("stamp_source", "device");
         time_offset_s_ = declare_parameter<double>("time_offset", 0.0);
+        imu_frame_id_ = declare_parameter<std::string>("imu_frame_id", body_frame_);
+        tof_frame_prefix_ = declare_parameter<std::string>("tof_frame_prefix", "tof_");
+        acc_lsb_per_g_ = declare_parameter<double>("acc_lsb_per_g", 2048.0);
+        gyro_lsb_per_dps_ = declare_parameter<double>("gyro_lsb_per_dps", 16.4);
         if (port_ <= 0 || port_ > 65535 || reconnect_ms_ <= 0
             || path_max_poses_ <= 0) {
             throw std::runtime_error("invalid bridge parameters");
+        }
+        if (acc_lsb_per_g_ <= 0.0 || gyro_lsb_per_dps_ <= 0.0) {
+            throw std::runtime_error("IMU scale parameters must be positive");
         }
         if (stamp_source_ != "device" && stamp_source_ != "host") {
             throw std::runtime_error("stamp_source must be 'device' or 'host'");
@@ -197,6 +207,14 @@ public:
             "/flyrat/velocity_body", 10);
         status_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticStatus>(
             "/flyrat/odometry/status", 10);
+        imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(
+            "/flyrat/sensors/imu", rclcpp::SensorDataQoS().keep_last(2));
+        for (std::size_t i = 0; i < tof_pubs_.size(); ++i) {
+            tof_pubs_[i]
+                = create_publisher<flyrat_sensors_interfaces::msg::TofFrame>(
+                    "/flyrat/sensors/" + tof_frame_prefix_ + std::to_string(i),
+                    rclcpp::SensorDataQoS().keep_last(2));
+        }
 
         if (publish_tf_) {
             tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
@@ -297,22 +315,40 @@ private:
                     && !recvAll(fd, payload.data(), payload.size(), stop_)) {
                     break;
                 }
-                if (header.type != sensors::MessageType::kPose) {
-                    continue;
+                if (header.type == sensors::MessageType::kPose) {
+                    PosePacket packet;
+                    if (!sensors::decode_pose(
+                            payload.data(), payload.size(), packet.pose)) {
+                        RCLCPP_WARN(get_logger(), "malformed pose payload");
+                        continue;
+                    }
+                    packet.stamp_ns = header.device_time_ns;
+                    packet.sequence = header.sequence;
+                    {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        latest_ = packet;
+                        ++received_;
+                    }
+                    publishPose(packet);
+                } else if (header.type == sensors::MessageType::kImu) {
+                    sensors::ImuPayload imu;
+                    if (!sensors::decode_imu(
+                            payload.data(), payload.size(), imu)) {
+                        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                            "malformed IMU payload");
+                        continue;
+                    }
+                    publishImu(imu, header.device_time_ns);
+                } else if (header.type == sensors::MessageType::kTof) {
+                    sensors::TofPayload tof;
+                    if (!sensors::decode_tof(
+                            payload.data(), payload.size(), tof)) {
+                        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                            "malformed ToF payload");
+                        continue;
+                    }
+                    publishTof(tof, header.device_time_ns);
                 }
-                PosePacket packet;
-                if (!sensors::decode_pose(payload.data(), payload.size(), packet.pose)) {
-                    RCLCPP_WARN(get_logger(), "malformed pose payload");
-                    continue;
-                }
-                packet.stamp_ns = header.device_time_ns;
-                packet.sequence = header.sequence;
-                {
-                    std::lock_guard<std::mutex> lock(mutex_);
-                    latest_ = packet;
-                    ++received_;
-                }
-                publishPose(packet);
             }
 
             connected_ = false;
@@ -322,6 +358,58 @@ private:
                 std::this_thread::sleep_for(std::chrono::milliseconds(reconnect_ms_));
             }
         }
+    }
+
+    rclcpp::Time sensorStamp(std::int64_t stamp_ns) const
+    {
+        if (stamp_source_ == "host" || stamp_ns <= 0) {
+            return now();
+        }
+        return rclcpp::Time(stamp_ns + std::llround(time_offset_s_ * 1e9));
+    }
+
+    void publishImu(const sensors::ImuPayload& raw, std::int64_t stamp_ns)
+    {
+        sensor_msgs::msg::Imu msg;
+        msg.header.stamp = sensorStamp(stamp_ns);
+        msg.header.frame_id = imu_frame_id_;
+        constexpr double kGravity = 9.80665;
+        const double acc_scale = kGravity / acc_lsb_per_g_;
+        const double gyro_scale
+            = (3.14159265358979323846 / 180.0) / gyro_lsb_per_dps_;
+        msg.linear_acceleration.x = static_cast<double>(raw.acc[0]) * acc_scale;
+        msg.linear_acceleration.y = static_cast<double>(raw.acc[1]) * acc_scale;
+        msg.linear_acceleration.z = static_cast<double>(raw.acc[2]) * acc_scale;
+        msg.angular_velocity.x = static_cast<double>(raw.gyro[0]) * gyro_scale;
+        msg.angular_velocity.y = static_cast<double>(raw.gyro[1]) * gyro_scale;
+        msg.angular_velocity.z = static_cast<double>(raw.gyro[2]) * gyro_scale;
+        msg.orientation_covariance[0] = -1.0;
+        imu_pub_->publish(msg);
+        ++received_imu_;
+    }
+
+    void publishTof(const sensors::TofPayload& wire, std::int64_t stamp_ns)
+    {
+        if (wire.sensor_id >= tof_pubs_.size()) {
+            return;
+        }
+        flyrat_sensors_interfaces::msg::TofFrame msg;
+        msg.header.stamp = sensorStamp(stamp_ns);
+        msg.header.frame_id = tof_frame_prefix_ + std::to_string(wire.sensor_id);
+        msg.sensor_id = wire.sensor_id;
+        msg.resolution = wire.resolution;
+        msg.temperature_c = wire.temperature_c;
+        const int zones = std::min<int>(wire.resolution, 8);
+        for (int i = 0; i < zones * zones; ++i) {
+            auto& zone = msg.zones[static_cast<std::size_t>(i)];
+            zone.distance_mm = wire.zones[static_cast<std::size_t>(i)].distance_mm;
+            zone.target_status
+                = wire.zones[static_cast<std::size_t>(i)].target_status;
+            zone.nb_target = wire.zones[static_cast<std::size_t>(i)].nb_target;
+            zone.valid = zone.target_status == 5 || zone.target_status == 9;
+        }
+        tof_pubs_[wire.sensor_id]->publish(msg);
+        ++received_tof_;
     }
 
     void publishPose(const PosePacket& packet)
@@ -460,6 +548,16 @@ private:
         published.value = std::to_string(published_);
         status.values.push_back(published);
 
+        diagnostic_msgs::msg::KeyValue imu;
+        imu.key = "received_imu";
+        imu.value = std::to_string(received_imu_);
+        status.values.push_back(imu);
+
+        diagnostic_msgs::msg::KeyValue tof;
+        tof.key = "received_tof";
+        tof.value = std::to_string(received_tof_);
+        status.values.push_back(tof);
+
         diagnostic_msgs::msg::KeyValue age;
         age.key = "last_pose_age_s";
         if (last_pose_time.time_since_epoch().count() == 0) {
@@ -487,12 +585,19 @@ private:
     double status_period_s_ = 1.0;
     std::string stamp_source_ = "device";
     double time_offset_s_ = 0.0;
+    std::string imu_frame_id_;
+    std::string tof_frame_prefix_ = "tof_";
+    double acc_lsb_per_g_ = 2048.0;
+    double gyro_lsb_per_dps_ = 16.4;
 
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
     rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr velocity_pub_;
     rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr velocity_body_pub_;
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
+    std::array<rclcpp::Publisher<flyrat_sensors_interfaces::msg::TofFrame>::SharedPtr, 4>
+        tof_pubs_;
     std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
     std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_broadcaster_;
     rclcpp::TimerBase::SharedPtr status_timer_;
@@ -502,6 +607,8 @@ private:
     std::atomic<bool> connected_ { false };
     std::atomic<std::uint64_t> received_ { 0 };
     std::atomic<std::uint64_t> published_ { 0 };
+    std::atomic<std::uint64_t> received_imu_ { 0 };
+    std::atomic<std::uint64_t> received_tof_ { 0 };
 
     std::mutex mutex_;
     std::optional<PosePacket> latest_;

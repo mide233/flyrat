@@ -17,6 +17,8 @@ find_package(geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(flyrat_sensors_interfaces REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core)
 find_package(Threads REQUIRED)
 
@@ -32,6 +34,8 @@ target_link_libraries(pilot_bridge_node PRIVATE
   ${tf2_ros_TARGETS}
   ${tf2_TARGETS}
   ${diagnostic_msgs_TARGETS}
+  ${sensor_msgs_TARGETS}
+  ${flyrat_sensors_interfaces_TARGETS}
   ${OpenCV_LIBS}
   Threads::Threads)
 target_compile_options(pilot_bridge_node PRIVATE -Wall -Wextra)

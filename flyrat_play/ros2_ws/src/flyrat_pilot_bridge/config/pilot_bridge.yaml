@@ -12,3 +12,7 @@ pilot_bridge_node:
     status_period: 1.0
     stamp_source: device
     time_offset: 0.0
+    imu_frame_id: imu_link
+    tof_frame_prefix: tof_
+    acc_lsb_per_g: 2048.0
+    gyro_lsb_per_dps: 16.4
