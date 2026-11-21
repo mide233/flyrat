@@ -176,6 +176,7 @@ SchurVINS 需要 IMU，因此 `mode:=stereo` 只对桩后端有意义；启用 S
 | `path_publish_period` | `0.2` | 轨迹发布周期，秒 |
 | `status_period` | `1.0` | 诊断发布周期，秒 |
 | `trajectory_path` | 空 | 退出时写 TUM 轨迹 |
+| `quality_max_fts_drop` | `100` | 允许的单帧特征掉帧数，超过即丢弃该帧位姿，见下 |
 | `acc_walk_scale` | `100.0` | 加速度偏置随机游走的放大倍数，见下 |
 | `acc_noise_scale` | `10.0` | 加速度计噪声密度的放大倍数，见下 |
 | `zupt_sigma` | `0.0` | 零速伪观测的标准差，m/s；0 表示关闭 |
@@ -186,6 +187,12 @@ SchurVINS 需要 IMU，因此 `mode:=stereo` 只对桩后端有意义；启用 S
 后，504 s 飞行录制的 max\|xy\| 从 85 629 m 降到 8.0 m、max\|z\| 从
 10 186 m 降到 0.92 m。根因、实验和 ZUPT 说明见
 [`vio_divergence.md`](vio_divergence.md) §8。
+
+`quality_max_fts_drop` 默认 100（SVO 原值 60）是因为实飞中它把约
+27% 的帧判成丢帧，而这些帧其实还跟踪着约 240 个特征、只是掉了 25–30%；
+绝对门限（特征数 < 30）从未触发。放宽到 100 后 invalid 从 554 降到 125
+（飞行段 31% → 8%），水平残差略好，垂直误差多约 5 cm。详见
+[`vio_divergence.md`](vio_divergence.md) §9。
 
 `acc_noise_scale` 默认 10 是因为标定的 2.99e-3 m/s²/√Hz 只描述安静传感器，
 电机起转后有约 1.4 m/s² RMS 的宽带振动（实测见

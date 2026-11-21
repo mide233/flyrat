@@ -193,6 +193,8 @@ def _launch_setup(context, *args, **kwargs):
                     'vertical_kv': LaunchConfiguration('vertical_kv'),
                     'acc_walk_scale': LaunchConfiguration('acc_walk_scale'),
                     'acc_noise_scale': LaunchConfiguration('acc_noise_scale'),
+                    'quality_max_fts_drop':
+                        LaunchConfiguration('quality_max_fts_drop'),
                     'zupt_sigma': LaunchConfiguration('zupt_sigma'),
                 }.items(),
             )],
@@ -305,6 +307,10 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'acc_noise_scale', default_value='10.0',
             description='Multiplier on the accelerometer noise density.'),
+        DeclareLaunchArgument(
+            'quality_max_fts_drop', default_value='100',
+            description='Tracked features a frame may lose before the pose '
+                        'is dropped as lost.'),
         DeclareLaunchArgument(
             'zupt_sigma', default_value='0.0',
             description='Zero-velocity update sigma in m/s; 0 disables it.'),

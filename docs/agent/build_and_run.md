@@ -242,11 +242,13 @@ python3 flyrat_pilot/tools/evaluate_imu_vio.py - --imu-config \
 字段含义见 [`odometry/imu_vio_input_eval.md`](odometry/imu_vio_input_eval.md)。
 
 回放/飞行时可用参数覆盖估计器默认值（都对应 `Tuning` 字段；默认值与原配置
-不同的只有 `--acc-walk-scale` 100 和 `--acc-noise-scale` 10）：`--acc-scale`、
-`--acc-bias X,Y,Z`、`--gyro-scale`、`--imu-delay`、`--obs-stddev`、
-`--acc-noise-scale`、`--gyro-noise-scale`、`--acc-walk-scale`、
-`--gyro-walk-scale`、`--zupt-sigma`、`--zupt-accel-std`、`--zupt-gyro-max`。
-背景和验证数据见 [`odometry/vio_divergence.md`](odometry/vio_divergence.md) §8。
+不同的只有 `--acc-walk-scale` 100、`--acc-noise-scale` 10 和
+`--max-fts-drop` 100）：`--acc-scale`、`--acc-bias X,Y,Z`、`--gyro-scale`、
+`--imu-delay`、`--obs-stddev`、`--max-fts-drop`、`--acc-noise-scale`、
+`--gyro-noise-scale`、`--acc-walk-scale`、`--gyro-walk-scale`、
+`--zupt-sigma`、`--zupt-accel-std`、`--zupt-gyro-max`。
+背景和验证数据见 [`odometry/vio_divergence.md`](odometry/vio_divergence.md)
+§8 和 §9。
 
 按时间裁剪 bag（记录逐字节复制，保留原时间戳，可直接 `--replay`）：
 

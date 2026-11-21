@@ -176,6 +176,8 @@ public:
         vertical_kv_ = declare_parameter<double>("vertical_kv", 0.8);
         acc_walk_scale_ = declare_parameter<double>("acc_walk_scale", 100.0);
         acc_noise_scale_ = declare_parameter<double>("acc_noise_scale", 10.0);
+        quality_max_fts_drop_ =
+            declare_parameter<int>("quality_max_fts_drop", 100);
         zupt_sigma_ = declare_parameter<double>("zupt_sigma", 0.0);
 
         if (camera_config_path_.empty()) {
@@ -297,6 +299,7 @@ public:
         options.camera_config_path = camera_config_path_;
         options.tuning.acc_walk_scale = acc_walk_scale_;
         options.tuning.acc_noise_scale = acc_noise_scale_;
+        options.tuning.quality_max_fts_drop = quality_max_fts_drop_;
         options.tuning.zupt_sigma = zupt_sigma_;
         RCLCPP_INFO(get_logger(), "loading %s odometry calibration %s",
             use_imu ? "IMU-stereo" : "stereo", camera_config_path_.c_str());
@@ -1048,6 +1051,7 @@ private:
     double vertical_kv_ = 0.8;
     double acc_walk_scale_ = 100.0;
     double acc_noise_scale_ = 10.0;
+    int quality_max_fts_drop_ = 100;
     double zupt_sigma_ = 0.0;
     estimation::TofHeightConfig tof_height_config_;
     std::unique_ptr<estimation::VerticalCorrector> vertical_corrector_;

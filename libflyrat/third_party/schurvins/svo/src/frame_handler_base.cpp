@@ -13,6 +13,9 @@
 
 #include "svo/frame_handler_base.h"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include <functional>
 #include <future>
 #include <memory>
@@ -1122,19 +1125,26 @@ void FrameHandlerBase::setRecovery(const bool recovery)
 void FrameHandlerBase::setTrackingQuality(const size_t num_observations)
 {
   tracking_quality_ = TrackingQuality::kGood;
-  if (num_observations < options_.quality_min_fts)
-  {
-    SVO_WARN_STREAM_THROTTLE(0.5, "Tracking less than "
-                             << options_.quality_min_fts <<" features!");
-    tracking_quality_ = TrackingQuality::kInsufficient;
-  }
   const int feature_drop = static_cast<int>(num_obs_last_) - num_observations;
+  const bool low_n = num_observations < options_.quality_min_fts;
   // seeds are extracted at keyframe,
   // so the number is not indicative of tracking quality
-  if (!last_frames_->isKeyframe() &&
-      feature_drop > options_.quality_max_fts_drop)
+  const bool big_drop = !last_frames_->isKeyframe() &&
+      feature_drop > options_.quality_max_fts_drop;
+  if (std::getenv("FLYRAT_TQ_DEBUG"))
   {
-    // SVO_WARN_STREAM("Lost "<< feature_drop <<" features!");
+    std::fprintf(stderr,
+        "tq low=%d drop=%d n=%zu drop_n=%d prev=%zu kf=%d t=%.3f\n",
+        low_n ? 1 : 0, big_drop ? 1 : 0, num_observations, feature_drop,
+        num_obs_last_, last_frames_->isKeyframe() ? 1 : 0,
+        new_frames_->getMinTimestampSeconds());
+  }
+  if (low_n)
+  {
+    tracking_quality_ = TrackingQuality::kInsufficient;
+  }
+  if (big_drop)
+  {
     tracking_quality_ = TrackingQuality::kInsufficient;
   }
 }

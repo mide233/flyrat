@@ -229,7 +229,7 @@ struct SchurvinsBackend::Impl {
         base.kfselect_numkfs_upper_thresh = 140;
         base.kfselect_numkfs_lower_thresh = 50;
         base.quality_min_fts = 30;
-        base.quality_max_fts_drop = 60;
+        base.quality_max_fts_drop = tuning.quality_max_fts_drop;
         base.poseoptim_thresh = 2.0;
         base.img_align_max_level = 4;
         base.img_align_min_level = 2;

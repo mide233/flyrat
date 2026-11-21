@@ -57,6 +57,8 @@ void printUsage(const char* program)
         << "  --gyro-scale F         scale gyroscope input (default 1.0)\n"
         << "  --imu-delay SEC        extra camera-IMU delay (default 0.0)\n"
         << "  --obs-stddev PX        visual observation sigma in pixels (default 2.0)\n"
+        << "  --max-fts-drop N       feature drop before a frame is dropped as\n"
+        << "                         lost (default 100)\n"
         << "  --acc-noise-scale F    IMU accel noise multiplier (default 10)\n"
         << "  --gyro-noise-scale F   IMU gyro noise multiplier (default 1.0)\n"
         << "  --acc-walk-scale F     accel bias random-walk multiplier (default 100)\n"
@@ -171,6 +173,8 @@ Options parseOptions(int argc, char** argv)
             options.odometry_imu_delay_s = std::stod(value("--imu-delay"));
         } else if (arg == "--obs-stddev") {
             options.odometry_obs_stddev = std::stod(value("--obs-stddev"));
+        } else if (arg == "--max-fts-drop") {
+            options.odometry_max_fts_drop = std::stoi(value("--max-fts-drop"));
         } else if (arg == "--acc-noise-scale") {
             options.odometry_acc_noise_scale = std::stod(value("--acc-noise-scale"));
         } else if (arg == "--gyro-noise-scale") {

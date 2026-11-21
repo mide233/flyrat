@@ -114,6 +114,22 @@ struct Tuning {
     double imu_delay_s = 0.0;
     // Visual observation standard deviation in pixels (SVO obs_dev_).
     double obs_stddev = 2.0;
+    // How many tracked features a frame may lose relative to the previous one
+    // before SVO declares tracking insufficient and the pose is dropped
+    // (BaseOptions::quality_max_fts_drop). The frame still tracks when this
+    // fires, so a value that is too small throws away usable visual updates.
+    //
+    // On the 2026-11-22 flight the SVO default of 60 rejected 8% of frames in
+    // replay and 27% on the board, and every rejected frame still tracked
+    // ~240 features (median) - only ~70 had drifted, ~25% of them. The 30
+    // feature floor never fired. Frames rejected here are exactly the blurry,
+    // high-vibration ones, so the extra visual update is slightly biased:
+    // relaxing 60 -> 100 cut invalid 554 -> 125 (flight phase 31% -> 8%) and
+    // improved horizontal residual 0.29 -> 0.28 m, at the cost of ~5 cm more
+    // vertical error after landing. 120/150 keep shrinking invalid but lose
+    // another 5-9 cm vertically, and the 504 s flight is unchanged either way
+    // (xy_max 8.19 -> 8.35 m at 100), so 100 is the knee of the curve.
+    int quality_max_fts_drop = 100;
     // Multipliers for the IMU noise densities given to the estimator. Values
     // above 1 make the filter trust the IMU less and the vision more.
     //

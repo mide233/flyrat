@@ -29,6 +29,7 @@ def generate_launch_description():
     vertical_kv = LaunchConfiguration('vertical_kv')
     acc_walk_scale = LaunchConfiguration('acc_walk_scale')
     acc_noise_scale = LaunchConfiguration('acc_noise_scale')
+    quality_max_fts_drop = LaunchConfiguration('quality_max_fts_drop')
     zupt_sigma = LaunchConfiguration('zupt_sigma')
 
     params_file = PathJoinSubstitution(
@@ -84,6 +85,10 @@ def generate_launch_description():
             description='Multiplier on the accelerometer noise density; '
                         'accounts for prop-wash vibration.'),
         DeclareLaunchArgument(
+            'quality_max_fts_drop', default_value='100',
+            description='Tracked features a frame may lose before SVO drops '
+                        'its pose as lost.'),
+        DeclareLaunchArgument(
             'zupt_sigma', default_value='0.0',
             description='Zero-velocity update sigma in m/s; 0 disables it.'),
         Node(
@@ -112,6 +117,7 @@ def generate_launch_description():
                     'vertical_kv': vertical_kv,
                     'acc_walk_scale': acc_walk_scale,
                     'acc_noise_scale': acc_noise_scale,
+                    'quality_max_fts_drop': quality_max_fts_drop,
                     'zupt_sigma': zupt_sigma,
                 },
             ],

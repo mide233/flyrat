@@ -148,6 +148,7 @@ int main(int argc, char** argv)
         odometry_options.tuning.gyro_scale = options.odometry_gyro_scale;
         odometry_options.tuning.imu_delay_s = options.odometry_imu_delay_s;
         odometry_options.tuning.obs_stddev = options.odometry_obs_stddev;
+        odometry_options.tuning.quality_max_fts_drop = options.odometry_max_fts_drop;
         odometry_options.tuning.acc_noise_scale = options.odometry_acc_noise_scale;
         odometry_options.tuning.gyro_noise_scale = options.odometry_gyro_noise_scale;
         odometry_options.tuning.acc_walk_scale = options.odometry_acc_walk_scale;
