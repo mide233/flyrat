@@ -419,6 +419,30 @@ FLYRAT_PUSH_PILOT=0 跳过二进制推送
 `odometry_map -> imu_link`。Foxglove 中把 Fixed frame 设为 `odometry_map`，
 添加 Odometry、Path 和 TF 面板即可。
 
+#### 4.4.1 WiFi 直连（不用 adb）
+
+板载 `record.sh`/`pilot.sh` 现在默认监听 `0.0.0.0:5001`，可用
+`FLYRAT_POSE_ADDRESS`、`FLYRAT_POSE_PORT` 覆盖：
+
+```sh
+adb shell 'sh /userdata/flyrat/run/record.sh'   # 只录制，不发控制
+adb shell 'sh /userdata/flyrat/run/pilot.sh'    # 速度保持
+```
+
+开发机一条命令起 bridge（可选同时起 Foxglove）：
+
+```sh
+./.script/monitor_wifi.sh                        # bridge + Foxglove
+./.script/monitor_wifi.sh --no-foxglove          # 只起 bridge
+./.script/monitor_wifi.sh 192.168.1.201 --port 5001
+```
+
+脚本会 source ROS 2 和 `flyrat_play/ros2_ws/install`，bridge 日志在
+`/tmp/flyrat_bridge.log`，Foxglove 在 `ws://localhost:8765`，Ctrl-C 同时
+停止两者。前提：开发机能 `ping` 到板子；板子上确实有 `flyrat_pilot`
+进程（否则话题存在但没有数据）；回放模式只回传位姿，IMU/ToF 只有实机
+运行才有。
+
 ### 4.5 VIO + ToF 速度保持
 
 控制默认关闭。先干跑确认 CSV 和状态，再实际发送 MSP RC：

@@ -12,7 +12,8 @@
 #   /userdata/flyrat/bin/flyrat_pilot          stripped aarch64 binary
 #   /userdata/flyrat/config/camera.yaml        camera intrinsics
 #   /userdata/flyrat/config/imu.yaml           IMU intrinsics
-#   /userdata/flyrat/run/pilot.sh              launcher (retry, log rotation)
+#   /userdata/flyrat/run/pilot.sh              control launcher (retry, rotation)
+#   /userdata/flyrat/run/record.sh             record-only launcher
 #   /userdata/flyrat/run/autostart             remove this file to disable
 #   /userdata/flyrat/data/log/pilot_*.log      stdout/stderr per attempt
 #   /userdata/flyrat/data/control/control_*.csv
@@ -30,6 +31,9 @@
 #   FLYRAT_STAGE          same as --stage, used when the flag is absent
 #   FLYRAT_HOVER_THROTTLE default 0.535 (1535 us from the MSP RC stick range)
 #   FLYRAT_CONTROL_RATE   default 50 Hz
+#   FLYRAT_POSE_ADDRESS   telemetry listen address, default 0.0.0.0 (WiFi)
+#   FLYRAT_POSE_PORT      telemetry listen port, default 5001
+#   FLYRAT_AUTOSTART      1 to enable boot start (default), 0 keeps it disabled
 #   BIN                   pilot binary (default build/arm/flyrat_pilot)
 #   CAMERA_CONFIG         default libflyrat/configs/camera/uvc_640x480.yaml
 #   IMU_CONFIG            default flyrat_play/ros2_ws/src/flyrat_sensors/\
@@ -79,6 +83,14 @@ CAMERA_CONFIG="${CAMERA_CONFIG:-${REPO_ROOT}/libflyrat/configs/camera/uvc_640x48
 IMU_CONFIG="${IMU_CONFIG:-${REPO_ROOT}/flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml}"
 HOVER="${FLYRAT_HOVER_THROTTLE:-0.535}"
 RATE="${FLYRAT_CONTROL_RATE:-50}"
+AUTOSTART="${FLYRAT_AUTOSTART:-1}"
+case "${AUTOSTART}" in
+0 | 1) ;;
+*)
+    echo "FLYRAT_AUTOSTART must be 0 or 1" >&2
+    exit 2
+    ;;
+esac
 
 for path in "${BIN}" "${CAMERA_CONFIG}" "${IMU_CONFIG}"; do
     [ -f "${path}" ] || {
@@ -106,6 +118,8 @@ MSP=/dev/ttyS3
 STAGE="\${FLYRAT_STAGE:-${STAGE}}"
 HOVER="\${FLYRAT_HOVER_THROTTLE:-${HOVER}}"
 RATE="\${FLYRAT_CONTROL_RATE:-${RATE}}"
+POSE_ADDRESS="\${FLYRAT_POSE_ADDRESS:-0.0.0.0}"
+POSE_PORT="\${FLYRAT_POSE_PORT:-5001}"
 
 mkdir -p "\$BASE/data/log" "\$BASE/data/control" "\$BASE/data/traj"
 
@@ -140,6 +154,7 @@ while [ "\$attempt" -le 3 ]; do
         --control --control-stage "\$STAGE" \\
         --hover-throttle "\$HOVER" \\
         --control-rate "\$RATE" \\
+        --pose-address "\$POSE_ADDRESS" --pose-port "\$POSE_PORT" \\
         --control-log "\$BASE/data/control/control_\${name}.csv" \\
         --trajectory "\$BASE/data/traj/traj_\${name}.tum" \\
         >>"\$BASE/data/log/pilot_\${name}.log" 2>&1
@@ -158,6 +173,69 @@ while [ "\$attempt" -le 3 ]; do
 done
 exit 1
 PILOT
+
+cat >"${TMP}/record.sh" <<RECORD
+#!/bin/sh
+# Written by .script/deploy_pilot_autostart.sh -- edit the script, not this file.
+# Record-only launcher: same camera/IMU/ToF pipeline as pilot.sh but WITHOUT
+# --control, so the flight controller is never overridden. The bag is written
+# for offline VIO replay (flyrat_pilot --replay DIR).
+set -u
+
+BASE=/userdata/flyrat
+CAM=/dev/v4l/by-id/usb-DECXIN_DECXIN_Camera_01.00.00-video-index0
+MSP=/dev/ttyS3
+POSE_ADDRESS="\${FLYRAT_POSE_ADDRESS:-0.0.0.0}"
+POSE_PORT="\${FLYRAT_POSE_PORT:-5001}"
+RAW="\$BASE/raw"
+
+mkdir -p "\$RAW" "\$BASE/data/log" "\$BASE/data/traj"
+
+prune_dirs() {
+    ls -1dt "\$1"/*/ 2>/dev/null | tail -n +\$((\$2 + 1)) | while read -r d; do rm -rf "\$d"; done
+}
+
+wait_for() {
+    i=0
+    while [ ! -e "\$1" ] && [ "\$i" -lt "\$2" ]; do
+        sleep 1
+        i=\$((i + 1))
+    done
+    [ -e "\$1" ]
+}
+
+wait_for "\$CAM" 30 || { echo "camera not found: \$CAM"; exit 1; }
+wait_for "\$MSP" 10 || { echo "msp device not found: \$MSP"; exit 1; }
+sleep 3
+
+year=\$(date +%Y)
+i=0
+while [ "\$year" -lt 2020 ] && [ "\$i" -lt 25 ]; do
+    sleep 1
+    i=\$((i + 1))
+    year=\$(date +%Y)
+done
+[ "\$year" -lt 2020 ] && echo "warning: clock still reads \$year"
+
+stamp=\$(date +%Y%m%d_%H%M%S)_\$\$
+dir="\$RAW/\$stamp"
+
+echo "record: bag dir \$dir, telemetry \$POSE_ADDRESS:\$POSE_PORT"
+"\$BASE/bin/flyrat_pilot" \\
+    --camera-config "\$BASE/config/camera.yaml" \\
+    --imu-config "\$BASE/config/imu.yaml" \\
+    --msp-device "\$MSP" \\
+    --camera-device "\$CAM" \\
+    --fps 25 --decode mpp --tof \\
+    --pose-address "\$POSE_ADDRESS" --pose-port "\$POSE_PORT" \\
+    --record "\$dir" \\
+    --trajectory "\$BASE/data/traj/traj_\${stamp}.tum" \\
+    >>"\$BASE/data/log/record_\${stamp}.log" 2>&1
+rc=\$?
+echo "record exited rc=\$rc after bag dir \$dir"
+prune_dirs "\$RAW" 3
+exit "\$rc"
+RECORD
 
 cat >"${TMP}/S60flyrat-pilot" <<'INIT'
 #!/bin/sh
@@ -236,9 +314,15 @@ echo "==> installing to /userdata/flyrat"
 "${ADB[@]}" push "${CAMERA_CONFIG}" /userdata/flyrat/config/camera.yaml >/dev/null
 "${ADB[@]}" push "${IMU_CONFIG}" /userdata/flyrat/config/imu.yaml >/dev/null
 "${ADB[@]}" push "${TMP}/pilot.sh" /userdata/flyrat/run/pilot.sh >/dev/null
+"${ADB[@]}" push "${TMP}/record.sh" /userdata/flyrat/run/record.sh >/dev/null
 "${ADB[@]}" push "${TMP}/S60flyrat-pilot" /etc/init.d/S60flyrat-pilot >/dev/null
 
-"${ADB[@]}" shell 'chmod 755 /userdata/flyrat/bin/flyrat_pilot /userdata/flyrat/run/pilot.sh /etc/init.d/S60flyrat-pilot; touch /userdata/flyrat/run/autostart'
+"${ADB[@]}" shell 'chmod 755 /userdata/flyrat/bin/flyrat_pilot /userdata/flyrat/run/pilot.sh /userdata/flyrat/run/record.sh /etc/init.d/S60flyrat-pilot'
+if [ "${AUTOSTART}" -eq 1 ]; then
+    "${ADB[@]}" shell 'touch /userdata/flyrat/run/autostart'
+else
+    echo "==> boot autostart left disabled (FLYRAT_AUTOSTART=0)"
+fi
 
 echo "==> installed:"
 "${ADB[@]}" shell 'ls -l /userdata/flyrat/bin/flyrat_pilot /userdata/flyrat/config/*.yaml /etc/init.d/S60flyrat-pilot; md5sum /userdata/flyrat/bin/flyrat_pilot'
