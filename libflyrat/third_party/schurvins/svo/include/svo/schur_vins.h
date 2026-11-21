@@ -19,6 +19,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>.
 #include <svo/global.h>
 
 #include <condition_variable>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -51,6 +52,12 @@ class SchurVINS {
     void InitFocalLength(double val);
     void InitObsStddev(double _obs_dev);
     void InitChi2(double chi2_rate);
+    // Zero-velocity pseudo-measurement. sigma is the velocity measurement
+    // standard deviation in m/s; <= 0 disables the update. The detector fires
+    // when the acceleration standard deviation over the last zupt_window
+    // seconds is below accel_std and the mean angular rate is below
+    // gyro_max_rad.
+    void InitZupt(double sigma, double accel_std, double gyro_max_rad);
 
     void SetKeyframe(const bool _is_keyframe);
     void Forward(const svo::FrameBundle::Ptr frame_bundle);
@@ -95,6 +102,7 @@ class SchurVINS {
     void Solve3();
     int RemoveOutliers(const svo::FrameBundle::Ptr frame_bundle);
     int RemovePointOutliers();
+    void TryZeroVelocityUpdate();
 
    private:
     std::mutex msg_queue_mtx;
@@ -128,6 +136,23 @@ class SchurVINS {
     double huberA = 1.5;
     double huberB = huberA * huberA;
     std::vector<double> chi_square_lut;
+
+    // Zero-velocity detector state.
+    struct ZuptSample {
+        double ts = 0.0;
+        Eigen::Vector3d acc = Eigen::Vector3d::Zero();
+        Eigen::Vector3d gyr = Eigen::Vector3d::Zero();
+    };
+    std::deque<ZuptSample> zupt_history;
+    double zupt_sigma = 0.0;
+    double zupt_accel_std = 0.3;
+    double zupt_gyro_max = 0.0873;
+    double zupt_window = 0.5;
+    // Only clamp motion that is already close to rest. A genuine constant
+    // velocity cannot be told apart from a quiet hover by the IMU alone, so a
+    // fast-moving estimate is left untouched.
+    double zupt_max_speed = 1.0;
+    bool zupt_fired = false;
 };
 
 namespace Utility {

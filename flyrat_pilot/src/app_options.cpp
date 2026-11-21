@@ -3,6 +3,7 @@
 // Command line parsing for flyrat_pilot. See app_options.hpp.
 #include "app_options.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -51,6 +52,18 @@ void printUsage(const char* program)
         << "  --trajectory PATH      TUM output, empty disables\n"
         << "  --imu-lookahead SEC    IMU samples after each frame (default 0.010)\n"
         << "  --imu-history SEC      IMU history for the first frame (default 0.1)\n"
+        << "  --acc-scale F          scale accelerometer input (default 1.0)\n"
+        << "  --acc-bias X,Y,Z       accelerometer bias in m/s^2 (default 0,0,0)\n"
+        << "  --gyro-scale F         scale gyroscope input (default 1.0)\n"
+        << "  --imu-delay SEC        extra camera-IMU delay (default 0.0)\n"
+        << "  --obs-stddev PX        visual observation sigma in pixels (default 2.0)\n"
+        << "  --acc-noise-scale F    IMU accel noise multiplier (default 1.0)\n"
+        << "  --gyro-noise-scale F   IMU gyro noise multiplier (default 1.0)\n"
+        << "  --acc-walk-scale F     accel bias random-walk multiplier (default 100)\n"
+        << "  --gyro-walk-scale F    gyro bias random-walk multiplier (default 1.0)\n"
+        << "  --zupt-sigma MPS       zero-velocity update sigma; 0 disables\n"
+        << "  --zupt-accel-std MS2   max accel std for a zero-velocity update (default 0.3)\n"
+        << "  --zupt-gyro-max DPS    max mean gyro rate for a zero-velocity update (default 5.0)\n"
         << "  --opencv-threads N     OpenCV worker threads (default 2)\n"
         << "  --warmup SEC           drop camera frames before SLAM starts (default 1.0)\n"
         << "  --max-frames N         stop after N processed frames (testing)\n"
@@ -143,6 +156,35 @@ Options parseOptions(int argc, char** argv)
             options.imu_lookahead = std::stod(value("--imu-lookahead"));
         } else if (arg == "--imu-history") {
             options.imu_history = std::stod(value("--imu-history"));
+        } else if (arg == "--acc-scale") {
+            options.odometry_acc_scale = std::stod(value("--acc-scale"));
+        } else if (arg == "--acc-bias") {
+            const std::string text = value("--acc-bias");
+            if (std::sscanf(text.c_str(), "%lf,%lf,%lf",
+                    &options.odometry_acc_bias_x, &options.odometry_acc_bias_y,
+                    &options.odometry_acc_bias_z) != 3) {
+                throw std::runtime_error("--acc-bias expects X,Y,Z");
+            }
+        } else if (arg == "--gyro-scale") {
+            options.odometry_gyro_scale = std::stod(value("--gyro-scale"));
+        } else if (arg == "--imu-delay") {
+            options.odometry_imu_delay_s = std::stod(value("--imu-delay"));
+        } else if (arg == "--obs-stddev") {
+            options.odometry_obs_stddev = std::stod(value("--obs-stddev"));
+        } else if (arg == "--acc-noise-scale") {
+            options.odometry_acc_noise_scale = std::stod(value("--acc-noise-scale"));
+        } else if (arg == "--gyro-noise-scale") {
+            options.odometry_gyro_noise_scale = std::stod(value("--gyro-noise-scale"));
+        } else if (arg == "--acc-walk-scale") {
+            options.odometry_acc_walk_scale = std::stod(value("--acc-walk-scale"));
+        } else if (arg == "--gyro-walk-scale") {
+            options.odometry_gyro_walk_scale = std::stod(value("--gyro-walk-scale"));
+        } else if (arg == "--zupt-sigma") {
+            options.odometry_zupt_sigma = std::stod(value("--zupt-sigma"));
+        } else if (arg == "--zupt-accel-std") {
+            options.odometry_zupt_accel_std = std::stod(value("--zupt-accel-std"));
+        } else if (arg == "--zupt-gyro-max") {
+            options.odometry_zupt_gyro_max_dps = std::stod(value("--zupt-gyro-max"));
         } else if (arg == "--opencv-threads") {
             options.opencv_threads = std::stoi(value("--opencv-threads"));
         } else if (arg == "--warmup") {

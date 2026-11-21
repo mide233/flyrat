@@ -165,6 +165,8 @@ FrameHandlerBase::FrameHandlerBase(const BaseOptions& base_options, const Reproj
     schur_vins_->InitExtrinsic(this->cams_);  // init extrinscs
     schur_vins_->InitCov();                   // init coverance
     schur_vins_->InitChi2(0.95);              // init chi test ratio
+    schur_vins_->InitZupt(options_.zupt_sigma_, options_.zupt_accel_std_,
+                          options_.zupt_gyro_max_dps_ * M_PI / 180.0);
     svo::LocalFeature::unit_sphere = false;   // set feature unit sphere
   }
 

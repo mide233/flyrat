@@ -37,6 +37,21 @@ struct Options {
     std::string trajectory = "/tmp/flyrat_pilot.tum";
     double imu_lookahead = 0.010;
     double imu_history = 0.1;
+    // Estimator tuning for offline experiments; see odometry::Tuning.
+    double odometry_acc_scale = 1.0;
+    double odometry_acc_bias_x = 0.0;
+    double odometry_acc_bias_y = 0.0;
+    double odometry_acc_bias_z = 0.0;
+    double odometry_gyro_scale = 1.0;
+    double odometry_imu_delay_s = 0.0;
+    double odometry_obs_stddev = 2.0;
+    double odometry_acc_noise_scale = 1.0;
+    double odometry_gyro_noise_scale = 1.0;
+    double odometry_acc_walk_scale = 100.0;
+    double odometry_gyro_walk_scale = 1.0;
+    double odometry_zupt_sigma = 0.0;
+    double odometry_zupt_accel_std = 0.3;
+    double odometry_zupt_gyro_max_dps = 5.0;
     int opencv_threads = 2;
     double warmup_s = 1.0;
     int max_frames = 0;

@@ -176,6 +176,15 @@ SchurVINS 需要 IMU，因此 `mode:=stereo` 只对桩后端有意义；启用 S
 | `path_publish_period` | `0.2` | 轨迹发布周期，秒 |
 | `status_period` | `1.0` | 诊断发布周期，秒 |
 | `trajectory_path` | 空 | 退出时写 TUM 轨迹 |
+| `acc_walk_scale` | `100.0` | 加速度偏置随机游走的放大倍数，见下 |
+| `zupt_sigma` | `0.0` | 零速伪观测的标准差，m/s；0 表示关闭 |
+
+`acc_walk_scale` 默认 100 是因为加速度计幅值会随油门变化（地面静止
+−1.0%，起转后 −3.0%），焊定的 1.54e-4 m/s²/√s 随机游走太慢，滤波器
+无法在飞行中吸收这个偏差，导致速度被积成公里级漂移。放大到 1.54e-2
+后，504 s 飞行录制的 max\|xy\| 从 85 629 m 降到 8.0 m、max\|z\| 从
+10 186 m 降到 0.92 m。根因、实验和 ZUPT 说明见
+[`vio_divergence.md`](vio_divergence.md) §8。
 
 ## 5. 构建与运行
 

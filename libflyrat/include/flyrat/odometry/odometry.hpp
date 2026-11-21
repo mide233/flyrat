@@ -95,6 +95,46 @@ struct Result {
     double timestamp = 0.0;
 };
 
+// Runtime tuning of the estimator. The defaults match the flight configuration
+// except for acc_walk_scale, which is raised to keep the accelerometer bias
+// observable under throttle-dependent vibration (see its comment below). Every
+// other field is a knob for offline experiments and field diagnostics, not
+// something the flight stack normally changes.
+struct Tuning {
+    // Applied to every IMU sample before it reaches the estimator:
+    // accel = accel * acc_scale + acc_bias, same for the gyro.
+    double acc_scale = 1.0;
+    Eigen::Vector3d acc_bias = Eigen::Vector3d::Zero();
+    double gyro_scale = 1.0;
+    Eigen::Vector3d gyro_bias = Eigen::Vector3d::Zero();
+    // Additional camera-to-IMU time shift, in seconds. Positive values move
+    // the camera timestamp back in time (same convention as
+    // ImuCalibration::delay_imu_cam).
+    double imu_delay_s = 0.0;
+    // Visual observation standard deviation in pixels (SVO obs_dev_).
+    double obs_stddev = 2.0;
+    // Multipliers for the IMU noise densities given to the estimator. Values
+    // above 1 make the filter trust the IMU less and the vision more.
+    double acc_noise_scale = 1.0;
+    double gyro_noise_scale = 1.0;
+    // Multipliers for the IMU bias random-walk sigmas. The accelerometer bias
+    // is not constant in flight: prop wash rectifies into a magnitude offset
+    // that changes with throttle (measured -3.0% shortly after spin-up on the
+    // 2026-11-21 hover test, -1.0% at rest). The calibrated 1.54e-4 m/s^2/sqrt(s)
+    // walk is far too slow to follow that step, so the default raises it 100x;
+    // without it every recorded flight drifts out of bounds (see
+    // docs/agent/odometry/imu_vio_input_eval.md and the divergence report).
+    double acc_walk_scale = 100.0;
+    double gyro_walk_scale = 1.0;
+    // Zero-velocity pseudo-measurement sigma in m/s; <= 0 disables the update.
+    double zupt_sigma = 0.0;
+    // Stationarity thresholds for the zero-velocity update: maximum per-axis
+    // accelerometer standard deviation (m/s^2) and maximum mean gyro rate
+    // (deg/s) over the ZUPT window.
+    double zupt_accel_std = 0.3;
+    double zupt_gyro_max_dps = 5.0;
+};
+
 struct Options {
     Mode mode = Mode::kImuStereo;
     // Camera/IMU calibration in the neutral YAML schema stored under
@@ -103,6 +143,7 @@ struct Options {
     // When non-empty, the backend writes per-stage timings to
     // <trace_dir>/trace_frontend.csv. Leaving it empty disables tracing.
     std::string trace_dir;
+    Tuning tuning;
 };
 
 class Odometry {

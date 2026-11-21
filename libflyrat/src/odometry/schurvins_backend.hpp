@@ -17,7 +17,7 @@ namespace flyrat::odometry {
 class SchurvinsBackend {
 public:
     explicit SchurvinsBackend(const std::string& camera_config_path,
-        const std::string& trace_dir = {});
+        const std::string& trace_dir = {}, const Tuning& tuning = {});
     ~SchurvinsBackend();
 
     SchurvinsBackend(const SchurvinsBackend&) = delete;

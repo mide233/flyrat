@@ -216,6 +216,10 @@ struct BaseOptions
   /// schur vins
   int window_size_ = 3;
   double obs_dev_ = 2.0;
+  /// Zero-velocity pseudo-measurement (0 disables it).
+  double zupt_sigma_ = 0.0;
+  double zupt_accel_std_ = 0.3;
+  double zupt_gyro_max_dps_ = 5.0;
 };
 
 enum class Stage {

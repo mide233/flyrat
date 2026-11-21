@@ -142,6 +142,19 @@ int main(int argc, char** argv)
         flyrat::odometry::Options odometry_options;
         odometry_options.mode = flyrat::odometry::Mode::kImuStereo;
         odometry_options.camera_config_path = options.camera_config;
+        odometry_options.tuning.acc_scale = options.odometry_acc_scale;
+        odometry_options.tuning.acc_bias = Eigen::Vector3d(options.odometry_acc_bias_x,
+            options.odometry_acc_bias_y, options.odometry_acc_bias_z);
+        odometry_options.tuning.gyro_scale = options.odometry_gyro_scale;
+        odometry_options.tuning.imu_delay_s = options.odometry_imu_delay_s;
+        odometry_options.tuning.obs_stddev = options.odometry_obs_stddev;
+        odometry_options.tuning.acc_noise_scale = options.odometry_acc_noise_scale;
+        odometry_options.tuning.gyro_noise_scale = options.odometry_gyro_noise_scale;
+        odometry_options.tuning.acc_walk_scale = options.odometry_acc_walk_scale;
+        odometry_options.tuning.gyro_walk_scale = options.odometry_gyro_walk_scale;
+        odometry_options.tuning.zupt_sigma = options.odometry_zupt_sigma;
+        odometry_options.tuning.zupt_accel_std = options.odometry_zupt_accel_std;
+        odometry_options.tuning.zupt_gyro_max_dps = options.odometry_zupt_gyro_max_dps;
         if (trace_enabled) {
             odometry_options.trace_dir = options.trace_dir;
         }

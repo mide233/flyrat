@@ -108,6 +108,63 @@ void SchurVINS::InitChi2(double chi2_rate) {
     // LOG(INFO) << "chi2_rate: " << chi2_rate << ", max_dof: " << max_dof;
 }
 
+void SchurVINS::InitZupt(double sigma, double accel_std, double gyro_max_rad) {
+    zupt_sigma = sigma;
+    zupt_accel_std = accel_std;
+    zupt_gyro_max = gyro_max_rad;
+    zupt_history.clear();
+    zupt_fired = false;
+}
+
+// Zero-velocity update: treat "no motion" as a measurement of v = 0. It is a
+// plain Kalman update on the velocity block, so it also corrects the accel
+// bias through the velocity/bias cross covariance.
+void SchurVINS::TryZeroVelocityUpdate() {
+    zupt_fired = false;
+    if (zupt_sigma <= 0.0 || !curr_state || cov.rows() < 15 || curr_state->ts < 0.0) {
+        return;
+    }
+    if (zupt_history.size() < 20) {
+        return;
+    }
+    const double span = zupt_history.back().ts - zupt_history.front().ts;
+    if (span < zupt_window * 0.8) {
+        return;
+    }
+    Eigen::Vector3d acc_mean = Eigen::Vector3d::Zero();
+    Eigen::Vector3d acc_sq = Eigen::Vector3d::Zero();
+    double gyr_sum = 0.0;
+    for (const ZuptSample& s : zupt_history) {
+        acc_mean += s.acc;
+        acc_sq += s.acc.cwiseProduct(s.acc);
+        gyr_sum += s.gyr.norm();
+    }
+    const double n = static_cast<double>(zupt_history.size());
+    const Eigen::Vector3d acc_var = acc_sq / n - (acc_mean / n).cwiseProduct(acc_mean / n);
+    const double acc_std = std::sqrt(std::max(0.0, acc_var.maxCoeff()));
+    const double gyr_mean = gyr_sum / n;
+    if (acc_std > zupt_accel_std || gyr_mean > zupt_gyro_max) {
+        return;
+    }
+    // The IMU cannot distinguish a quiet hover from a smooth constant-velocity
+    // translation; only clamp when the current estimate is already near rest so
+    // a real motion is never zeroed.
+    if (curr_state->vel.norm() > zupt_max_speed) {
+        return;
+    }
+
+    const int size = static_cast<int>(cov.rows());
+    Eigen::MatrixXd H = Eigen::MatrixXd::Zero(3, size);
+    H.block<3, 3>(0, 6).setIdentity();
+    const Eigen::Matrix3d R =
+        Eigen::Matrix3d::Identity() * (zupt_sigma * zupt_sigma);
+    const Eigen::Matrix3d S = H * cov * H.transpose() + R;
+    const Eigen::MatrixXd K = cov * H.transpose() * S.inverse();
+    const Eigen::VectorXd dX = K * (-curr_state->vel);
+    StateCorrection(K, H, dX, R);
+    zupt_fired = true;
+}
+
 void SchurVINS::AugmentState(const svo::FrameBundle::Ptr frame_bundle) {
     // The IMU integration can stop a few ulps short of the image stamp. A
     // strict equality check turns that harmless rounding difference into a
@@ -710,6 +767,11 @@ void SchurVINS::Forward(const svo::FrameBundle::Ptr frame_bundle) {
         const Eigen::Vector3d tmp_acc = frame_bundle->imu_datas_[i].linear_acceleration_;
         const Eigen::Vector3d tmp_gyr = frame_bundle->imu_datas_[i].angular_velocity_;
 
+        zupt_history.push_back({tmp_ts, tmp_acc, tmp_gyr});
+        while (!zupt_history.empty() && tmp_ts - zupt_history.front().ts > zupt_window) {
+            zupt_history.pop_front();
+        }
+
         if (prev_imu_ts < 0) {
             prev_acc = tmp_acc;
             prev_gyr = tmp_gyr;
@@ -752,6 +814,7 @@ void SchurVINS::Forward(const svo::FrameBundle::Ptr frame_bundle) {
     }
 
     // update result
+    TryZeroVelocityUpdate();
     svo::Transformation T_world_imu = svo::Transformation(curr_state->quat, curr_state->pos);
     for (const svo::FramePtr& frame : frame_bundle->frames_) {
         frame->T_f_w_ = frame->T_cam_imu() * T_world_imu.inverse();

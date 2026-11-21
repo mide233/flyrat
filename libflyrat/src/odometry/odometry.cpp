@@ -47,7 +47,8 @@ Odometry::Odometry(Options options)
         throw OdometryError("SchurVINS requires IMU-stereo mode");
     }
     impl_->backend = std::make_unique<SchurvinsBackend>(
-        impl_->options.camera_config_path, impl_->options.trace_dir);
+        impl_->options.camera_config_path, impl_->options.trace_dir,
+        impl_->options.tuning);
 #endif
 }
 

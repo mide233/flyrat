@@ -188,9 +188,11 @@ struct TrajectorySample {
 } // namespace
 
 struct SchurvinsBackend::Impl {
-    explicit Impl(const std::string& path, const std::string& trace)
+    Impl(const std::string& path, const std::string& trace,
+        const Tuning& tuning_value)
         : camera_config_path(path)
         , trace_dir(trace)
+        , tuning(tuning_value)
         , calibration(load_calibration(path))
     {
         static std::once_flag glog_once;
@@ -252,7 +254,10 @@ struct SchurvinsBackend::Impl {
             base.trace_dir = trace_dir;
         }
         base.window_size_ = 4;
-        base.obs_dev_ = 2.0;
+        base.obs_dev_ = tuning.obs_stddev;
+        base.zupt_sigma_ = tuning.zupt_sigma;
+        base.zupt_accel_std_ = tuning.zupt_accel_std;
+        base.zupt_gyro_max_dps_ = tuning.zupt_gyro_max_dps;
 
         svo::DetectorOptions detector;
         detector.cell_size = 25;
@@ -304,13 +309,15 @@ struct SchurvinsBackend::Impl {
         tracker.klt_min_level = 0;
 
         svo::ImuCalibration imu_calibration;
-        imu_calibration.gyro_noise_density = calibration.gyro_noise;
-        imu_calibration.acc_noise_density = calibration.acc_noise;
-        imu_calibration.gyro_bias_random_walk_sigma = calibration.gyro_walk;
-        imu_calibration.acc_bias_random_walk_sigma = calibration.acc_walk;
+        imu_calibration.gyro_noise_density = calibration.gyro_noise * tuning.gyro_noise_scale;
+        imu_calibration.acc_noise_density = calibration.acc_noise * tuning.acc_noise_scale;
+        imu_calibration.gyro_bias_random_walk_sigma
+            = calibration.gyro_walk * tuning.gyro_walk_scale;
+        imu_calibration.acc_bias_random_walk_sigma
+            = calibration.acc_walk * tuning.acc_walk_scale;
         imu_calibration.imu_rate = calibration.imu_rate;
         imu_calibration.max_imu_delta_t = 0.02;
-        imu_calibration.delay_imu_cam = 0.0;
+        imu_calibration.delay_imu_cam = tuning.imu_delay_s;
         svo::ImuInitialization imu_initialization;
         svo::IMUHandlerOptions imu_options;
         imu_handler =
@@ -393,6 +400,7 @@ struct SchurvinsBackend::Impl {
 
     std::string camera_config_path;
     std::string trace_dir;
+    Tuning tuning;
     Calibration calibration;
     svo::FrameHandlerStereo::Ptr frontend;
     svo::ImuHandlerPtr imu_handler;
@@ -408,8 +416,8 @@ struct SchurvinsBackend::Impl {
 };
 
 SchurvinsBackend::SchurvinsBackend(const std::string& camera_config_path,
-    const std::string& trace_dir)
-    : impl_(std::make_unique<Impl>(camera_config_path, trace_dir))
+    const std::string& trace_dir, const Tuning& tuning)
+    : impl_(std::make_unique<Impl>(camera_config_path, trace_dir, tuning))
 {}
 
 SchurvinsBackend::~SchurvinsBackend() = default;
@@ -444,8 +452,13 @@ Result SchurvinsBackend::track(
         {
             continue;
         }
+        const Tuning& tuning = impl_->tuning;
+        const Eigen::Vector3d accel
+            = sample.accel * tuning.acc_scale + tuning.acc_bias;
+        const Eigen::Vector3d gyro
+            = sample.gyro * tuning.gyro_scale + tuning.gyro_bias;
         impl_->imu_handler->addImuMeasurement(
-            svo::ImuMeasurement(sample.timestamp, sample.gyro, sample.accel));
+            svo::ImuMeasurement(sample.timestamp, gyro, accel));
         impl_->last_imu_timestamp = sample.timestamp;
         impl_->first_imu_timestamp = std::min(impl_->first_imu_timestamp, sample.timestamp);
         ++impl_->imu_sample_count;
