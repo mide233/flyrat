@@ -88,6 +88,7 @@ using flyrat::pilot::loadBodyCamera;
 using flyrat::pilot::stateCode;
 using flyrat::pilot::stateName;
 using flyrat::pilot::toEigen;
+using flyrat::pilot::encodeTofPayload;
 using flyrat::pilot::parseOptions;
 using flyrat::pilot::VerticalPipeline;
 using flyrat::pilot::writeVerticalCsvHeader;
@@ -206,6 +207,8 @@ int main(int argc, char** argv)
                 if (bag) {
                     bag->writeTof(stamp_s, frame);
                 }
+                pose_stream.publishTof(
+                    encodeTofPayload(frame), std::llround(stamp_s * 1e9));
                 if (frame.sensor == 0) {
                     std::lock_guard<std::mutex> lock(tof_state_mutex);
                     latest_down_tof = frame;
@@ -231,6 +234,7 @@ int main(int argc, char** argv)
             msp_context.imu_buffer = &imu_buffer;
             msp_context.bag = bag.get();
             msp_context.control = &control_snapshot;
+            msp_context.telemetry = &pose_stream;
             msp = make_msp_link(msp_context);
         }
 

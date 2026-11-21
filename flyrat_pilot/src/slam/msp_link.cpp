@@ -2,6 +2,7 @@
 #include "slam/msp_link.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <mutex>
 #include <string>
@@ -10,6 +11,7 @@
 #include "control/control_thread.hpp"
 #include "core/clock_mapper.hpp"
 #include "core/imu_buffer.hpp"
+#include "slam/pose_stream.hpp"
 #include "flyrat/hardware/serial_transport.hpp"
 #include "sensor_bag.hpp"
 #include "slam/imu_converter.hpp"
@@ -54,6 +56,10 @@ std::unique_ptr<flyrat::MspInteract> make_msp_link(const MspLinkContext& context
             imu_buffer.push(converted);
             if (bag) {
                 bag->writeImu(converted);
+            }
+            if (context.telemetry) {
+                context.telemetry->publishImu(
+                    raw, std::llround(stamp_s * 1e9));
             }
         });
     // MspInteract copies a callback before it posts each event, so mutable

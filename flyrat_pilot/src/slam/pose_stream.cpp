@@ -8,11 +8,13 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <iostream>
 #include <mutex>
 #include <optional>
@@ -127,16 +129,36 @@ struct PoseStream::Impl {
         }
     }
 
-    void publish(const sensors::PosePayload& pose, std::int64_t device_time_ns)
+    void enqueue(std::vector<std::uint8_t> frame)
     {
-        std::vector<std::uint8_t> frame = sensors::encode_frame(
-            sensors::MessageType::kPose, ++sequence, device_time_ns,
-            sensors::encode_pose(pose));
         {
             std::lock_guard<std::mutex> lock(mutex);
-            latest = std::move(frame);
+            // A stalled host must never grow the queue without bound. Drop the
+            // oldest sample: for a live viewer, stale telemetry is worthless.
+            if (queue.size() >= kMaxQueued) {
+                queue.pop_front();
+            }
+            queue.push_back(std::move(frame));
         }
         cv.notify_one();
+    }
+
+    void publish(const sensors::PosePayload& pose, std::int64_t device_time_ns)
+    {
+        enqueue(sensors::encode_frame(sensors::MessageType::kPose, ++sequence,
+            device_time_ns, sensors::encode_pose(pose)));
+    }
+
+    void publishImu(const sensors::ImuPayload& imu, std::int64_t device_time_ns)
+    {
+        enqueue(sensors::encode_frame(sensors::MessageType::kImu, ++sequence,
+            device_time_ns, sensors::encode_imu(imu)));
+    }
+
+    void publishTof(const sensors::TofPayload& tof, std::int64_t device_time_ns)
+    {
+        enqueue(sensors::encode_frame(sensors::MessageType::kTof, ++sequence,
+            device_time_ns, sensors::encode_tof(tof)));
     }
 
     void writer_loop()
@@ -148,16 +170,16 @@ struct PoseStream::Impl {
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 cv.wait_for(lock, std::chrono::milliseconds(200), [this] {
-                    return !running || latest.has_value();
+                    return !running || !queue.empty();
                 });
                 if (!running) {
                     break;
                 }
-                if (!latest) {
+                if (queue.empty()) {
                     continue;
                 }
-                frame = std::move(*latest);
-                latest.reset();
+                frame = std::move(queue.front());
+                queue.pop_front();
                 fd = client_fd;
             }
             if (fd < 0) {
@@ -204,7 +226,7 @@ struct PoseStream::Impl {
                     ::close(client_fd);
                 }
                 client_fd = fd;
-                latest.reset();
+                queue.clear();
             }
             std::cerr << "pose stream: host connected\n";
         }
@@ -217,6 +239,7 @@ struct PoseStream::Impl {
             ::shutdown(client_fd, SHUT_RDWR);
             ::close(client_fd);
             client_fd = -1;
+            queue.clear();
             std::cerr << "pose stream: host disconnected\n";
         }
     }
@@ -230,9 +253,11 @@ struct PoseStream::Impl {
     std::thread accept_thread;
     std::thread writer_thread;
 
+    static constexpr std::size_t kMaxQueued = 512;
+
     std::mutex mutex;
     std::condition_variable cv;
-    std::optional<std::vector<std::uint8_t>> latest;
+    std::deque<std::vector<std::uint8_t>> queue;
 };
 
 PoseStream::PoseStream(PoseStreamConfig config)
@@ -255,6 +280,38 @@ void PoseStream::stop()
 void PoseStream::publish(const sensors::PosePayload& pose, std::int64_t device_time_ns)
 {
     impl_->publish(pose, device_time_ns);
+}
+
+void PoseStream::publishImu(
+    const sensors::ImuPayload& imu, std::int64_t device_time_ns)
+{
+    impl_->publishImu(imu, device_time_ns);
+}
+
+void PoseStream::publishTof(
+    const sensors::TofPayload& tof, std::int64_t device_time_ns)
+{
+    impl_->publishTof(tof, device_time_ns);
+}
+
+sensors::TofPayload encodeTofPayload(const flyrat::hardware::TofFrame& frame)
+{
+    sensors::TofPayload payload;
+    payload.sensor_id = static_cast<std::uint8_t>(frame.sensor);
+    payload.resolution = static_cast<std::uint8_t>(frame.resolution);
+    payload.temperature_c = static_cast<std::int8_t>(frame.silicon_temp_degc);
+    const int resolution = frame.resolution > 0 ? frame.resolution : 4;
+    const int count = std::min(resolution * resolution,
+        static_cast<int>(payload.zones.size()));
+    for (int i = 0; i < count; ++i) {
+        payload.zones[static_cast<std::size_t>(i)].distance_mm
+            = frame.zones[static_cast<std::size_t>(i)].distance_mm;
+        payload.zones[static_cast<std::size_t>(i)].target_status
+            = frame.zones[static_cast<std::size_t>(i)].target_status;
+        payload.zones[static_cast<std::size_t>(i)].nb_target
+            = frame.zones[static_cast<std::size_t>(i)].nb_target;
+    }
+    return payload;
 }
 
 } // namespace flyrat::pilot

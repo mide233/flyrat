@@ -14,6 +14,7 @@ class BagWriter;
 class ClockMapper;
 class ControlSnapshot;
 class ImuBuffer;
+class PoseStream;
 struct ImuIntrinsicsConfig;
 struct Options;
 
@@ -24,6 +25,8 @@ struct MspLinkContext {
     ImuBuffer* imu_buffer = nullptr;
     BagWriter* bag = nullptr;
     ControlSnapshot* control = nullptr;
+    // Optional pose/sensor telemetry link; null when monitoring is off.
+    PoseStream* telemetry = nullptr;
 };
 
 // The returned object is not started; the caller starts it once the capture
