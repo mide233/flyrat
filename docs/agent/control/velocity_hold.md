@@ -170,18 +170,45 @@ ay = clamp(Kp_h·ey + Ki_h·∫ey, ±a_max)
 
 ### 5.2 垂直速度环
 
+默认也是增量式（`--vertical-pid incremental`）：
+
 ```text
 vz_des = throttle_stick × 0.8
 
-throttle = hover_throttle
-         + Kp_z·(vz_des - vz_meas)
-         + Ki_z·∫(vz_des - vz_meas)
+t_cmd += Kp_z·(e − e_prev) + Ki_z·e·dt         // e = vz_des − vz_meas
+t_cmd  = clamp(t_cmd, throttle_min − hover, throttle_max − hover)
+throttle = clamp(hover_throttle + t_cmd, throttle_min, throttle_max)
 ```
 
+位置式（`--vertical-pid positional`）保留用于 A/B：
+
+```text
+throttle = clamp(hover_throttle + Kp_z·e + Ki_z·∫e, throttle_min, throttle_max)
+```
+
+参数：`Kp_z = 0.25`、`Ki_z = 0.06 /s`、`hover_throttle` 由 `--hover-throttle`
+给出（0.535）、输出限幅 `[0.1, 0.9]`。
+
+**为什么保留 `hover_throttle` 前馈**：增量式累积的是一个"油门偏置"而不是绝对
+油门。若从 0 开始积，进入接管的瞬间会掉高度。`hover_throttle` 作为基准，
+`t_cmd` 从 0 起，等价于"以标定悬停油门为起点学习所需的修正量"。
+
+**为什么必须冻结**：ToF 无效时垂直速度只能来自 VIO，可能缓慢漂移。此时
+`t_cmd` 停止积分（只保留比例对误差变化的响应），避免对着一个漂移的观测值
+把油门一路积到限幅。ToF 恢复后继续积分。
+
+**2026-11-22 的动机**：该架次 56 s 接管里，飞行员几乎全程要求 0 爬升率，
+但飞机从 2.25 m 沉到 0.31 m，稳定在 −0.10…−0.15 m/s，同时油门从 0.52
+一路加到 0.57 仍压不住。用 `throttle`–`vz` 两点线性外推得到 vz=0 时的油门
+为 **0.535**，与配置完全一致 —— 说明静态标定没错，缺的是积分：纯 P 只能以
+"允许固定下沉速度"来换取那点额外油门，稳态误差 = 偏置 / (Kp·plant)。
+实测 plant = −3.96 m/s per 1.0 throttle，`Kp_z·plant ≈ 0.99`，所以比例环
+本身是合适的，加上 `Ki_z` 后稳态误差会被消掉。
+
+其他：
 - 中位 1500 = 0 爬升率；上限 ±0.8 m/s。
-- ToF 高度 <0.2 m 时，若 `vz_des < 0`，强制置 0；ToF 无效时该保护不可用。
+- ToF 高度 < `min_height` 时，若 `vz_des < 0`，强制置 0；ToF 无效时该保护不可用。
 - `hover_throttle` 首飞前系留手动悬停 10–20 s 标定。
-- 初始 `Kp_z=0.5`、`Ki_z=0.2`，限幅 `[0.15, 0.85]`。
 
 ### 5.3 偏航与 AUX
 

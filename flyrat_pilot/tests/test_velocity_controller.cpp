@@ -92,6 +92,86 @@ VelocityControllerOutput enterVelocity(Rig& rig)
     return rig.run(0.9);
 }
 
+void testIncrementalVerticalRemovesHoverThrottleBias()
+{
+    // 2026-11-22 flight: the aircraft sank 2.25 m -> 0.31 m over 40 s while the
+    // pilot asked for zero climb rate. Throttle-to-climb gain measured on that
+    // flight is about 3.96 m/s per unit throttle, and the battery sag acted
+    // like a hover throttle 0.04 too high. A pure P loop settles at
+    // bias/(kp*plant) = 0.16 m/s; the incremental law must drive it to zero.
+    const double plant_gain = 3.96;
+    const double hover_true = 0.575; // config says 0.535: 0.04 of sag
+    const double tau = 0.5;
+
+    VelocityControllerConfig config = configFor(ControlStage::kFull);
+    config.vertical_incremental = true;
+    config.ki_vertical = 0.06;
+    Rig rig(config);
+    enterVelocity(rig);
+
+    double vz = 0.0;
+    const int steps = static_cast<int>(40.0 / rig.input.dt_s);
+    for (int i = 0; i < steps; ++i) {
+        rig.input.tof_valid = true;
+        rig.input.vertical_valid = true;
+        rig.input.corrected_vz = vz;
+        rig.input.velocity_world.z() = vz;
+        rig.input.raw_rc[2] = 1500;
+        const auto out = rig.step();
+        const double vz_eq = plant_gain * (out.throttle - hover_true);
+        vz += (vz_eq - vz) * rig.input.dt_s / tau;
+    }
+    check(std::fabs(vz) < 0.02,
+        "incremental vertical law removes a hover throttle bias");
+}
+
+void testPositionalVerticalKeepsSteadySink()
+{
+    const double plant_gain = 3.96;
+    const double hover_true = 0.575;
+    const double tau = 0.5;
+
+    VelocityControllerConfig config = configFor(ControlStage::kFull);
+    config.vertical_incremental = false;
+    config.ki_vertical = 0.0;
+    Rig rig(config);
+    enterVelocity(rig);
+
+    double vz = 0.0;
+    const int steps = static_cast<int>(40.0 / rig.input.dt_s);
+    for (int i = 0; i < steps; ++i) {
+        rig.input.tof_valid = true;
+        rig.input.vertical_valid = true;
+        rig.input.corrected_vz = vz;
+        rig.input.velocity_world.z() = vz;
+        rig.input.raw_rc[2] = 1500;
+        const auto out = rig.step();
+        const double vz_eq = plant_gain * (out.throttle - hover_true);
+        vz += (vz_eq - vz) * rig.input.dt_s / tau;
+    }
+    check(vz < -0.05,
+        "positional vertical law keeps the steady sink it cannot integrate out");
+}
+
+void testVerticalIntegratorFreezesWithoutToF()
+{
+    // Without an absolute height reference the climb rate comes from VIO only,
+    // so a steady error must not keep winding the throttle.
+    VelocityControllerConfig config = configFor(ControlStage::kFull);
+    config.vertical_incremental = true;
+    config.ki_vertical = 0.06;
+    Rig rig(config);
+    enterVelocity(rig);
+
+    rig.input.tof_valid = false;
+    rig.input.velocity_world.z() = -0.3;
+    auto out = rig.run(10.0);
+    const double bounded = 0.5 + config.kp_vertical * 0.3 + 0.02;
+    check(out.throttle > 0.5, "no ToF still damps a descent");
+    check(out.throttle < bounded,
+        "no ToF freezes the vertical integrator instead of winding it up");
+}
+
 void testManualAndDisarmed()
 {
     {
@@ -642,6 +722,9 @@ void testRampBlendsFromRaw()
 
 int main()
 {
+    testIncrementalVerticalRemovesHoverThrottleBias();
+    testPositionalVerticalKeepsSteadySink();
+    testVerticalIntegratorFreezesWithoutToF();
     testManualAndDisarmed();
     testEntrySequence();
     testFullEntryRequiresThrottleAtOrAboveCenter();

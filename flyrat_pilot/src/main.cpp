@@ -322,6 +322,9 @@ int main(int argc, char** argv)
             control_config.ki_horizontal = options.control_ki_horizontal;
             control_config.horizontal_incremental =
                 options.control_incremental_pid;
+            control_config.ki_vertical = options.control_ki_vertical;
+            control_config.vertical_incremental =
+                options.control_vertical_incremental;
             control_config.invert_pitch = options.control_pitch_sign < 0.0;
             control_config.invert_roll = options.control_roll_sign < 0.0;
             control_config.ignore_armed = options.control_ignore_armed;

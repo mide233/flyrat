@@ -134,6 +134,44 @@ void VelocityController::resetHorizontalIntegrators()
 void VelocityController::resetVerticalIntegrator()
 {
     iz_ = 0.0;
+    t_cmd_z_ = 0.0;
+    e_prev_z_ = 0.0;
+}
+
+double VelocityController::verticalThrottle(double ez, bool integrate,
+    bool frozen, double dt)
+{
+    const double low = config_.throttle_min - config_.hover_throttle;
+    const double high = config_.throttle_max - config_.hover_throttle;
+    if (config_.vertical_incremental) {
+        if (integrate && dt > 0.0) {
+            // `frozen` disables only the integral accumulation: without an
+            // absolute vertical reference a steady error must not keep winding
+            // the throttle, but the proportional response to a *change* in the
+            // error still applies.
+            t_cmd_z_ += config_.kp_vertical * (ez - e_prev_z_);
+            if (!frozen) {
+                t_cmd_z_ += config_.ki_vertical * ez * dt;
+            }
+            t_cmd_z_ = clampValue(t_cmd_z_, low, high);
+        } else {
+            // Wait/ramp: follow the proportional law so the engage transient is
+            // continuous with the first integrating cycle.
+            t_cmd_z_ = clampValue(config_.kp_vertical * ez, low, high);
+        }
+        e_prev_z_ = ez;
+        return clampValue(config_.hover_throttle + t_cmd_z_,
+            config_.throttle_min, config_.throttle_max);
+    }
+
+    if (integrate && !frozen && dt > 0.0 && config_.ki_vertical > 0.0) {
+        iz_ += ez * dt;
+        iz_ = clampValue(iz_, -config_.vertical_integral_limit,
+            config_.vertical_integral_limit);
+    }
+    return clampValue(config_.hover_throttle + config_.kp_vertical * ez
+            + config_.ki_vertical * iz_,
+        config_.throttle_min, config_.throttle_max);
 }
 
 std::array<std::uint16_t, 16> VelocityController::passthroughAux(
@@ -338,15 +376,7 @@ VelocityController::Command VelocityController::normalCommand(
             if (input.vio_valid) {
                 command.vz_measured = input.velocity_world.z();
                 const double ez = command.vz_desired - command.vz_measured;
-                if (integrate && dt > 0.0 && config_.ki_vertical > 0.0) {
-                    iz_ += ez * dt;
-                    iz_ = clampValue(iz_, -config_.vertical_integral_limit,
-                        config_.vertical_integral_limit);
-                }
-                command.throttle = config_.hover_throttle
-                    + config_.kp_vertical * ez + config_.ki_vertical * iz_;
-                command.throttle = clampValue(command.throttle,
-                    config_.throttle_min, config_.throttle_max);
+                command.throttle = verticalThrottle(ez, integrate, true, dt);
             } else {
                 command.vz_measured = 0.0;
                 command.throttle = config_.hover_throttle;
@@ -362,15 +392,7 @@ VelocityController::Command VelocityController::normalCommand(
                 -config_.max_climb_mps, config_.max_climb_mps);
             command.vz_measured = input.vertical_valid ? input.corrected_vz : tof_vz_;
             const double ez = command.vz_desired - command.vz_measured;
-            if (integrate && dt > 0.0 && config_.ki_vertical > 0.0) {
-                iz_ += ez * dt;
-                iz_ = clampValue(iz_, -config_.vertical_integral_limit,
-                    config_.vertical_integral_limit);
-            }
-            command.throttle = config_.hover_throttle + config_.kp_vertical * ez
-                + config_.ki_vertical * iz_;
-            command.throttle = clampValue(command.throttle, config_.throttle_min,
-                config_.throttle_max);
+            command.throttle = verticalThrottle(ez, integrate, false, dt);
             command.tof_valid = true;
             command.hold_height = true;
         }
@@ -386,15 +408,9 @@ VelocityController::Command VelocityController::normalCommand(
             command.vz_measured = input.velocity_world.z();
         }
         const double ez = command.vz_desired - command.vz_measured;
-        if (integrate && dt > 0.0 && config_.ki_vertical > 0.0) {
-            iz_ += ez * dt;
-            iz_ = clampValue(iz_, -config_.vertical_integral_limit,
-                config_.vertical_integral_limit);
-        }
-        command.throttle = config_.hover_throttle + config_.kp_vertical * ez
-            + config_.ki_vertical * iz_;
-        command.throttle = clampValue(command.throttle, config_.throttle_min,
-            config_.throttle_max);
+        // Freeze the vertical integrator without an absolute height reference,
+        // so a VIO-only climb rate cannot wind the throttle up or down.
+        command.throttle = verticalThrottle(ez, integrate, !input.tof_valid, dt);
         command.tof_valid = input.tof_valid;
         command.hold_height = false;
     }
@@ -435,15 +451,7 @@ VelocityController::Command VelocityController::holdCommand(
     command.vz_measured = tof_vz_;
     const double ez = command.vz_desired - command.vz_measured;
     const double dt = clampValue(input.dt_s, 0.0, 0.1);
-    if (integrate && dt > 0.0 && config_.ki_vertical > 0.0) {
-        iz_ += ez * dt;
-        iz_ = clampValue(iz_, -config_.vertical_integral_limit,
-            config_.vertical_integral_limit);
-    }
-    command.throttle = config_.hover_throttle + config_.kp_vertical * ez
-        + config_.ki_vertical * iz_;
-    command.throttle = clampValue(command.throttle, config_.throttle_min,
-        config_.throttle_max);
+    command.throttle = verticalThrottle(ez, integrate, false, dt);
     command.hold_height = true;
     return command;
 }

@@ -39,6 +39,8 @@ void printUsage(const char* program)
         << "  --pulse-tilt DEG       angle that maps to full stick (default 8)\n"
         << "  --ki-horizontal F      horizontal integral gain, 1/s (default 0.3)\n"
         << "  --horizontal-pid MODE  incremental or positional (default incremental)\n"
+        << "  --ki-vertical F        vertical integral gain, 1/s (default 0.06)\n"
+        << "  --vertical-pid MODE    incremental or positional (default incremental)\n"
         << "  --min-height M         minimum ToF height (default 0.2)\n"
         << "  --pitch-sign S         pitch output sign, +1 or -1 (default +1)\n"
         << "  --roll-sign S          roll output sign, +1 or -1 (default +1)\n"
@@ -144,6 +146,17 @@ Options parseOptions(int argc, char** argv)
                 options.control_incremental_pid = false;
             } else {
                 throw std::runtime_error("--horizontal-pid must be incremental or positional");
+            }
+        } else if (arg == "--ki-vertical") {
+            options.control_ki_vertical = std::stod(value("--ki-vertical"));
+        } else if (arg == "--vertical-pid") {
+            const std::string mode = value("--vertical-pid");
+            if (mode == "incremental") {
+                options.control_vertical_incremental = true;
+            } else if (mode == "positional") {
+                options.control_vertical_incremental = false;
+            } else {
+                throw std::runtime_error("--vertical-pid must be incremental or positional");
             }
         } else if (arg == "--min-height") {
             options.control_min_height = std::stod(value("--min-height"));
@@ -271,6 +284,9 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.control_pulse_tilt <= 0.0) {
         throw std::runtime_error("--pulse-tilt must be positive");
+    }
+    if (options.control_ki_vertical < 0.0) {
+        throw std::runtime_error("--ki-vertical must be non-negative");
     }
     if (options.control_ki_horizontal < 0.0) {
         throw std::runtime_error("--ki-horizontal must be non-negative");

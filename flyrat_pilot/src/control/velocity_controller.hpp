@@ -67,7 +67,14 @@ struct VelocityControllerConfig {
     // 0.3 removes a ~0.35 m/s^2 lateral bias in about 1 s once engaged.
     double ki_horizontal = 0.3;
     double kp_vertical = 0.25;
-    double ki_vertical = 0.0;
+    // Vertical law. `vertical_incremental` accumulates a throttle offset with
+    // the same velocity-form rule as the horizontal axes:
+    //   t_cmd += kp*(e - e_prev) + ki*e*dt
+    // which removes the steady-state sink (battery sag, slightly low hover
+    // throttle) without a separate integrator state. Set it false for the
+    // older positional law, where ki_vertical integrates into iz_.
+    bool vertical_incremental = true;
+    double ki_vertical = 0.06;
     double kp_height = 0.8;
     double height_vz_lpf_s = 0.12;
 
@@ -183,6 +190,10 @@ private:
     };
 
     Command normalCommand(const VelocityControllerInput& input, bool integrate);
+    // Shared vertical law: returns the throttle command for a climb-rate error.
+    // `frozen` keeps the accumulated offset without integrating (no absolute
+    // vertical reference available).
+    double verticalThrottle(double ez, bool integrate, bool frozen, double dt);
     Command holdCommand(const VelocityControllerInput& input, bool integrate);
     void enterHold(const VelocityControllerInput& input);
     void enterManual();
@@ -214,6 +225,11 @@ private:
     double a_cmd_y_ = 0.0;
     double e_prev_x_ = 0.0;
     double e_prev_y_ = 0.0;
+
+    // Incremental vertical state: throttle offset around hover_throttle and the
+    // last climb-rate error.
+    double t_cmd_z_ = 0.0;
+    double e_prev_z_ = 0.0;
 
     bool have_hold_height_ = false;
     double hold_height_m_ = 0.0;
