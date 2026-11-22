@@ -210,6 +210,32 @@ throttle = clamp(hover_throttle + Kp_z·e + Ki_z·∫e, throttle_min, throttle_m
 - ToF 高度 < `min_height` 时，若 `vz_des < 0`，强制置 0；ToF 无效时该保护不可用。
 - `hover_throttle` 首飞前系留手动悬停 10–20 s 标定。
 
+### 5.2.1 垂直观测链路与 2026-11-22 的掉高度
+
+油门环用的不是 VIO 原值，而是 `VerticalCorrector` 的输出：
+
+```text
+VIO vz ──► VerticalCorrector ──► corrected_vz ──► 增量油门 PID
+                 │
+                 └─ vz_out = vio_vz + kv·error + bias
+                    error = ToF 高度 − (VIO 高度 + h0)
+```
+
+`--vertical-kv`（`kz`=0.25 同理）把**高度残差**直接注入**速度**。该架次实测：
+常驻高度残差约 5 cm × kv 0.8 = **+0.04 m/s 的虚假爬升率**，而飞机实际正以
+−0.04 m/s 下沉 —— 两者抵消后 `corrected_vz` 只剩 −0.01 m/s，油门环看不到
+下沉，增量积分器几乎不积分，于是 20 s 内掉了 0.46 m（ToF 与 VIO 独立测量
+一致）。
+
+修正：`kv` 0.8 → **0.2**（虚假项缩到 1/4），`ki_vertical` 0.06 → **0.12**
+（学习时间常数 4 s → 2 s）。
+
+`bias_gain`（把常驻残差积分成速度偏置的状态）**保持关闭**。用同一架次数据
+离线回放：开启 0.15 后 `vz_out` 与 ToF 微分之间的 rms 误差从 0.136 涨到
+0.197 m/s、平均偏置 +0.139 m/s；加泄漏项只能回到不开启的水平。原因是这个
+corrector 没有传播模型（融合高度不是由融合速度积分而来），常驻残差会把
+bias 积到限幅。要用它，需要先把 vz→z 的预测补上。
+
 ### 5.3 偏航与 AUX
 
 - yaw 直通 raw，首版不限制偏航角速率。

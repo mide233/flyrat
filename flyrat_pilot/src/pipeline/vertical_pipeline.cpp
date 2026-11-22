@@ -11,18 +11,20 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 flyrat::estimation::VerticalCorrectorConfig makeCorrectorConfig(
-    double kz, double kv)
+    double kz, double kv, double bias_gain)
 {
     flyrat::estimation::VerticalCorrectorConfig config;
     config.kz = kz;
     config.kv = kv;
+    config.bias_gain = bias_gain;
     return config;
 }
 
 } // namespace
 
-VerticalPipeline::VerticalPipeline(double lever_arm_z, double kz, double kv)
-    : corrector_(makeCorrectorConfig(kz, kv))
+VerticalPipeline::VerticalPipeline(double lever_arm_z, double kz, double kv,
+    double bias_gain)
+    : corrector_(makeCorrectorConfig(kz, kv, bias_gain))
 {
     tof_config_.lever_arm_z = lever_arm_z;
 }

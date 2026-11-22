@@ -74,7 +74,7 @@ struct VelocityControllerConfig {
     // throttle) without a separate integrator state. Set it false for the
     // older positional law, where ki_vertical integrates into iz_.
     bool vertical_incremental = true;
-    double ki_vertical = 0.06;
+    double ki_vertical = 0.12;
     double kp_height = 0.8;
     double height_vz_lpf_s = 0.12;
 

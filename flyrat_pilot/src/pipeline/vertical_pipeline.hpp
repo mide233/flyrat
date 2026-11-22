@@ -32,7 +32,8 @@ struct VerticalSample {
 class VerticalPipeline {
 public:
     // `lever_arm_z` is the ToF sensor position in the body frame.
-    VerticalPipeline(double lever_arm_z, double kz, double kv);
+    VerticalPipeline(double lever_arm_z, double kz, double kv,
+        double bias_gain);
 
     // `vio_z` is the raw VIO height above the origin, `world_velocity` the raw
     // VIO velocity and `body_to_world` the VIO attitude used to project the ToF

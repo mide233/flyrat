@@ -11,9 +11,21 @@ namespace flyrat::estimation {
 
 struct VerticalCorrectorConfig {
     double kz = 0.25;
-    double kv = 0.8;
-    // Optional slow integral of the height error, in m/s per m. Zero disables
-    // the bias state.
+    // `kv` turns the height innovation into a velocity correction. It has to
+    // stay small: a standing height offset of a few centimetres times a large
+    // kv is a fabricated climb rate of the same size as the drift we are trying
+    // to control. On 2026-11-22 a 5 cm offset with kv 0.8 produced +0.04 m/s
+    // while the aircraft was really sinking at 0.04 m/s, which hid the sink
+    // from the throttle loop entirely.
+    double kv = 0.2;
+    // Slow integral of the height error, in m/s per m. Zero disables the
+    // state. It is deliberately OFF: this corrector has no propagation model
+    // (the fused height is never integrated from the fused velocity), so a
+    // standing height offset winds the bias instead of being absorbed.
+    // Replaying the 2026-11-22 flight with bias_gain 0.15 made the velocity
+    // error worse (rms 0.136 -> 0.197 m/s, mean offset +0.139 m/s), and a
+    // leaky variant only returned to the unbiased result. Enabling it needs
+    // the corrector to propagate vz into z first.
     double bias_gain = 0.0;
     double bias_limit_mps = 0.2;
     double error_lowpass_hz = 15.0;

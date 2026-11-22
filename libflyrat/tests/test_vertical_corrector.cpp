@@ -79,5 +79,23 @@ int main()
     check(near(out.z, 0.0, 0.005), "stationary z bias removed");
 
     std::cout << "vertical corrector tests passed\n";
-    return 0;
+    
+    // Shipped defaults: the velocity correction gain is small (a standing
+    // height offset times a large gain fabricates a climb rate) and the bias
+    // state stays off because this corrector has no propagation model.
+    {
+        const flyrat::estimation::VerticalCorrectorConfig defaults;
+        check(near(defaults.kv, 0.2, 1e-9), "default kv is small");
+        check(near(defaults.bias_gain, 0.0, 1e-9), "bias state is off by default");
+
+        flyrat::estimation::VerticalCorrectorConfig cfg = defaults;
+        cfg.init_samples = 1;
+        flyrat::estimation::VerticalCorrector c(cfg);
+        auto o = c.update(input(0.0, 1.0, 0.0, true, 1.02, 0.0));
+        o = c.update(input(0.05, 1.0, -0.04, true, 1.02, 0.05));
+        check(std::fabs(o.vz) < 0.1,
+            "a 2 cm height offset cannot fabricate a large climb rate");
+    }
+
+return 0;
 }

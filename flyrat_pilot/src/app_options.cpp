@@ -26,7 +26,8 @@ void printUsage(const char* program)
         << "  --tof-lever-z M        ToF sensor z in body frame, down negative\n"
         << "  --tof-delay-ms MS      ToF timestamp delay (default 0)\n"
         << "  --vertical-kz K        height error to z gain (default 0.25)\n"
-        << "  --vertical-kv K        height error to vz gain (default 0.8)\n"
+        << "  --vertical-kv K        height error to vz gain (default 0.2)\n"
+        << "  --vertical-bias-gain G height error to vz bias, 1/s (default 0)\n"
         << "  --velocity-log PATH    write per-frame velocity CSV\n"
         << "  --control              enable VIO/ToF velocity hold (default off)\n"
         << "  --control-dry-run      compute control but do not send MSP RC\n"
@@ -39,7 +40,7 @@ void printUsage(const char* program)
         << "  --pulse-tilt DEG       angle that maps to full stick (default 8)\n"
         << "  --ki-horizontal F      horizontal integral gain, 1/s (default 0.3)\n"
         << "  --horizontal-pid MODE  incremental or positional (default incremental)\n"
-        << "  --ki-vertical F        vertical integral gain, 1/s (default 0.06)\n"
+        << "  --ki-vertical F        vertical integral gain, 1/s (default 0.12)\n"
         << "  --vertical-pid MODE    incremental or positional (default incremental)\n"
         << "  --min-height M         minimum ToF height (default 0.2)\n"
         << "  --pitch-sign S         pitch output sign, +1 or -1 (default +1)\n"
@@ -116,6 +117,8 @@ Options parseOptions(int argc, char** argv)
             options.vertical_kz = std::stod(value("--vertical-kz"));
         } else if (arg == "--vertical-kv") {
             options.vertical_kv = std::stod(value("--vertical-kv"));
+        } else if (arg == "--vertical-bias-gain") {
+            options.vertical_bias_gain = std::stod(value("--vertical-bias-gain"));
         } else if (arg == "--velocity-log") {
             options.velocity_log = value("--velocity-log");
         } else if (arg == "--control") {
@@ -263,7 +266,8 @@ Options parseOptions(int argc, char** argv)
     if (options.tof_delay_ms < 0.0) {
         throw std::runtime_error("ToF delay must be non-negative");
     }
-    if (options.vertical_kz < 0.0 || options.vertical_kv < 0.0) {
+    if (options.vertical_kz < 0.0 || options.vertical_kv < 0.0
+        || options.vertical_bias_gain < 0.0) {
         throw std::runtime_error("vertical gains must be non-negative");
     }
     if (options.control_stage != "alt" && options.control_stage != "forward" &&

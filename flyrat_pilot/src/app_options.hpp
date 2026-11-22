@@ -26,7 +26,8 @@ struct Options {
     double tof_lever_z = 0.0;
     double tof_delay_ms = 0.0;
     double vertical_kz = 0.25;
-    double vertical_kv = 0.8;
+    double vertical_kv = 0.2;
+    double vertical_bias_gain = 0.0;
     std::string camera_device = "/dev/video10";
     int width = 1280;
     int height = 480;
@@ -72,7 +73,7 @@ struct Options {
     double control_min_height = 0.2;
     double control_ki_horizontal = 0.3;
     bool control_incremental_pid = true;
-    double control_ki_vertical = 0.06;
+    double control_ki_vertical = 0.12;
     bool control_vertical_incremental = true;
     double control_pitch_sign = 1.0;
     double control_roll_sign = 1.0;
