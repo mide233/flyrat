@@ -281,6 +281,35 @@ void testHeadingFrameRotation()
     check(out.ax < 0.0, "positive measured forward speed produces a braking command");
 }
 
+void testLateralSignMatchesRollDirection()
+{
+    // Heading frame +y must point to the aircraft's right, because a Betaflight
+    // positive roll command rolls right. A leftward drift (world +y at yaw 0)
+    // must produce a right (positive) roll command; the inverted convention
+    // closed the loop with positive feedback in the 2026-11-22 flight.
+    VelocityControllerConfig config = configFor(ControlStage::kFull);
+    Rig rig(config);
+    rig.input.yaw_rad = 0.0;
+    enterVelocity(rig);
+
+    rig.input.velocity_world = Eigen::Vector3d(0.0, 1.0, 0.0); // drifting left
+    auto out = rig.step();
+    check(out.vy_heading < 0.0,
+        "leftward world velocity is negative in the heading frame");
+    check(out.ay > 0.0, "leftward drift asks for rightward acceleration");
+    check(out.roll_deg > 0.0, "leftward drift asks for a right roll");
+
+    // A right stick must ask for rightward motion, matching the same convention.
+    rig.input.velocity_world = Eigen::Vector3d(0.0, 0.0, 0.0);
+    rig.input.raw_rc[0] = 2000;
+    out = rig.step();
+    check(out.vy_desired > 0.0, "roll stick right asks for rightward speed");
+    rig.input.raw_rc[0] = 1000;
+    rig.input.velocity_world = Eigen::Vector3d(0.0, 0.0, 0.0);
+    out = rig.step();
+    check(out.vy_desired < 0.0, "roll stick left asks for leftward speed");
+}
+
 void testForwardStage()
 {
     Rig rig(configFor(ControlStage::kForward));
@@ -368,23 +397,25 @@ void testIncrementalNullsConstantBias()
     Rig rig(config);
     enterVelocity(rig);
 
-    const double bias = 0.35;
-    double vx = 0.0;
-    double vy = 0.0;
+    // Work in physical units: `right` is positive, which is also the heading
+    // frame's +y. At yaw 0 the world +y axis points left, so a rightward
+    // velocity is stored as a negative world y.
+    const double bias = 0.35;   // constant rightward disturbance, m/s2
+    double vf = 0.0;
+    double right = 0.0;
     double peak = 0.0;
     const int steps = static_cast<int>(40.0 / rig.input.dt_s);
     for (int i = 0; i < steps; ++i) {
-        rig.input.velocity_world.x() = vx;
-        rig.input.velocity_world.y() = vy;
+        rig.input.velocity_world = Eigen::Vector3d(vf, -right, 0.0);
         const auto out = rig.step();
-        vx += out.ax * rig.input.dt_s;
-        vy += (out.ay + bias) * rig.input.dt_s;
-        if (std::fabs(vy) > peak) {
-            peak = std::fabs(vy);
+        vf += out.ax * rig.input.dt_s;
+        right += (out.ay + bias) * rig.input.dt_s;
+        if (std::fabs(right) > peak) {
+            peak = std::fabs(right);
         }
     }
 
-    check(std::fabs(vy) < 0.08,
+    check(std::fabs(right) < 0.08,
         "incremental law removes a constant lateral bias");
     check(peak < 0.35,
         "bias transient stays below the old proportional steady-state error");
@@ -623,6 +654,7 @@ int main()
     testFullEntryGateCanBeDisabled();
     testAltEntryIgnoresThrottle();
     testHeadingFrameRotation();
+    testLateralSignMatchesRollDirection();
     testForwardStage();
     testIncrementalSaturatesOnLargeErrors();
     testIncrementalAddsIntegralAuthority();

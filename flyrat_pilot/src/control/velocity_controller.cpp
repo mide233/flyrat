@@ -217,7 +217,11 @@ VelocityController::Command VelocityController::normalCommand(
     const double c = std::cos(input.yaw_rad);
     const double s = std::sin(input.yaw_rad);
     command.vx_heading = c * input.velocity_world.x() + s * input.velocity_world.y();
-    command.vy_heading = -s * input.velocity_world.x() + c * input.velocity_world.y();
+    // +y of the heading frame points to the aircraft's RIGHT, matching the
+    // sign of a Betaflight roll command. With the opposite convention the
+    // lateral loop closed with positive feedback and drove the drift instead
+    // of correcting it.
+    command.vy_heading = s * input.velocity_world.x() - c * input.velocity_world.y();
 
     switch (config_.stage) {
     case ControlStage::kAlt:
@@ -410,7 +414,7 @@ VelocityController::Command VelocityController::holdCommand(
     const double c = std::cos(input.yaw_rad);
     const double s = std::sin(input.yaw_rad);
     command.vx_heading = c * input.velocity_world.x() + s * input.velocity_world.y();
-    command.vy_heading = -s * input.velocity_world.x() + c * input.velocity_world.y();
+    command.vy_heading = s * input.velocity_world.x() - c * input.velocity_world.y();
 
     if (!input.tof_valid) {
         command.throttle = config_.hover_throttle;
