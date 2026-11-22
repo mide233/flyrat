@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MIT
 //
+// DEPRECATED for the pilot: superseded by VerticalKalmanFilter, which
+// propagates velocity into height and therefore cannot fabricate a climb rate
+// from a standing height offset. This class is kept only because the ROS
+// odometry node still uses it for the pre-flight ToF correction; do not extend
+// it and do not route new control paths through it.
+//
 // Vertical height/velocity corrector layered on top of the VIO velocity. The
 // horizontal state is left untouched; the down-facing ToF provides the only
 // absolute height reference.

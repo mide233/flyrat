@@ -210,7 +210,42 @@ throttle = clamp(hover_throttle + Kp_z·e + Ki_z·∫e, throttle_min, throttle_m
 - ToF 高度 < `min_height` 时，若 `vz_des < 0`，强制置 0；ToF 无效时该保护不可用。
 - `hover_throttle` 首飞前系留手动悬停 10–20 s 标定。
 
-### 5.2.1 垂直观测链路与 2026-11-22 的掉高度
+### 5.2.1 垂直观测链路（一维卡尔曼）与 2026-11-22 的掉高度
+
+垂直速度由 `VerticalKalmanFilter`（`libflyrat/src/estimation/vertical_kalman.cpp`）
+给出，**不再使用 `VerticalCorrector`**（后者已标记 deprecated，只留给 ROS 节点）：
+
+```text
+状态 x = [h, v]ᵀ        h = 离地高度, v = 爬升率（向上为正）
+
+预测: h += v·dt
+      P  = F P Fᵀ + Q      Q 由 --vertical-accel-noise 给出
+量测: ToF 高度（--vertical-tof-sigma，默认 2 cm）
+      y = z_tof − h,  K = P Hᵀ / (H P Hᵀ + R)
+      x += K·y
+```
+
+要点：
+
+- **速度由"高度实际怎么变"定义**，不是由某个增益乘位置残差凑出来的；
+- 不消费 VIO 垂直速度 —— 实测它把下沉低估了 40%，接进来只能引入偏置；
+- 卡方门限拒野值，连续被拒 1 s 后重锚定；
+- ToF 丢失 0.2 s 内保持 valid、2 s 后置 invalid，控制器此时退回 VIO；
+- 输出高度仍映射回 VIO 坐标系（`z = h − h0 + z0`），姿态流/轨迹不受影响。
+
+离线验证（2026-11-22 架次，10 s 窗口积分位移 vs ToF 真值，单位 m）：
+
+| 窗口 | Δh | **KF** | 旧 `fused_vz` |
+|---|---:|---:|---:|
+| 233–243 | −0.276 | **−0.266** | +0.158 |
+| 243–253 | −0.101 | **−0.105** | −0.094 |
+| 253–263 | +0.036 | **+0.036** | −0.084 |
+| 263–273 | −0.178 | **−0.172** | −0.156 |
+| 273–283 | −0.142 | **−0.163** | −0.174 |
+
+误差从 0.43 m 降到 0.01–0.02 m。
+
+### 5.2.2 旧链路的失效过程（历史）
 
 油门环用的不是 VIO 原值，而是 `VerticalCorrector` 的输出：
 

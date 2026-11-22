@@ -185,7 +185,8 @@ endif()
 # pilot. This target has no OSQP/OpenCV dependency.
 add_library(flyrat_estimation
   src/estimation/tof_height.cpp
-  src/estimation/vertical_corrector.cpp)
+  src/estimation/vertical_corrector.cpp
+  src/estimation/vertical_kalman.cpp)
 add_library(flyrat::estimation ALIAS flyrat_estimation)
 target_include_directories(flyrat_estimation PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -347,6 +348,11 @@ if(FLYRAT_BUILD_TESTS)
   target_link_libraries(test_vertical_corrector PRIVATE flyrat_estimation)
   target_compile_options(test_vertical_corrector PRIVATE -Wall -Wextra)
   add_test(NAME test_vertical_corrector COMMAND test_vertical_corrector)
+
+  add_executable(test_vertical_kalman tests/test_vertical_kalman.cpp)
+  target_link_libraries(test_vertical_kalman PRIVATE flyrat_estimation)
+  target_compile_options(test_vertical_kalman PRIVATE -Wall -Wextra)
+  add_test(NAME test_vertical_kalman COMMAND test_vertical_kalman)
 
   add_executable(test_odometry_api tests/test_odometry_api.cpp)
   target_link_libraries(test_odometry_api PRIVATE flyrat_odometry)

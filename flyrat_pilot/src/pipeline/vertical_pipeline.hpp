@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 //
 // Per-frame vertical state: turns the down-facing ToF frame into a height and
-// feeds it to the VerticalCorrector together with the VIO height/velocity.
+// feeds it to the 1-D vertical Kalman filter. The filter propagates velocity
+// into height, so the reported climb rate is defined by what the range actually
+// did; no VIO vertical velocity is consumed.
 #pragma once
 
 #include <iosfwd>
 #include <optional>
 
 #include "flyrat/estimation/tof_height.hpp"
-#include "flyrat/estimation/vertical_corrector.hpp"
+#include "flyrat/estimation/vertical_kalman.hpp"
 #include "flyrat/hardware/tof.hpp"
 
 namespace flyrat::pilot {
@@ -32,8 +34,8 @@ struct VerticalSample {
 class VerticalPipeline {
 public:
     // `lever_arm_z` is the ToF sensor position in the body frame.
-    VerticalPipeline(double lever_arm_z, double kz, double kv,
-        double bias_gain);
+    VerticalPipeline(double lever_arm_z,
+        const flyrat::estimation::VerticalKalmanConfig& config);
 
     // `vio_z` is the raw VIO height above the origin, `world_velocity` the raw
     // VIO velocity and `body_to_world` the VIO attitude used to project the ToF
@@ -53,7 +55,9 @@ public:
 
 private:
     flyrat::estimation::TofHeightConfig tof_config_;
-    flyrat::estimation::VerticalCorrector corrector_;
+    flyrat::estimation::VerticalKalmanFilter filter_;
+    bool have_tof_stamp_ = false;
+    double last_tof_stamp_s_ = 0.0;
 };
 
 // The CSV is the offline record used to tune the corrector and to compare the

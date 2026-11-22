@@ -25,9 +25,8 @@ struct Options {
     int tof_hz = 60;
     double tof_lever_z = 0.0;
     double tof_delay_ms = 0.0;
-    double vertical_kz = 0.25;
-    double vertical_kv = 0.2;
-    double vertical_bias_gain = 0.0;
+    double vertical_accel_noise = 1.5;
+    double vertical_tof_sigma = 0.02;
     std::string camera_device = "/dev/video10";
     int width = 1280;
     int height = 480;

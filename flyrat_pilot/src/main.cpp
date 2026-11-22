@@ -194,9 +194,11 @@ int main(int argc, char** argv)
         std::optional<flyrat::hardware::TofFrame> latest_down_tof;
         double latest_down_tof_stamp_s = 0.0;
 
-        VerticalPipeline vertical_pipeline(options.tof_lever_z,
-            options.vertical_kz, options.vertical_kv,
-            options.vertical_bias_gain);
+        flyrat::estimation::VerticalKalmanConfig vertical_filter_config;
+        vertical_filter_config.accel_noise = options.vertical_accel_noise;
+        vertical_filter_config.measurement_sigma_m = options.vertical_tof_sigma;
+        VerticalPipeline vertical_pipeline(
+            options.tof_lever_z, vertical_filter_config);
         ControlSnapshot control_snapshot;
         control_snapshot.state.raw_rc.fill(1500);
         std::ofstream velocity_log;

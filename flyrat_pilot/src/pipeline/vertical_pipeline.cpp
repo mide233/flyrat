@@ -10,21 +10,11 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-flyrat::estimation::VerticalCorrectorConfig makeCorrectorConfig(
-    double kz, double kv, double bias_gain)
-{
-    flyrat::estimation::VerticalCorrectorConfig config;
-    config.kz = kz;
-    config.kv = kv;
-    config.bias_gain = bias_gain;
-    return config;
-}
-
 } // namespace
 
-VerticalPipeline::VerticalPipeline(double lever_arm_z, double kz, double kv,
-    double bias_gain)
-    : corrector_(makeCorrectorConfig(kz, kv, bias_gain))
+VerticalPipeline::VerticalPipeline(double lever_arm_z,
+    const flyrat::estimation::VerticalKalmanConfig& config)
+    : filter_(config)
 {
     tof_config_.lever_arm_z = lever_arm_z;
 }
@@ -48,14 +38,24 @@ VerticalSample VerticalPipeline::update(double stamp_s, double vio_z,
         Clock::now() - tof_start)
                         .count();
 
-    flyrat::estimation::VerticalInput vertical_input;
+    (void)world_velocity; // the vertical filter is driven by the range alone
+
+    flyrat::estimation::VerticalKalmanInput vertical_input;
     vertical_input.stamp_s = stamp_s;
-    vertical_input.z = vio_z;
-    vertical_input.vz = world_velocity.z();
+    vertical_input.vio_z = vio_z;
     vertical_input.vio_valid = vio_valid;
     vertical_input.tof = height;
+    // The same range frame is passed again on cycles that had no new sample;
+    // only the first sighting updates the filter.
+    if (tof_frame) {
+        if (!have_tof_stamp_ || tof_stamp_s > last_tof_stamp_s_) {
+            vertical_input.new_measurement = true;
+            have_tof_stamp_ = true;
+            last_tof_stamp_s_ = tof_stamp_s;
+        }
+    }
     const auto vertical_start = Clock::now();
-    const auto vertical_output = corrector_.update(vertical_input);
+    const auto vertical_output = filter_.update(vertical_input);
     sample.vertical_ms = std::chrono::duration<double, std::milli>(
         Clock::now() - vertical_start)
                              .count();
@@ -64,7 +64,7 @@ VerticalSample VerticalPipeline::update(double stamp_s, double vio_z,
     sample.vz = vertical_output.vz;
     sample.vertical_valid = vertical_output.vertical_valid;
     sample.degraded = vertical_output.degraded;
-    sample.error_m = vertical_output.error_m;
+    sample.error_m = vertical_output.innovation_m;
     sample.tof_age_s = vertical_output.tof_age_s;
     sample.tof_valid = height.valid;
     return sample;
@@ -72,7 +72,9 @@ VerticalSample VerticalPipeline::update(double stamp_s, double vio_z,
 
 void VerticalPipeline::reset()
 {
-    corrector_.reset();
+    filter_.reset();
+    have_tof_stamp_ = false;
+    last_tof_stamp_s_ = 0.0;
 }
 
 void writeVerticalCsvHeader(std::ostream& out)
