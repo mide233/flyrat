@@ -67,7 +67,11 @@ struct Options {
     double control_max_speed = 1.0;
     double control_max_climb = 0.8;
     double control_max_tilt = 20.0;
+    double control_max_accel = 2.0;
+    double control_pulse_tilt = 8.0;
     double control_min_height = 0.2;
+    double control_ki_horizontal = 0.3;
+    bool control_incremental_pid = true;
     double control_pitch_sign = 1.0;
     double control_roll_sign = 1.0;
     std::string control_log;

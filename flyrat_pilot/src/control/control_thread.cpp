@@ -174,7 +174,9 @@ void run_control_thread(const ControlThreadContext& ctx)
                         << output.roll_deg << ',' << output.throttle
                         << ',' << output.yaw_pulse << ','
                         << (tof_valid ? 1 : 0) << ',' << tof_height
-                        << ',' << output.hold_height << '\n';
+                        << ',' << output.hold_height << ','
+                        << output.channels[0] << ','
+                        << output.channels[1] << '\n';
             if (++log_counter % 10 == 0) {
                 (*ctx.control_log).flush();
             }

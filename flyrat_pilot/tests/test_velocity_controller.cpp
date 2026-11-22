@@ -128,22 +128,84 @@ void testEntrySequence()
     check(out.send_rc, "velocity sends RC");
 }
 
-void testFullEntryRequiresCenteredThrottle()
+void testFullEntryRequiresThrottleAtOrAboveCenter()
 {
     Rig rig(configFor(ControlStage::kFull));
     rig.input.raw_rc[2] = 1000;
 
-    auto out = rig.run(1.2);
+    auto out = rig.run(4.0);
     check(out.mode == ControlMode::kWait,
-        "full entry waits for a centered throttle stick");
+        "full entry never accepts a throttle that was never at or above center");
     check(!out.send_rc,
         "full entry does not override RC with a low throttle stick");
 
     rig.input.raw_rc[2] = 1500;
-    out = rig.run(0.5);
+    out = rig.step();
     check(out.mode == ControlMode::kRamp,
-        "full entry starts after the throttle returns to center");
-    check(out.send_rc, "full ramp sends RC after throttle centers");
+        "full entry starts as soon as the stick has been at center");
+    check(out.send_rc, "full ramp sends RC after the throttle permit latches");
+}
+
+void testFullEntryAcceptsThrottleAboveCenter()
+{
+    Rig rig(configFor(ControlStage::kFull));
+    rig.input.raw_rc[2] = 1600;
+
+    auto out = rig.run(0.6);
+    check(out.mode == ControlMode::kRamp,
+        "above-center throttle grants the permit");
+}
+
+void testThrottlePermitSurvivesDip()
+{
+    Rig rig(configFor(ControlStage::kFull));
+
+    // One cycle at center latches the permission.
+    auto out = rig.step();
+    check(out.mode == ControlMode::kWait, "permit test starts in wait");
+
+    // Dropping well below center afterwards must not revoke it.
+    rig.input.raw_rc[2] = 1300;
+    out = rig.run(0.6);
+    check(out.mode == ControlMode::kRamp,
+        "a dip below center does not revoke a latched permit");
+}
+
+void testThrottlePermitSurvivesEntryBounce()
+{
+    Rig rig(configFor(ControlStage::kFull));
+
+    auto out = rig.step();
+    check(out.mode == ControlMode::kWait, "bounce test starts in wait");
+
+    // A VIO dropout bounces WAIT back to MANUAL while AUX4 stays high, then the
+    // controller re-enters WAIT on its own. The permit must still be latched.
+    rig.input.vio_valid = false;
+    out = rig.run(0.5);
+    check(out.mode == ControlMode::kManual, "loss bounces the entry to manual");
+    rig.input.raw_rc[2] = 1200; // stick is now low
+    rig.input.vio_valid = true;
+    out = rig.run(0.6);
+    check(out.mode == ControlMode::kRamp,
+        "permit survives the manual bounce while the stick is low");
+}
+
+void testThrottlePermitClearsOnAuxLow()
+{
+    Rig rig(configFor(ControlStage::kFull));
+
+    auto out = rig.step();
+    check(out.mode == ControlMode::kWait, "clear test starts in wait");
+
+    rig.input.msp_active = false;
+    out = rig.run(0.2);
+    check(out.mode == ControlMode::kManual, "AUX4 low returns to manual");
+
+    rig.input.msp_active = true;
+    rig.input.raw_rc[2] = 1000;
+    out = rig.run(2.0);
+    check(out.mode == ControlMode::kWait,
+        "permit is forgotten once AUX4 was lowered");
 }
 
 void testFullEntryGateCanBeDisabled()
@@ -166,6 +228,39 @@ void testAltEntryIgnoresThrottle()
     auto out = rig.run(0.6);
     check(out.mode == ControlMode::kRamp,
         "alt entry does not require a centered throttle");
+}
+
+void testWaitToleratesSingleFrameVioDropout()
+{
+    Rig rig(configFor(ControlStage::kFull));
+
+    auto out = rig.step();
+    check(out.mode == ControlMode::kWait, "dropout test starts in wait");
+
+    // The VIO drops 1-3 frames a few times a second in flight. That must not
+    // bounce WAIT back to MANUAL any more; the tolerance is vio_timeout_s.
+    rig.input.vio_valid = false;
+    out = rig.run(0.1);
+    check(out.mode == ControlMode::kWait,
+        "a 0.1 s VIO dropout keeps the entry alive");
+    rig.input.vio_valid = true;
+
+    out = rig.run(0.6);
+    check(out.mode == ControlMode::kRamp,
+        "entry still completes after a short VIO dropout");
+}
+
+void testWaitAbortsOnSustainedVioLoss()
+{
+    Rig rig(configFor(ControlStage::kFull));
+
+    auto out = rig.run(0.3);
+    check(out.mode == ControlMode::kWait, "sustained loss test starts in wait");
+
+    rig.input.vio_valid = false;
+    out = rig.run(0.5);
+    check(out.mode == ControlMode::kManual,
+        "a 0.5 s VIO loss drops the entry back to manual");
 }
 
 void testHeadingFrameRotation()
@@ -201,64 +296,147 @@ void testForwardStage()
     check(out.pitch_deg > 0.0, "forward speed error produces forward tilt");
 }
 
-void testHorizontalIntegralIgnoresLargeErrors()
+void testIncrementalSaturatesOnLargeErrors()
 {
     VelocityControllerConfig config = configFor(ControlStage::kForward);
-    config.ki_horizontal = 0.3; // exercised explicitly; shipped default is 0
     Rig rig(config);
     enterVelocity(rig);
 
-    // Full stick, airframe stationary: the error stays at 1 m/s, far above the
-    // conditional-integration threshold. The proportional term alone must set
-    // the tilt, with no integral wind-up.
+    // Full stick with a stationary airframe holds a 1 m/s error. The
+    // incremental law keeps adding kp * de + ki * e * dt until the commanded
+    // acceleration hits its clamp, so the tilt saturates instead of an
+    // unbounded integral winding up.
     rig.input.raw_rc[1] = 2000;
     auto out = rig.run(5.0);
-    const double proportional_tilt
-        = std::atan2(0.8 * 1.0, 9.81) * 180.0 / M_PI;
-    approx(out.pitch_deg, proportional_tilt, 0.1,
-        "large velocity error is corrected by the proportional term only");
+    const double saturated_tilt
+        = std::atan2(config.max_accel_mps2, 9.81) * 180.0 / M_PI;
+    approx(out.pitch_deg, saturated_tilt, 0.05,
+        "incremental law saturates at the acceleration clamp");
 
-    // Release with the airframe still stationary: the error returns to zero and
-    // the airframe must level out instead of holding a wound-up tilt.
     rig.input.raw_rc[1] = 1500;
-    out = rig.run(3.0);
-    approx(out.pitch_deg, 0.0, 0.05, "no residual tilt after stick release");
+    out = rig.run(1.0);
+    check(std::fabs(out.pitch_deg) <= saturated_tilt + 1e-6,
+        "releasing the stick cannot push the command past the clamp");
 }
 
-void testHorizontalIntegralCorrectsSmallErrors()
+void testIncrementalAddsIntegralAuthority()
 {
     VelocityControllerConfig config = configFor(ControlStage::kForward);
-    config.ki_horizontal = 0.3; // exercised explicitly; shipped default is 0
     Rig rig(config);
     enterVelocity(rig);
 
-    // 0.2 m/s below the threshold: the integral must keep accumulating so it
-    // can remove a small steady-state drag error.
+    // 0.2 m/s command: the incremental law must add authority on top of the
+    // proportional term so a small steady-state drag can be removed.
     rig.input.raw_rc[1] = 1600; // 0.2 m/s forward command
     auto out = rig.run(2.0);
     const double proportional_tilt
         = std::atan2(0.8 * 0.2, 9.81) * 180.0 / M_PI;
     check(out.pitch_deg > proportional_tilt + 0.05,
-        "small velocity error accumulates integral authority");
+        "incremental law accumulates integral authority");
 }
 
-void testDefaultConfigHasNoIntegral()
+void testPositionalLawStillAvailable()
 {
     VelocityControllerConfig config = configFor(ControlStage::kForward);
-    check(config.ki_horizontal == 0.0 && config.ki_vertical == 0.0,
-        "default gains ship without integral action");
-
+    config.horizontal_incremental = false;
+    config.ki_horizontal = 0.0;
     Rig rig(config);
     enterVelocity(rig);
 
-    // A small command error would normally build integral authority; with the
-    // shipped gains the tilt must stay exactly proportional no matter how long
-    // the error persists.
+    // The older positional law is kept for A/B comparisons: at ki = 0 it is
+    // pure proportional control.
+    rig.input.raw_rc[1] = 2000;
+    auto out = rig.run(5.0);
+    const double proportional_tilt
+        = std::atan2(0.8 * 1.0, 9.81) * 180.0 / M_PI;
+    approx(out.pitch_deg, proportional_tilt, 0.1,
+        "positional law is proportional only at ki = 0");
+
+    rig.input.raw_rc[1] = 1500;
+    out = rig.run(3.0);
+    approx(out.pitch_deg, 0.0, 0.05,
+        "positional law levels out after stick release");
+}
+
+void testIncrementalNullsConstantBias()
+{
+    // The 2026-11-22 full-stage flight showed a constant lateral
+    // acceleration bias of ~0.35 m/s^2 (2 deg of tilt reference error). A
+    // proportional loop settles at bias / kp = 0.44 m/s of drift; the
+    // incremental law must drive the velocity back to zero instead.
+    VelocityControllerConfig config = configFor(ControlStage::kFull);
+    Rig rig(config);
+    enterVelocity(rig);
+
+    const double bias = 0.35;
+    double vx = 0.0;
+    double vy = 0.0;
+    double peak = 0.0;
+    const int steps = static_cast<int>(40.0 / rig.input.dt_s);
+    for (int i = 0; i < steps; ++i) {
+        rig.input.velocity_world.x() = vx;
+        rig.input.velocity_world.y() = vy;
+        const auto out = rig.step();
+        vx += out.ax * rig.input.dt_s;
+        vy += (out.ay + bias) * rig.input.dt_s;
+        if (std::fabs(vy) > peak) {
+            peak = std::fabs(vy);
+        }
+    }
+
+    check(std::fabs(vy) < 0.08,
+        "incremental law removes a constant lateral bias");
+    check(peak < 0.35,
+        "bias transient stays below the old proportional steady-state error");
+}
+
+void testPulseScaleDrivesFlightControllerAuthority()
+{
+    // The flight controller maps small stick deflections to almost no angle,
+    // so a 5 deg command sent as 5/20 of the stick range produced about 1 deg
+    // of bank in flight. `pulse_tilt_deg` decouples the stick scale from the
+    // angle limit: the same 5 deg command now uses most of the stick range.
+    VelocityControllerConfig config = configFor(ControlStage::kForward);
+    config.max_accel_mps2 = 1.0;
+    config.ki_horizontal = 0.0;
+    config.horizontal_incremental = false;
+    config.pulse_tilt_deg = 8.0;
+    Rig rig(config);
+    enterVelocity(rig);
+
+    rig.input.raw_rc[1] = 2000; // 1 m/s error -> atan2(0.8, 9.81) = 4.66 deg
+    auto out = rig.step();
+    const double angle_deg = std::atan2(config.kp_horizontal, 9.80665) * 180.0 / M_PI;
+    const double expected = 500.0 * angle_deg / 8.0;
+    approx(static_cast<double>(out.channels[1]), 1500.0 + expected, 2.0,
+        "pulse uses pulse_tilt_deg as its full-stick scale");
+
+    // Above pulse_tilt_deg the pulse saturates instead of exceeding full stick.
+    config.pulse_tilt_deg = 2.0;
+    Rig saturated(config);
+    enterVelocity(saturated);
+    saturated.input.raw_rc[1] = 2000;
+    out = saturated.step();
+    approx(static_cast<double>(out.channels[1]), 2000.0, 0.5,
+        "pulse saturates at full stick when the angle exceeds pulse_tilt_deg");
+}
+
+void testDefaultConfigUsesIncrementalIntegral()
+{
+    VelocityControllerConfig config = configFor(ControlStage::kForward);
+    check(config.horizontal_incremental,
+        "defaults use the incremental horizontal law");
+    check(config.ki_horizontal > 0.0,
+        "defaults ship with horizontal integral authority");
+
+    Rig rig(config);
+    enterVelocity(rig);
     rig.input.raw_rc[1] = 1600; // 0.2 m/s forward command
     auto out = rig.run(4.0);
-    const double proportional_tilt = std::atan2(0.8 * 0.2, 9.81) * 180.0 / M_PI;
-    approx(out.pitch_deg, proportional_tilt, 0.02,
-        "default gains apply no integral authority");
+    const double proportional_tilt
+        = std::atan2(0.8 * 0.2, 9.81) * 180.0 / M_PI;
+    check(out.pitch_deg > proportional_tilt + 0.05,
+        "default gains accumulate integral authority");
 }
 
 void testAltStage()
@@ -417,7 +595,7 @@ void testRampBlendsFromRaw()
 
     auto out = rig.step();
     check(out.mode == ControlMode::kWait, "ramp test starts in wait");
-    for (int i = 0; i < 20 && out.mode != ControlMode::kRamp; ++i) {
+    for (int i = 0; i < 60 && out.mode != ControlMode::kRamp; ++i) {
         out = rig.step();
     }
     check(out.mode == ControlMode::kRamp, "ramp test reaches ramp");
@@ -435,14 +613,23 @@ int main()
 {
     testManualAndDisarmed();
     testEntrySequence();
-    testFullEntryRequiresCenteredThrottle();
+    testFullEntryRequiresThrottleAtOrAboveCenter();
+    testFullEntryAcceptsThrottleAboveCenter();
+    testThrottlePermitSurvivesDip();
+    testThrottlePermitSurvivesEntryBounce();
+    testThrottlePermitClearsOnAuxLow();
+    testWaitToleratesSingleFrameVioDropout();
+    testWaitAbortsOnSustainedVioLoss();
     testFullEntryGateCanBeDisabled();
     testAltEntryIgnoresThrottle();
     testHeadingFrameRotation();
     testForwardStage();
-    testHorizontalIntegralIgnoresLargeErrors();
-    testHorizontalIntegralCorrectsSmallErrors();
-    testDefaultConfigHasNoIntegral();
+    testIncrementalSaturatesOnLargeErrors();
+    testIncrementalAddsIntegralAuthority();
+    testDefaultConfigUsesIncrementalIntegral();
+    testIncrementalNullsConstantBias();
+    testPulseScaleDrivesFlightControllerAuthority();
+    testPositionalLawStillAvailable();
     testAltStage();
     testFullStageVertical();
     testMinimumHeightBlocksDescent();

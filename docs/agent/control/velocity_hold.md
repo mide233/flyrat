@@ -94,22 +94,54 @@ MSP 轮询：
 
 ### 5.1 水平速度环
 
+默认使用**增量式（velocity-form）PID**（`--horizontal-pid incremental`）：
+
+```text
+a_cmd += Kp_h·(e − e_prev) + Ki_h·e·dt        // 每周期累加
+a_cmd  = clamp(a_cmd, ±a_max)                 // 限幅即抗饱和
+e_prev = e
+
+pitch_angle = atan2(a_cmd_x, g)
+roll_angle  = atan2(a_cmd_y, g)
+
+roll_pulse  = 1500 + sign_roll  × clamp(roll_angle  / pulse_tilt, ±1) × 500
+pitch_pulse = 1500 + sign_pitch × clamp(pitch_angle / pulse_tilt, ±1) × 500
+```
+
+位置式（`--horizontal-pid positional`）保留用于 A/B：
+
 ```text
 ax = clamp(Kp_h·ex + Ki_h·∫ex, ±a_max)
 ay = clamp(Kp_h·ey + Ki_h·∫ey, ±a_max)
-
-pitch_angle = atan2(ax, g)
-roll_angle  = atan2(ay, g)
-
-pitch_pulse = 1500 + sign_pitch × (pitch_angle / angle_limit) × 500
-roll_pulse  = 1500 + sign_roll  × (roll_angle  / angle_limit) × 500
 ```
 
-- `Vmax=1.0 m/s`，`a_max=1.0 m/s²`，`angle_limit=20°`。
-- `a_max=1.0` 对应约 5.8° 倾角，20° 是安全上限。
+位置式的积分带条件门限 `|e| < horizontal_integral_error_mps (0.25)`，误差大时
+积分冻结；实测接管时 vy 稳态误差 0.35–0.68 m/s 恰好高于门限，所以旧律即使
+把 `Ki_h` 打开也基本不积分。增量律没有这个门限，且用 `a_cmd` 限幅做抗饱和。
+
+参数（默认值）：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `Vmax` | 1.0 m/s | 杆量满舵对应速度 |
+| `Kp_h` | 0.8 | 速度误差 → 加速度 |
+| `Ki_h` | 0.3 /s | 增量律的积分增益（`--ki-horizontal`） |
+| `a_max` | 2.0 m/s² | `a_cmd` 限幅（`--max-accel`），对应 11.5° |
+| `max_tilt` | 20° | 角度硬上限（`--max-tilt`） |
+| `pulse_tilt` | 8° | 映射到满杆的角度（`--pulse-tilt`） |
+
+**为什么 `pulse_tilt` 与 `max_tilt` 分开**：飞控的"杆量 → 目标角度"是强压缩
+的（实测约 `20° × (杆量比例)^2.5`）。若按 20° 线性映射，5.8° 的指令只发出
+29% 杆量，飞控实际只给约 1° 倾角——2026-11-22 的接管漂移就是这么来的：
+杆量一路拉到 −211 µs，机体只倾 0.3–1.3°。把满杆角度降到 8°，同样的 5.8°
+会发出 72% 杆量，飞控才给出接近 9° 的真实倾角。该曲线是用同一架次里飞行员
+手动杆量（79% 杆量 → 13.3° 实际倾角）与接管段对比拟合出来的，属于经验模型，
+`pulse_tilt` 需要按飞行结果微调。
+
+其它：
 - `pitch/roll` 符号在 Phase 0 用 `MSP_ATTITUDE` 和杆量方向标定。
-- 初始增益建议 `Kp_h=1.5–2.0`、`Ki_h=0.3–0.5`，Phase 3 现场调。
-- 积分限幅和条件积分，防止地面/饱和时累积。
+- 接管、切阶段、回 manual 时 `a_cmd`/`e_prev` 清零；wait/ramp 阶段用纯 P
+  输出，保证切入瞬间连续。
 
 ### 5.2 垂直速度环
 

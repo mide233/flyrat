@@ -44,15 +44,28 @@ struct VelocityControllerConfig {
     double max_speed_mps = 1.0;
     double max_climb_mps = 0.8;
     double max_tilt_deg = 20.0;
-    double max_accel_mps2 = 1.0;
+    double max_accel_mps2 = 2.0;
+    // Angle that maps to full RC stick. Decoupled from max_tilt_deg because
+    // the flight controller's stick->angle mapping is strongly compressed at
+    // small deflections: with max_tilt_deg = 20 a 5 deg command came out as a
+    // 29 % stick, which the FC turned into about 1 deg of bank. Sending the
+    // same 5 deg at a full stick gives about 8 deg of bank, so the pulse scale
+    // is deliberately smaller than the angle limit.
+    double pulse_tilt_deg = 8.0;
     double min_height_m = 0.2;
     double hover_throttle = 0.5;
 
     double kp_horizontal = 0.8;
-    // Integral terms are disabled until flight data shows a steady-state error
-    // worth removing. The integrators stay implemented (with conditional
-    // integration on the horizontal axes) but accumulate nothing at ki = 0.
-    double ki_horizontal = 0.0;
+    // Horizontal law. `horizontal_incremental` selects the velocity-form
+    // (incremental) PID: the commanded acceleration is accumulated cycle by
+    // cycle as `a += kp * de + ki * e * dt` and clamped to max_accel_mps2.
+    // That removes the separate integral state and its windup/gate rules, and
+    // it can null a constant lateral bias instead of settling at bias / kp.
+    // Set it false for the older positional P(+I) law.
+    bool horizontal_incremental = true;
+    // ki_horizontal is an integral gain per second (m/s^2 per m/s per second).
+    // 0.3 removes a ~0.35 m/s^2 lateral bias in about 1 s once engaged.
+    double ki_horizontal = 0.3;
     double kp_vertical = 0.25;
     double ki_vertical = 0.0;
     double kp_height = 0.8;
@@ -71,10 +84,13 @@ struct VelocityControllerConfig {
 
     double ramp_s = 0.8;
     double entry_s = 0.5;
-    // Full-stage entry gate: require the throttle stick within this many
-    // microseconds of center before starting the ramp. This prevents a low
-    // throttle stick from being interpreted as a large descent command the
-    // instant the operator enables velocity hold. 0 disables the gate.
+    // Full-stage entry gate. The throttle stick is a climb-rate command in this
+    // stage, so entering with the stick below center would command a descent the
+    // instant hold engages. The aircraft may be overridden once the stick has
+    // been at or above center at any point since AUX4 went high (allowing this
+    // many microseconds of slack below 1500). The permission latches for as long
+    // as the takeover stays on: a later dip below center or a lost VIO frame does
+    // not take it back. 0 disables the gate.
     double entry_throttle_deadband_us = 100.0;
     double vio_timeout_s = 0.2;
     double raw_timeout_s = 0.1;
@@ -180,6 +196,9 @@ private:
     ControlMode mode_ = ControlMode::kManual;
     bool latched_ = false;
     bool have_entry_ = false;
+    // Latched once the throttle stick has been at/above center since AUX4 went
+    // high; cleared only when the takeover ends (AUX4 low or disarmed).
+    bool throttle_permit_ = false;
     double entry_start_s_ = 0.0;
     double ramp_start_s_ = 0.0;
     double last_raw_valid_s_ = -1.0;
@@ -188,6 +207,13 @@ private:
     double ix_ = 0.0;
     double iy_ = 0.0;
     double iz_ = 0.0;
+
+    // Incremental (velocity-form) horizontal PID state: the last commanded
+    // acceleration and the last velocity error of each axis.
+    double a_cmd_x_ = 0.0;
+    double a_cmd_y_ = 0.0;
+    double e_prev_x_ = 0.0;
+    double e_prev_y_ = 0.0;
 
     bool have_hold_height_ = false;
     double hold_height_m_ = 0.0;

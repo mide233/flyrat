@@ -99,6 +99,7 @@ void VelocityController::reset()
     mode_ = ControlMode::kManual;
     latched_ = false;
     have_entry_ = false;
+    throttle_permit_ = false;
     entry_start_s_ = 0.0;
     ramp_start_s_ = 0.0;
     last_raw_valid_s_ = -1.0;
@@ -106,6 +107,10 @@ void VelocityController::reset()
     ix_ = 0.0;
     iy_ = 0.0;
     iz_ = 0.0;
+    a_cmd_x_ = 0.0;
+    a_cmd_y_ = 0.0;
+    e_prev_x_ = 0.0;
+    e_prev_y_ = 0.0;
     have_hold_height_ = false;
     hold_height_m_ = 0.0;
     have_last_tof_ = false;
@@ -120,6 +125,10 @@ void VelocityController::resetHorizontalIntegrators()
 {
     ix_ = 0.0;
     iy_ = 0.0;
+    a_cmd_x_ = 0.0;
+    a_cmd_y_ = 0.0;
+    e_prev_x_ = 0.0;
+    e_prev_y_ = 0.0;
 }
 
 void VelocityController::resetVerticalIntegrator()
@@ -164,6 +173,9 @@ void VelocityController::enterManual()
     mode_ = ControlMode::kManual;
     latched_ = false;
     have_entry_ = false;
+    // AUX4 went low (or the FC disarmed): the next takeover must earn the
+    // throttle permission again.
+    throttle_permit_ = false;
     resetHorizontalIntegrators();
     resetVerticalIntegrator();
     have_hold_height_ = false;
@@ -177,6 +189,7 @@ void VelocityController::enterHold(const VelocityControllerInput& input)
     mode_ = ControlMode::kHold;
     latched_ = true;
     have_entry_ = false;
+    // The takeover is still on: keep the throttle permission latched.
     resetHorizontalIntegrators();
     resetVerticalIntegrator();
     have_hold_height_ = false;
@@ -233,29 +246,58 @@ VelocityController::Command VelocityController::normalCommand(
     }
 
     const double dt = clampValue(input.dt_s, 0.0, 0.1);
-    if (integrate && dt > 0.0 && config_.ki_horizontal > 0.0) {
-        // Skip large errors so a commanded step cannot wind the integral to its
-        // limit before the airframe responds; errors this large are handled by
-        // the proportional term alone. Conditional integration is per axis, so
-        // a lateral transient does not freeze the forward channel.
-        if (std::fabs(ex) < config_.horizontal_integral_error_mps) {
-            ix_ += ex * dt;
-            ix_ = clampValue(ix_, -config_.horizontal_integral_limit,
-                config_.horizontal_integral_limit);
-        }
-        if (std::fabs(ey) < config_.horizontal_integral_error_mps) {
-            iy_ += ey * dt;
-            iy_ = clampValue(iy_, -config_.horizontal_integral_limit,
-                config_.horizontal_integral_limit);
-        }
-    }
 
-    command.ax = config_.kp_horizontal * ex + config_.ki_horizontal * ix_;
-    command.ay = config_.kp_horizontal * ey + config_.ki_horizontal * iy_;
-    command.ax = clampValue(command.ax, -config_.max_accel_mps2,
-        config_.max_accel_mps2);
-    command.ay = clampValue(command.ay, -config_.max_accel_mps2,
-        config_.max_accel_mps2);
+    if (config_.horizontal_incremental) {
+        // Velocity-form PID: accumulate the commanded acceleration instead of
+        // a separate integral of the error. The clamp on a_cmd is the
+        // anti-windup, and a constant bias is removed by the ki * e * dt term
+        // without the conditional-integration gate that froze the positional
+        // integrator whenever |e| exceeded 0.25 m/s.
+        if (integrate && dt > 0.0) {
+            a_cmd_x_ += config_.kp_horizontal * (ex - e_prev_x_) +
+                        config_.ki_horizontal * ex * dt;
+            a_cmd_y_ += config_.kp_horizontal * (ey - e_prev_y_) +
+                        config_.ki_horizontal * ey * dt;
+            a_cmd_x_ = clampValue(a_cmd_x_, -config_.max_accel_mps2,
+                                  config_.max_accel_mps2);
+            a_cmd_y_ = clampValue(a_cmd_y_, -config_.max_accel_mps2,
+                                  config_.max_accel_mps2);
+        } else {
+            // Wait/ramp: follow the proportional law so the engage transient
+            // is continuous with the first integrating cycle.
+            a_cmd_x_ = clampValue(config_.kp_horizontal * ex,
+                                  -config_.max_accel_mps2,
+                                  config_.max_accel_mps2);
+            a_cmd_y_ = clampValue(config_.kp_horizontal * ey,
+                                  -config_.max_accel_mps2,
+                                  config_.max_accel_mps2);
+        }
+        e_prev_x_ = ex;
+        e_prev_y_ = ey;
+        command.ax = a_cmd_x_;
+        command.ay = a_cmd_y_;
+    } else {
+        if (integrate && dt > 0.0 && config_.ki_horizontal > 0.0) {
+            // Conditional integration: skip large errors.
+            if (std::fabs(ex) < config_.horizontal_integral_error_mps) {
+                ix_ += ex * dt;
+                ix_ = clampValue(ix_, -config_.horizontal_integral_limit,
+                                 config_.horizontal_integral_limit);
+            }
+            if (std::fabs(ey) < config_.horizontal_integral_error_mps) {
+                iy_ += ey * dt;
+                iy_ = clampValue(iy_, -config_.horizontal_integral_limit,
+                                 config_.horizontal_integral_limit);
+            }
+        }
+
+        command.ax = config_.kp_horizontal * ex + config_.ki_horizontal * ix_;
+        command.ay = config_.kp_horizontal * ey + config_.ki_horizontal * iy_;
+        command.ax = clampValue(command.ax, -config_.max_accel_mps2,
+                                config_.max_accel_mps2);
+        command.ay = clampValue(command.ay, -config_.max_accel_mps2,
+                                config_.max_accel_mps2);
+    }
 
     double pitch_angle = std::atan2(command.ax, kGravity);
     double roll_angle = std::atan2(command.ay, kGravity);
@@ -270,8 +312,15 @@ VelocityController::Command VelocityController::normalCommand(
     roll_angle = clampValue(roll_angle, -max_tilt, max_tilt);
     command.pitch_deg = pitch_angle * 180.0 / kPi;
     command.roll_deg = roll_angle * 180.0 / kPi;
-    command.pitch_pulse = 1500.0 + 500.0 * pitch_angle / max_tilt;
-    command.roll_pulse = 1500.0 + 500.0 * roll_angle / max_tilt;
+    // The pulse scale is its own parameter: sending `angle / pulse_tilt` of the
+    // stick range multiplies the authority we actually get from the FC without
+    // changing the angle the controller reasons about.
+    const double pulse_tilt
+        = std::max(1.0, config_.pulse_tilt_deg) * kPi / 180.0;
+    command.pitch_pulse = 1500.0
+        + 500.0 * clampValue(pitch_angle / pulse_tilt, -1.0, 1.0);
+    command.roll_pulse = 1500.0
+        + 500.0 * clampValue(roll_angle / pulse_tilt, -1.0, 1.0);
     command.yaw_pulse = static_cast<double>(raw[3]);
 
     const bool altitude_hold = config_.stage != ControlStage::kFull;
@@ -426,7 +475,17 @@ VelocityControllerOutput VelocityController::update(
         return output;
     }
 
-    const bool raw_current = input.msp_valid;
+    // Latch the full-stage throttle permission as soon as the stick is seen at
+    // or above center while the takeover is enabled. AUX4 high is required to
+    // get here, and enterManual() clears it when AUX4 goes low or the FC
+    // disarms, so the permission survives VIO dropouts and later stick dips.
+    if (config_.stage == ControlStage::kFull
+        && config_.entry_throttle_deadband_us > 0.0
+        && static_cast<double>(effective.raw_rc[2])
+            >= 1500.0 - config_.entry_throttle_deadband_us) {
+        throttle_permit_ = true;
+    }
+
     const bool raw_timed_out = last_raw_valid_s_ < 0.0
         || (input.now_s - last_raw_valid_s_) > config_.raw_timeout_s;
     const bool vio_timed_out = last_vio_valid_s_ < 0.0
@@ -437,7 +496,9 @@ VelocityControllerOutput VelocityController::update(
 
     switch (mode_) {
     case ControlMode::kManual:
-        if (raw_current && input.vio_valid) {
+        // Same freshness tolerance as velocity mode (raw_timeout_s /
+        // vio_timeout_s) instead of demanding a valid frame on this very cycle.
+        if (!raw_timed_out && !vio_timed_out) {
             mode_ = ControlMode::kWait;
             entry_start_s_ = input.now_s;
             have_entry_ = true;
@@ -447,21 +508,22 @@ VelocityControllerOutput VelocityController::update(
         }
         break;
     case ControlMode::kWait: {
-        if (!raw_current || !input.vio_valid) {
+        // A single invalid frame must not abort the entry: in flight the VIO
+        // drops 1-3 frames a few times per second, which used to bounce this
+        // state back to manual over and over. Match velocity mode's tolerance.
+        if (raw_timed_out || vio_timed_out) {
             mode_ = ControlMode::kManual;
             have_entry_ = false;
             break;
         }
-        // In full mode the throttle stick is a climb-rate command. If the
-        // operator enables hold with the stick low, entering immediately would
-        // command a descent. Wait until the stick is near center so the first
-        // command is close to level flight.
-        const int throttle_offset = std::abs(
-            static_cast<int>(effective.raw_rc[2]) - 1500);
+        // In full mode the throttle stick is a climb-rate command, so the
+        // aircraft must not be taken over while the stick has never been at or
+        // above center. The permission is latched (see update()) and survives a
+        // later dip or a lost VIO frame, so this only waits for the first time
+        // the stick reaches center.
         const bool throttle_ok = config_.stage != ControlStage::kFull
             || config_.entry_throttle_deadband_us <= 0.0
-            || throttle_offset
-                <= static_cast<int>(std::llround(config_.entry_throttle_deadband_us));
+            || throttle_permit_;
         if (throttle_ok && input.now_s - entry_start_s_ >= config_.entry_s) {
             mode_ = ControlMode::kRamp;
             ramp_start_s_ = input.now_s;

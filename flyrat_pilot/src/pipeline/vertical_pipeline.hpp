@@ -55,8 +55,9 @@ private:
     flyrat::estimation::VerticalCorrector corrector_;
 };
 
-// The CSV is the offline record used to tune the corrector; keep the column
-// order stable.
+// The CSV is the offline record used to tune the corrector and to compare the
+// VIO velocity against the controller; keep the column order stable and only
+// append new columns at the end.
 void writeVerticalCsvHeader(std::ostream& out);
 void writeVerticalCsvRow(std::ostream& out, double stamp_s, double raw_z,
     const Eigen::Vector3d& world_velocity, const VerticalSample& sample);

@@ -315,8 +315,13 @@ int main(int argc, char** argv)
             control_config.max_speed_mps = options.control_max_speed;
             control_config.max_climb_mps = options.control_max_climb;
             control_config.max_tilt_deg = options.control_max_tilt;
+            control_config.max_accel_mps2 = options.control_max_accel;
+            control_config.pulse_tilt_deg = options.control_pulse_tilt;
             control_config.min_height_m = options.control_min_height;
             control_config.hover_throttle = options.hover_throttle;
+            control_config.ki_horizontal = options.control_ki_horizontal;
+            control_config.horizontal_incremental =
+                options.control_incremental_pid;
             control_config.invert_pitch = options.control_pitch_sign < 0.0;
             control_config.invert_roll = options.control_roll_sign < 0.0;
             control_config.ignore_armed = options.control_ignore_armed;
@@ -334,7 +339,8 @@ int main(int argc, char** argv)
                                "vio_valid,yaw,vx_world,vy_world,vx_heading,"
                                "vy_heading,vx_desired,vy_desired,vz_desired,"
                                "vz_measured,ax,ay,pitch_deg,roll_deg,throttle,"
-                               "yaw_pulse,tof_valid,tof_height,hold_height\n"
+                               "yaw_pulse,tof_valid,tof_height,hold_height,"
+                               "roll_pulse,pitch_pulse\n"
                             << std::flush;
             }
 

@@ -120,11 +120,19 @@ HOVER="\${FLYRAT_HOVER_THROTTLE:-${HOVER}}"
 RATE="\${FLYRAT_CONTROL_RATE:-${RATE}}"
 POSE_ADDRESS="\${FLYRAT_POSE_ADDRESS:-0.0.0.0}"
 POSE_PORT="\${FLYRAT_POSE_PORT:-5001}"
+# FLYRAT_RECORD=1 also writes the raw FLYRATB2 bag next to the CSV logs. It is
+# opt-in because the control launcher is the autostart entry point.
+RECORD="\${FLYRAT_RECORD:-0}"
+RAW="\$BASE/raw"
 
-mkdir -p "\$BASE/data/log" "\$BASE/data/control" "\$BASE/data/traj"
+mkdir -p "\$BASE/data/log" "\$BASE/data/control" "\$BASE/data/traj" "\$RAW"
 
 prune() {
     ls -1t "\$1"/\$3 2>/dev/null | tail -n +\$((\$2 + 1)) | while read -r f; do rm -f "\$f"; done
+}
+
+prune_dirs() {
+    ls -1dt "\$1"/*/ 2>/dev/null | tail -n +\$((\$2 + 1)) | while read -r d; do rm -rf "\$d"; done
 }
 
 wait_for() {
@@ -144,6 +152,11 @@ stamp=\$(date +%Y%m%d_%H%M%S)
 attempt=1
 while [ "\$attempt" -le 3 ]; do
     name="\${stamp}_try\${attempt}"
+    if [ "\$RECORD" = "1" ]; then
+        rec_args="--record \$RAW/\$name"
+    else
+        rec_args=""
+    fi
     start=\$(date +%s)
     "\$BASE/bin/flyrat_pilot" \\
         --camera-config "\$BASE/config/camera.yaml" \\
@@ -156,13 +169,17 @@ while [ "\$attempt" -le 3 ]; do
         --control-rate "\$RATE" \\
         --pose-address "\$POSE_ADDRESS" --pose-port "\$POSE_PORT" \\
         --control-log "\$BASE/data/control/control_\${name}.csv" \\
+        --velocity-log "\$BASE/data/control/velocity_\${name}.csv" \\
+        \$rec_args \\
         --trajectory "\$BASE/data/traj/traj_\${name}.tum" \\
         >>"\$BASE/data/log/pilot_\${name}.log" 2>&1
     rc=\$?
     runtime=\$((\$(date +%s) - start))
     prune "\$BASE/data/log" 20 'pilot_*.log'
     prune "\$BASE/data/control" 20 'control_*.csv'
+    prune "\$BASE/data/control" 20 'velocity_*.csv'
     prune "\$BASE/data/traj" 20 'traj_*.tum'
+    prune_dirs "\$RAW" 3
     if [ "\$runtime" -ge 60 ]; then
         echo "pilot exited after \${runtime}s (rc=\$rc); not restarting"
         exit "\$rc"

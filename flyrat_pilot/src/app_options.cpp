@@ -35,6 +35,10 @@ void printUsage(const char* program)
         << "  --max-speed MPS        horizontal speed limit (default 1.0)\n"
         << "  --max-climb MPS        vertical speed limit (default 0.8)\n"
         << "  --max-tilt DEG         tilt limit (default 20)\n"
+        << "  --max-accel MPS2       horizontal acceleration clamp (default 2.0)\n"
+        << "  --pulse-tilt DEG       angle that maps to full stick (default 8)\n"
+        << "  --ki-horizontal F      horizontal integral gain, 1/s (default 0.3)\n"
+        << "  --horizontal-pid MODE  incremental or positional (default incremental)\n"
         << "  --min-height M         minimum ToF height (default 0.2)\n"
         << "  --pitch-sign S         pitch output sign, +1 or -1 (default +1)\n"
         << "  --roll-sign S          roll output sign, +1 or -1 (default +1)\n"
@@ -126,6 +130,21 @@ Options parseOptions(int argc, char** argv)
             options.control_max_climb = std::stod(value("--max-climb"));
         } else if (arg == "--max-tilt") {
             options.control_max_tilt = std::stod(value("--max-tilt"));
+        } else if (arg == "--max-accel") {
+            options.control_max_accel = std::stod(value("--max-accel"));
+        } else if (arg == "--pulse-tilt") {
+            options.control_pulse_tilt = std::stod(value("--pulse-tilt"));
+        } else if (arg == "--ki-horizontal") {
+            options.control_ki_horizontal = std::stod(value("--ki-horizontal"));
+        } else if (arg == "--horizontal-pid") {
+            const std::string mode = value("--horizontal-pid");
+            if (mode == "incremental") {
+                options.control_incremental_pid = true;
+            } else if (mode == "positional") {
+                options.control_incremental_pid = false;
+            } else {
+                throw std::runtime_error("--horizontal-pid must be incremental or positional");
+            }
         } else if (arg == "--min-height") {
             options.control_min_height = std::stod(value("--min-height"));
         } else if (arg == "--pitch-sign") {
@@ -246,6 +265,15 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.control_max_tilt <= 0.0 || options.control_max_tilt > 80.0) {
         throw std::runtime_error("control tilt must be between 0 and 80 degrees");
+    }
+    if (options.control_max_accel <= 0.0) {
+        throw std::runtime_error("--max-accel must be positive");
+    }
+    if (options.control_pulse_tilt <= 0.0) {
+        throw std::runtime_error("--pulse-tilt must be positive");
+    }
+    if (options.control_ki_horizontal < 0.0) {
+        throw std::runtime_error("--ki-horizontal must be non-negative");
     }
     if (options.control_min_height < 0.0) {
         throw std::runtime_error("minimum height must be non-negative");

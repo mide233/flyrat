@@ -76,7 +76,7 @@ void VerticalPipeline::reset()
 void writeVerticalCsvHeader(std::ostream& out)
 {
     out << "time,vio_z,vio_vz,tof_h,fused_z,fused_vz,error,"
-           "tof_age,vertical_valid,degraded\n"
+           "tof_age,vertical_valid,degraded,vx_world,vy_world\n"
         << std::flush;
 }
 
@@ -87,7 +87,8 @@ void writeVerticalCsvRow(std::ostream& out, double stamp_s, double raw_z,
         << sample.tof_height << "," << sample.z << "," << sample.vz << ","
         << sample.error_m << "," << sample.tof_age_s << ","
         << (sample.vertical_valid ? 1 : 0) << ","
-        << (sample.degraded ? 1 : 0) << "\n"
+        << (sample.degraded ? 1 : 0) << ","
+        << world_velocity.x() << "," << world_velocity.y() << "\n"
         << std::flush;
 }
 
