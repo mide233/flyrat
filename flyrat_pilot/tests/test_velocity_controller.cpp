@@ -172,6 +172,30 @@ void testVerticalIntegratorFreezesWithoutToF()
         "no ToF freezes the vertical integrator instead of winding it up");
 }
 
+void testVerticalRateStepScalesWithKp()
+{
+    // 2026-11-26 tethered flight: a 1.5-2 Hz airframe mode showed up in both
+    // the ToF and the VIO vertical velocity, and the rate term turned it into
+    // +/-10 % throttle. The reaction to a velocity step must stay proportional
+    // to kp_vertical, so lowering kp is what quiets that mode.
+    for (const double kp : { 0.15, 0.25 }) {
+        VelocityControllerConfig config = configFor(ControlStage::kFull);
+        config.vertical_incremental = true;
+        config.kp_vertical = kp;
+        config.ki_vertical = 0.0;
+        Rig rig(config);
+        enterVelocity(rig);
+
+        rig.input.corrected_vz = 0.0;
+        rig.run(0.5);
+        const double before = rig.last.throttle;
+        rig.input.corrected_vz = -0.2; // a 0.2 m/s sink appears
+        const double after = rig.step().throttle;
+        approx(after - before, kp * 0.2, 1e-6,
+            "vertical throttle step follows kp_vertical");
+    }
+}
+
 void testManualAndDisarmed()
 {
     {
@@ -725,6 +749,7 @@ int main()
     testIncrementalVerticalRemovesHoverThrottleBias();
     testPositionalVerticalKeepsSteadySink();
     testVerticalIntegratorFreezesWithoutToF();
+    testVerticalRateStepScalesWithKp();
     testManualAndDisarmed();
     testEntrySequence();
     testFullEntryRequiresThrottleAtOrAboveCenter();

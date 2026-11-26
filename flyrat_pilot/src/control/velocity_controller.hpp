@@ -66,7 +66,13 @@ struct VelocityControllerConfig {
     // ki_horizontal is an integral gain per second (m/s^2 per m/s per second).
     // 0.3 removes a ~0.35 m/s^2 lateral bias in about 1 s once engaged.
     double ki_horizontal = 0.3;
-    double kp_vertical = 0.25;
+    // 0.15 instead of 0.25: the tethered flight of 2026-11-26 showed a
+    // 1.5-2 Hz vertical mode (present in manual flight too, so it is the
+    // airframe/tether, not the loop) that the rate term chased into +/-10 %
+    // throttle. Scaling the rate gain down keeps the same low-frequency hold
+    // (the integral still dominates below 0.1 Hz) while cutting the throttle
+    // reaction at that frequency by 40 %.
+    double kp_vertical = 0.15;
     // Vertical law. `vertical_incremental` accumulates a throttle offset with
     // the same velocity-form rule as the horizontal axes:
     //   t_cmd += kp*(e - e_prev) + ki*e*dt

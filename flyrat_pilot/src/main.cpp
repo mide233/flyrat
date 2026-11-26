@@ -325,6 +325,7 @@ int main(int argc, char** argv)
             control_config.ki_horizontal = options.control_ki_horizontal;
             control_config.horizontal_incremental =
                 options.control_incremental_pid;
+            control_config.kp_vertical = options.control_kp_vertical;
             control_config.ki_vertical = options.control_ki_vertical;
             control_config.vertical_incremental =
                 options.control_vertical_incremental;

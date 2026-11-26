@@ -186,8 +186,8 @@ throttle = clamp(hover_throttle + t_cmd, throttle_min, throttle_max)
 throttle = clamp(hover_throttle + Kp_z·e + Ki_z·∫e, throttle_min, throttle_max)
 ```
 
-参数：`Kp_z = 0.25`、`Ki_z = 0.06 /s`、`hover_throttle` 由 `--hover-throttle`
-给出（0.535）、输出限幅 `[0.1, 0.9]`。
+参数：`Kp_z = 0.15`（`--kp-vertical`）、`Ki_z = 0.12 /s`（`--ki-vertical`）、
+`hover_throttle` 由 `--hover-throttle` 给出（0.535）、输出限幅 `[0.1, 0.9]`。
 
 **为什么保留 `hover_throttle` 前馈**：增量式累积的是一个"油门偏置"而不是绝对
 油门。若从 0 开始积，进入接管的瞬间会掉高度。`hover_throttle` 作为基准，
@@ -209,6 +209,18 @@ throttle = clamp(hover_throttle + Kp_z·e + Ki_z·∫e, throttle_min, throttle_m
 - 中位 1500 = 0 爬升率；上限 ±0.8 m/s。
 - ToF 高度 < `min_height` 时，若 `vz_des < 0`，强制置 0；ToF 无效时该保护不可用。
 - `hover_throttle` 首飞前系留手动悬停 10–20 s 标定。
+
+**2026-11-26 系留飞行的 1.5–2 Hz 抖动**：该架次稳态段油门在
+`0.449 ± 0.037` 抖动，频谱主峰 `1.46–1.70 Hz`，ToF 高度同步有 ±1.3 cm 摆动。
+关键是**同一架次的手飞段（未接管）也有同样的 1.6 Hz**，而且 VIO 的
+`vio_vz`（不含 ToF）与 ToF 都看到它 —— 说明这是**机体/系留线的物理模态**，
+不是垂直环自激。垂直环只是把它按 `Kp_z` 放大成油门动作
+（实测 `Δthrottle/Δvz ≈ 0.25`，正好等于旧的 `Kp_z`）。
+
+因此 `Kp_z` 从 0.25 降到 **0.15**：0.1 Hz 以下由积分主导，保持能力不变；
+1.5–2 Hz 的反应降 40 %，油门抖动和电机负担随之下降。**物理摆动本身不会
+被这个改动消除** —— 要验证这一点，下一次对比看 `tof_height` 的 1.6 Hz
+分量是否基本不变、而 `throttle` 的 1.6 Hz 分量是否明显变小。
 
 ### 5.2.1 垂直观测链路（一维卡尔曼）与 2026-11-22 的掉高度
 

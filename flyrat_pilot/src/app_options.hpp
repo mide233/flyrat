@@ -72,6 +72,7 @@ struct Options {
     double control_min_height = 0.2;
     double control_ki_horizontal = 0.3;
     bool control_incremental_pid = true;
+    double control_kp_vertical = 0.15;
     double control_ki_vertical = 0.12;
     bool control_vertical_incremental = true;
     double control_pitch_sign = 1.0;

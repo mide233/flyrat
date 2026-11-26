@@ -39,6 +39,7 @@ void printUsage(const char* program)
         << "  --pulse-tilt DEG       angle that maps to full stick (default 8)\n"
         << "  --ki-horizontal F      horizontal integral gain, 1/s (default 0.3)\n"
         << "  --horizontal-pid MODE  incremental or positional (default incremental)\n"
+        << "  --kp-vertical F        vertical rate gain, throttle per m/s (default 0.15)\n"
         << "  --ki-vertical F        vertical integral gain, 1/s (default 0.12)\n"
         << "  --vertical-pid MODE    incremental or positional (default incremental)\n"
         << "  --min-height M         minimum ToF height (default 0.2)\n"
@@ -147,6 +148,8 @@ Options parseOptions(int argc, char** argv)
             } else {
                 throw std::runtime_error("--horizontal-pid must be incremental or positional");
             }
+        } else if (arg == "--kp-vertical") {
+            options.control_kp_vertical = std::stod(value("--kp-vertical"));
         } else if (arg == "--ki-vertical") {
             options.control_ki_vertical = std::stod(value("--ki-vertical"));
         } else if (arg == "--vertical-pid") {
@@ -284,6 +287,9 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.control_pulse_tilt <= 0.0) {
         throw std::runtime_error("--pulse-tilt must be positive");
+    }
+    if (options.control_kp_vertical < 0.0) {
+        throw std::runtime_error("--kp-vertical must be non-negative");
     }
     if (options.control_ki_vertical < 0.0) {
         throw std::runtime_error("--ki-vertical must be non-negative");
