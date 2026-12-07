@@ -1,123 +1,72 @@
 # flyrat 文档
 
-本目录保存项目全部文档，由 agent 维护。内容按主题组织；第一次接触项目时，
-建议先读项目状态，再按需要进入具体模块。
+本目录保存项目全部技术文档，按主题维护；初次接触项目建议先读 **项目状态** 与 **编译与运行**，再按任务进入对应专题。
 
-用户维护的飞控资料位于 `docs/drone/`，不属于本目录，也不由 agent 修改。
+> 用户自行维护的飞控资料位于 `docs/drone/`（仓库未跟踪），不属于本目录，也不由 agent 修改。
 
 ## 推荐阅读顺序
 
-1. [`status/project_status.md`](status/project_status.md)：项目目标、已完成模块、实测指标、限制和下一步。
-2. [`build_and_run.md`](build_and_run.md)：所有组件的编译、测试与运行命令。
-3. 按任务选择主题文档：
-   - 实机传感器 → [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md)
-   - 双目/IMU 重新标定 → [`calibration/raw_recording.md`](calibration/raw_recording.md)
-   - 仿真 → [`simulation/betaflight_sitl_gazebo.md`](simulation/betaflight_sitl_gazebo.md)
-   - 里程计 → [`odometry/overview.md`](odometry/overview.md)
-   - 坐标系与变换 → [`odometry/coordinates.md`](odometry/coordinates.md)
-   - 性能、分阶段计时、MJPEG 解码与优化 → [`odometry/performance.md`](odometry/performance.md)
-   - VIO + ToF 速度保持 → [`control/velocity_hold.md`](control/velocity_hold.md)
+1. [`status/project_status.md`](status/project_status.md)：当前硬件平台、架构总览、已完成模块、实测指标与下一步计划。
+2. [`build_and_run.md`](build_and_run.md)：全栈编译、单测、固件刷写、RK3566 交叉编译、机载 SLAM/建图与 ROS 2 启动命令。
+3. 按任务选择专题文档：
+   - BETAFPV CUBE G4 定制固件与串口配置 → [`hardware/betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md)
+   - 实机传感器转发、线协议与机载 bag → [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md)
+   - 单目相机/IMU 原始录制与 Kalibr 标定 → [`calibration/raw_recording.md`](calibration/raw_recording.md)
+   - 里程计、回环闭合与 2.5D 高程建图 → [`odometry/overview.md`](odometry/overview.md)
+   - REP-105 双帧坐标系（`map / odom / imu_link`）与外参 → [`odometry/coordinates.md`](odometry/coordinates.md)
+   - RK3566 性能基线、MPP 硬件解码与调优 → [`odometry/performance.md`](odometry/performance.md)
+   - 下视 ToF + VIO 速度与垂直估计 → [`estimation/velocity.md`](estimation/velocity.md)
+   - VIO + ToF 速度保持控制 → [`control/velocity_hold.md`](control/velocity_hold.md)
+   - Gazebo + Betaflight SITL 仿真 → [`simulation/betaflight_sitl_gazebo.md`](simulation/betaflight_sitl_gazebo.md)
 
 ## 权威文档映射
 
-同一事实只在一处维护，其他文档链接过去：
+同一事实只在一处维护，其他文档直接链接过去，避免多处漂移：
 
 | 主题 | 权威文档 |
 |---|---|
-| 构建、运行、ROS 2、SITL、实机启动 | [`build_and_run.md`](build_and_run.md) |
-| 传感器转发、压缩双目、bag 录制/回放、splitter | [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md) |
-| 双目/IMU 重新标定的原始录制与导出 | [`calibration/raw_recording.md`](calibration/raw_recording.md) |
-| 性能、分阶段计时、MJPEG 解码、优化记录 | [`odometry/performance.md`](odometry/performance.md) |
-| VIO + ToF 速度保持设计与实施计划 | [`control/velocity_hold.md`](control/velocity_hold.md) |
-| 项目状态与实测指标 | [`status/project_status.md`](status/project_status.md) |
-| 坐标与标定 | [`odometry/coordinates.md`](odometry/coordinates.md) |
-| Betaflight SITL / Gazebo | [`simulation/betaflight_sitl_gazebo.md`](simulation/betaflight_sitl_gazebo.md) |
-| 脚本入口与分派 | [`.script/README.md`](../../.script/README.md) |
+| 项目状态、硬件规格与实测里程碑 | [`status/project_status.md`](status/project_status.md) |
+| 编译、测试、交叉构建、部署与日常运行命令 | [`build_and_run.md`](build_and_run.md) |
+| BETAFPV CUBE G4 固件补丁、编译、DFU 刷写与 CLI 配置 | [`hardware/betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md) |
+| 单目 OV9281 / 单颗 ToF / IMU 转发、线协议与 `FLYRATB2` bag | [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md) |
+| 原始传感器录制、导出与 Kalibr 单目+IMU 标定 | [`calibration/raw_recording.md`](calibration/raw_recording.md) |
+| OpenVINS 单目+ToF 里程计、DBoW2 回环与 2.5D 高程建图 | [`odometry/overview.md`](odometry/overview.md) |
+| 坐标系约定、外参矩阵与 TF 校验 | [`odometry/coordinates.md`](odometry/coordinates.md) |
+| RK3566 性能基线、MPP 解码基准与算力预算 | [`odometry/performance.md`](odometry/performance.md) |
+| IMU 数据链路审计与离线评估工具 | [`odometry/imu_vio_input_eval.md`](odometry/imu_vio_input_eval.md) |
+| 下视 ToF 高度提取与 1-D 垂直卡尔曼滤波 | [`estimation/velocity.md`](estimation/velocity.md) |
+| VIO + ToF 速度保持控制设计与测试计划 | [`control/velocity_hold.md`](control/velocity_hold.md) |
+| Betaflight SITL / Gazebo 仿真联调 | [`simulation/betaflight_sitl_gazebo.md`](simulation/betaflight_sitl_gazebo.md) |
+| 开发容器镜像与 GitHub Actions CI | [`development/docker_image.md`](development/docker_image.md) |
+| 脚本入口与参数分派 | [`.script/README.md`](../../.script/README.md) |
 
-## 脚本入口
-
-日常操作优先使用统一入口，参数原样传入：
+## 常用脚本入口
 
 ```sh
-.script/bringup.sh sensors    # 实机传感器 + 里程计 + 可选 Foxglove
-.script/bringup.sh slam       # 机载 SchurVINS + 主机 bridge
-.script/bringup.sh raw        # 原始 IMU/双目录制与标定导出
+.script/bringup.sh slam       # 机载 OpenVINS+ToF+LoopMapper + 主机 ROS 2 bridge
+.script/bringup.sh sensors    # 实机原始传感器转发（单目/ToF/IMU）+ 主机 ROS 2
+.script/bringup.sh raw        # 原始 IMU/单目 MJPEG 录制与 Kalibr 导出
 ```
 
-完整映射见 [`.script/README.md`](../../.script/README.md)。构建、清理和单独启动
-Foxglove 直接使用对应的专用脚本。
+构建、固件刷写、部署和 WiFi 直连详见 [`build_and_run.md`](build_and_run.md) 与 [`.script/README.md`](../../.script/README.md)。
 
-## 目录
+## 目录总览
 
-### 构建与运行
+- **`status/`**：[`project_status.md`](status/project_status.md)
+- **`hardware/`**：[`betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md)、[`sensor_forwarding.md`](hardware/sensor_forwarding.md)
+- **`calibration/`**：[`raw_recording.md`](calibration/raw_recording.md)
+- **`odometry/`**：[`overview.md`](odometry/overview.md)、[`coordinates.md`](odometry/coordinates.md)、[`performance.md`](odometry/performance.md)、[`imu_vio_input_eval.md`](odometry/imu_vio_input_eval.md)
+- **`estimation/`**：[`velocity.md`](estimation/velocity.md)
+- **`control/`**：[`velocity_hold.md`](control/velocity_hold.md)
+- **`simulation/`**：[`betaflight_sitl_gazebo.md`](simulation/betaflight_sitl_gazebo.md)
+- **`development/`**：[`docker_image.md`](development/docker_image.md)
+- **`reports/`**（历史排查与复盘归档）：
+  - [`arming_and_msp_link.md`](reports/arming_and_msp_link.md)：SITL 解锁锁存与 MSP 链路排查报告
+  - [`vio_divergence_20261121.md`](reports/vio_divergence_20261121.md)：旧平台（RadioLinkF722 + 双目 SchurVINS + `VerticalCorrector`）飞行发散复盘
 
-- [`build_and_run.md`](build_and_run.md)
-  环境依赖、一键构建脚本、核心库与工具、实机程序、交叉编译、机载 SLAM、
-  ROS 2、SITL、里程计、Docker/CI、清理和常见问题。
+## 文档约定
 
-### 状态
-
-- [`status/project_status.md`](status/project_status.md)
-  当前进度、模块清单、实测指标、已知限制和后续计划。
-
-### 硬件
-
-- [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md)
-  泰山派上的 IMU、4 颗 VL53L5CX ToF、双目相机如何采集、打包并通过 adb
-  转发到开发机 ROS 2。
-
-### 标定
-
-- [`calibration/raw_recording.md`](calibration/raw_recording.md)
-  原始 IMU 计数和原生 MJPEG 的录制、导出、Kalibr folder 生成，以及重新
-  标定后旧数据能否复用。
-
-### 仿真
-
-- [`simulation/betaflight_sitl_gazebo.md`](simulation/betaflight_sitl_gazebo.md)
-  Betaflight SITL、Gazebo、ROS 2 控制、Foxglove、相机桥和定位链路。
-
-### 控制
-
-- [`control/velocity_hold.md`](control/velocity_hold.md)
-  VIO + ToF 速度保持的坐标系、控制律、状态机、失效策略、FC 配置和分阶段
-  实施计划。
-
-### 里程计
-
-- [`odometry/overview.md`](odometry/overview.md)
-  里程计 C++ 接口、SchurVINS 后端、ROS 2 节点与机载模式、话题、参数、
-  构建运行方式和后端接入点。
-- [`odometry/coordinates.md`](odometry/coordinates.md)
-  IMU/相机坐标系、`imu.T_body_camera` 方向、TF 链、当前标定外参和逐步调试方法。
-- [`odometry/imu_vio_input_eval.md`](odometry/imu_vio_input_eval.md)
-  录制/转发/送入 VIO 的 IMU 链路核对、重叠窗口去重、离线评估工具用法与判读。
-- [`odometry/vio_divergence.md`](odometry/vio_divergence.md)
-  2026-11-21 飞行录制的变散复盘：加速度幅值亏欠、视觉更新与 ToF 兜底失效。
-
-### 报告
-
-- [`reports/arming_and_msp_link.md`](reports/arming_and_msp_link.md)
-  关于解锁流程与 MSP 链路的专题报告，保留原始分析。
-
-### 开发环境
-
-- [`development/docker_image.md`](development/docker_image.md)
-  开发镜像、本地构建、代理、GitHub Actions 和镜像使用方式。
-
-### 用户资料
-
-- `docs/drone/` 为用户维护的飞控资料，不属于项目文档体系，仓库当前未跟踪。
-
-## 约定
-
-- 文档正文使用中文，文件名和目录名使用英文。
-- 构建和运行命令集中在 `build_and_run.md`，主题文档只保留该模块特有的接口、
-  设计、数据和限制，避免重复。
-- 实测数据应注明设备、配置和测量方式；占位参数必须明确标注。
-- 所有项目文档、报告和 agent 生成的中间材料都放在 `docs/agent/`，除非用户明确指定其他位置。
-- 新增文档按主题放入对应子目录；一次性材料可以放在本目录或单独子目录，并在文末
-  说明生成依据和清理方式。
-- 长期维护的内容应整理为正式主题文档，放入 `hardware/`、`simulation/`、
-  `odometry/` 等目录。
-- `docs/drone/` 是用户资料，不移动、不修改、不提交。
+- 正文统一使用中文，目录名与文件名使用英文。
+- 编译与运行命令集中在 [`build_and_run.md`](build_and_run.md)，专题文档聚焦设计、接口、实测数据与边界条件。
+- 所有实测数据注明平台、参数与场景；未标定的名义/占位参数必须显式标注。
+- 历史问题排查与复盘归档在 `reports/`，并在文首注明适用平台与归档状态。

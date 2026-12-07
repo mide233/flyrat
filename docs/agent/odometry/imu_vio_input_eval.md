@@ -8,7 +8,7 @@
    窗口覆盖、零偏、频谱、az 区间占用。
 
 工具：`flyrat_pilot/tools/evaluate_imu_vio.py`（只依赖 numpy）。
-`docs/agent/odometry/vio_divergence.md` 里的飞行复盘用的是同一套统计口径。
+[`../reports/vio_divergence_20261121.md`](../reports/vio_divergence_20261121.md) 里的历史飞行复盘用的是同一套统计口径。
 
 ## 1. 结论
 
@@ -22,9 +22,9 @@
   - 这两点都只能造成 0.5% 量级和毫秒级的差别，**不可能产生 az 6～14 的
     ±4 m/s² 振荡**。
 - **帧窗口是重叠的，但后端会去重**：相邻帧的 IMU 窗口按 `imu_lookahead`
-  重叠约 10 ms（约 2 条），`schurvins_backend` 用
-  `sample.timestamp <= last_imu_timestamp` 丢弃重复，积分流连续、每条样本
-  恰好使用一次。504 s 飞行包里 25 170 条被"重复提供"、238 条"从未提供"，
+  重叠约 10 ms（约 2 条），`openvins_backend`（以及历史版本的 `schurvins_backend`）用
+  `s.timestamp <= last_imu_ts` 丢弃重复，积分流连续、每条样本
+  恰好使用一次。历史 504 s 飞行包里 25 170 条被"重复提供"、238 条"从未提供"，
   但积分流只少 238 条（0.24%）。
 - **现有录制里没有"40 s 以上 az 在 6～14 高频振荡"**：所有 40 s 级别的
   [6,14] 连续段都是静止段（az 稳定在 9.7，std ~0.01），振荡幅度在
@@ -59,11 +59,11 @@ MSP 回包 ──► ImuSample(raw counts) ──►─┤
 |---|---|---|
 | MSP 回调、写 bag、发遥测 | `flyrat_pilot/src/slam/msp_link.cpp` | 55 `convertImuSample`、58 `writeImu`、61 `publishImu` |
 | IMU 到达时间戳 | `libflyrat/src/msp_interact.cpp` | `handle_frame()` 的 `Clock::now()` |
-| 标定/去偏 | `libflyrat/src/slam/imu_converter.cpp` | `convertImuSample()` |
+| 标定/去偏 | `flyrat_pilot/src/slam/imu_converter.cpp` | `convertImuSample()` |
 | 缓冲 | `flyrat_pilot/src/core/imu_buffer.cpp` | `push`（丢弃落后 5 s 的样本）、`collect(begin,end]`、`waitFor` |
-| 每帧窗口 | `flyrat_pilot/src/pipeline/pipeline_loop.cpp` | 123 `end=stamp+lookahead`、135 `begin=stamp-history` |
-| 后端去重 | `libflyrat/src/odometry/schurvins_backend.cpp` | 443 `if (sample.timestamp <= last_imu_timestamp) continue;` |
-| 桥接换算 | `flyrat_play/ros2_ws/src/flyrat_pilot_bridge/src/pilot_bridge_node.cpp` | 380–388 |
+| 每帧窗口 | `flyrat_pilot/src/pipeline/pipeline_loop.cpp` | `end=stamp+lookahead`、`begin=stamp-history` |
+| 后端去重 | `libflyrat/src/odometry/openvins_backend.cpp` | `if (!std::isfinite(s.timestamp) || s.timestamp <= last_imu_ts) continue;` |
+| 桥接换算 | `flyrat_play/ros2_ws/src/flyrat_pilot_bridge/src/pilot_bridge_node.cpp` | `publishImu()` |
 
 ## 4. 三者等价性
 
@@ -85,8 +85,8 @@ MSP 回包 ──► ImuSample(raw counts) ──►─┤
 
 - 每帧取 `(last_frame_stamp, frame_stamp + 10 ms]`；首帧取
   `(stamp − 100 ms, stamp + 10 ms]`。
-- 相邻窗口重叠 10 ms ⇒ 边界处约 2 条样本被提供两次。504 s 包里共
-  25 170 条（24.9%）；因为 `schurvins_backend` 去重，**不会重复积分**。
+- 相邻窗口重叠 10 ms ⇒ 边界处约 2 条样本被提供两次。历史 504 s 包里共
+  25 170 条（24.9%）；因为 `openvins_backend` 按时间戳严格去重，**不会重复积分**。
 - 反向的问题也存在：若某帧的 `stamp + 10 ms` 之前没有新样本（流水线抖动），
   该帧会拿到 0 条或很少的样本（工具报 `windows<90%`）。504 s 包里
   `<90%` 3 帧、`<50%` 1 帧，可接受。

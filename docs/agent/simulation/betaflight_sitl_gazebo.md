@@ -16,8 +16,8 @@
                 │                                   │
    ┌────────────▼──────────────┐      ┌─────────────▼──────────────┐
    │ flyrat_play/ros2_ws/      │      │ flyrat_pilot/              │
-   │   flyrat_msp   (MSP 桥)   │      │   实机程序（无 ROS，占位）  │
-   │   flyrat_control (控制)   │      │   预留串口 / TCP MSP 接入   │
+   │   flyrat_msp   (MSP 桥)   │      │   实机程序（无 ROS）       │
+   │   flyrat_control (控制)   │      │   OpenVINS+ToF/建图/控制   │
    └────────────┬──────────────┘      └─────────────┬──────────────┘
                 ▼                                   │ 实机
    ┌──────────────────────────────┐                 ▼
@@ -448,9 +448,9 @@ mpc: cmd=(...) att_err=.. vel=(.. .. ..) att_thr=.. thr2acc=.. thr=.. err=(.. ..
 ### 8.2 `flyrat_pilot/`
 
 实机端程序，**不依赖 ROS**，链接同一份 `libflyrat`。目前 `flyrat_pilot`
-已经可以在 RK3566 上采集双目 MJPEG 与 IMU，运行 SchurVINS，并通过 TCP 5001
-把 `T_world_body` 回传主机（主机 `flyrat_pilot_bridge` 转成 ROS 2 话题/TF）。
-飞控的主飞行逻辑（姿态/位置控制、失效保护）仍是预留接口，尚未实现。
+已在 RK3566 上完整实现下视单目 OV9281 MPP 解码、200 Hz MSP IMU、单颗下视 ToF、
+OpenVINS 单目+ToF 里程计、异步 DBoW2 回环与 2.5D 高程建图以及 50 Hz 速度保持控制，
+并通过 TCP 5001 将位姿、地图与传感器遥测回传主机 `flyrat_pilot_bridge`。
 
 ```bash
 .script/build_pilot_arm.sh          # aarch64 静态交叉编译

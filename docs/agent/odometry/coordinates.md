@@ -1,266 +1,89 @@
-# 坐标系与变换说明
+# 坐标系约定、外参与 TF 链
 
-本文说明实机 ROS 2 链路中的坐标系：`sensor_receiver_node` 发布的 IMU/双目，
-`odometry_node` 使用的 body 系，以及 `odometry_map`、`imu_link`、
-`camera_left_optical_frame` 之间的关系。里程计接口和参数见
-[`overview.md`](overview.md)。
+最后更新：2026-12-07
 
-## 1. 约定
+本文档定义新版下视单目+ToF 硬件平台（BETAFPV CUBE G4 + OV9281 + 单颗 VL53L5CX）的完整坐标系、外参方向、REP-105 TF 树以及实机验证步骤。
 
-统一使用右手系和“目标系 ← 源系”的矩阵记号：
+## 1. 矩阵记号与基础坐标系
 
-- `T_a_b` 把**源系 b** 中的点变换到**目标系 a**，即 `p_a = T_a_b * p_b`。
-- 平移部分是源系原点在目标系中的坐标。
-- 旋转矩阵的**列**是源系三个轴在目标系中的方向。
+全仓库统一使用右手系与“目标系 ← 源系”记号：
+- `T_a_b` 将源系 `b` 中的点变换到目标系 `a`：`p_a = T_a_b * p_b`；
+- 平移列 `t` 是源系原点在目标系中的坐标；旋转矩阵的列向量是源系三轴在目标系中的方向。
 
-ROS 机体系 `imu_link` 使用 FLU：
-
-| 轴 | 方向 |
-|---|---|
-| x | 前 |
-| y | 左 |
-| z | 上 |
-
-相机系 `camera_left_optical_frame` 使用标准光学系：
-
-| 轴 | 方向 |
-|---|---|
-| x | 图像右 |
-| y | 图像下 |
-| z | 光轴向前 |
-
-## 2. 完整数据链
-
-```text
-MSP_RAW_IMU
-  │  Betaflight 原始计数
-  ▼
-sensor_receiver_node
-  │  尺度换算 + 轴向映射
-  ▼
-/flyrat/sensors/imu            frame_id = imu_link (FLU)
-/flyrat/sensors/stereo/...     frame_id = camera_*_optical_frame
-  │
-  ▼
-odometry_node
-  │  后端输出 T_world_camera
-  │  T_world_body = T_world_camera * T_camera_body
-  ▼
-/flyrat/odometry/odometry      odometry_map -> imu_link
-TF  odometry_map -> imu_link   （动态）
-TF  imu_link -> camera_left_optical_frame（静态，来自 imu.T_body_camera）
-TF  camera_left_optical_frame -> camera_right_optical_frame
-                                           （静态，来自 camera.T_left_right）
-```
-
-里程计后端约定 body 系就是 IMU 系，使用 FLU，重力方向 `(0, 0, -9.81)`。
-静止时加速度计应输出 `z ≈ +9.81 m/s²`。
-
-## 3. IMU 轴向映射
-
-本机实测 `MSP_RAW_IMU` 的加速度和陀螺仪都已经是 ROS FLU，不需要翻转：
-
-| 数据 | 原始约定 | 映射 | 参数 |
-|---|---|---|---|
-| 加速度 | 已是 FLU | `(x, y, z)` | `imu_accel_axis=none` |
-| 陀螺仪 | 已是 FLU，左偏航为正 | `(x, y, z)` | `imu_gyro_axis=none` |
-
-实测：静止水平 `linear_acceleration.z ≈ +9.81`；机头向左偏航时
-`angular_velocity.z ≈ +0.43 rad/s`；机头向右偏航时为负。
-
-`imu_gyro_axis` 的可选值：
-
-| 值 | 变换 | 适用情况 |
+| 坐标系 | 帧名（TF） | 轴向约定 |
 |---|---|---|
-| `none` | `(x, y, z)` | 原始数据已经是完整 FLU（当前实机） |
-| `bf_to_flu` | `(x, y, -z)` | 某些飞控的偏航为顺时针正，只翻 z |
-| `frd_to_flu` | `(x, -y, -z)` | 原始数据是 FRD |
+| 全局闭环地图系 | `map` | 重力对齐（z 向上），由 `LoopMapper` 4-DoF PGO 维护全局一致 |
+| 局部里程计系 | `odom` | 重力对齐（z 向上，初始 yaw 任意），平滑无跳变，供飞控使用 |
+| 机体 / IMU 系 | `imu_link` | ROS **FLU**：`+x` 前、`+y` 左、`+z` 上（水平静置加速度 `z ≈ +9.81 m/s²`） |
+| 下视相机光学系 | `camera_optical_frame` | 标准光学系：`+x` 图像右、`+y` 图像下、`+z` 光轴（朝下） |
+| 下视 ToF 光学系 | `tof_optical_frame` | `+z` 沿 ToF 测距光轴朝下，用于 `project_tof_points()` 3D 反投影 |
 
-`imu_accel_axis` 的可选值：
+## 2. 完整 REP-105 TF 树
 
-| 值 | 变换 | 适用情况 |
+```text
+map                                 (LoopMapper 全局一致地图帧)
+ └─► odom                           (动态 TF: T_map_odom，默认单位阵，回环后更新)
+      └─► imu_link                  (动态 TF: T_odom_body，OpenVINS 25 Hz 输出)
+           ├─► camera_optical_frame (静态 TF: imu.T_body_camera)
+           └─► tof_optical_frame    (静态 TF: tof.T_body_tof)
+```
+
+> **与旧版双目方案的关键变化**：OpenVINS 适配层内部已处理 `T_ItoC` 并直接输出机体位姿 **`T_odom_body`**，`flyrat_pilot` 与 `odometry_node` 不再在外部右乘 `T_camera_body`。
+
+## 3. IMU 轴向与 BETAFPV CUBE G4 核验
+
+BETAFPV CUBE G4 配置 `align_board_yaw = 270` 后，`MSP_RAW_IMU` 输出直接符合 ROS FLU（`imu_accel_axis=none`、`imu_gyro_axis=none`）：
+
+| 物理动作 | `/flyrat/sensors/imu` 期望输出 | 实机实测（2026-12-07） |
 |---|---|---|
-| `none` | `(x, y, z)` | 原始数据已经是 FLU（当前实机） |
-| `frd_to_flu` | `(x, -y, -z)` | 原始数据是 FRD |
+| 水平静置 | `linear_acceleration.z ≈ +9.81 m/s²`，x/y ≈ 0 | `(+0.06, +0.005, +9.90) m/s²` |
+| 水平向左偏航（俯视逆时针） | `angular_velocity.z > 0` | 待抬机复测确认 |
+| 抬头（机头上仰） | `angular_velocity.y < 0` | 待抬机复测确认 |
+| 向右滚转（右侧下沉） | `angular_velocity.x > 0` | 待抬机复测确认 |
 
-当前实机的判定依据：静止时 `linear_acceleration.z ≈ +9.81`，绕竖直轴向左
-（俯视逆时针）转时 `angular_velocity.z` 为正。因此两个数据流都不翻。
+ICM42605 刻度：`acc_lsb_per_g = 2048.0`（16g）、`gyro_lsb_per_dps = 16.4`（2000 dps）。[`imu_intrinsics.yaml`](../../../flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml) 当前保持 `imu_intrinsics_enable: false` 与 `imu_time_offset: 0.0`（中性占位），由 OpenVINS 在线估计零偏与时间偏移，待 Kalibr 标定后按需启用。
 
-### 3.1 IMU 尺度、轴失准与时间偏移
+## 4. 下视外参方向与名义占位值
 
-`kalibr_ws/calib-imu.yaml` 的 scale-misalignment 模型由
-`flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml` 加载，
-`sensor_receiver_node` 在发布前补偿：
-
-```text
-a_body = inv(M_acc) * a_raw
-a_gyro = C_gyro_i * a_body
-w_body = C_gyro_i^T * inv(M_gyr) * (w_raw - A * a_gyro)
-```
-
-零偏 `b_acc` / `b_gyr` 没有写入配置（Kalibr 把它建模成时变样条），应由里程计
-后端在线估计。`T_i_b` 为单位阵，即 IMU 芯片系与 `imu_link` 同向。
-
-同一文件还设置 `imu_time_offset`：Kalibr 估计 `t_imu = t_cam + 0.005105770 s`
-（cam0）。接收节点从 IMU 时间戳中减去这个值，让 IMU 与相机对齐。改标定结果时
-同时更新该文件。
-
-## 4. `imu.T_body_camera` 的方向
-
-配置中的 `imu.T_body_camera` 是**相机 → body**：
-
-```text
-p_body = T_body_camera * p_camera
-```
-
-不是 body → camera。它同时就是相机在 body 中的位姿 `T_body_camera`，所以
-`odometry_node` 在启动时读出后：
-
-- 静态 TF `imu_link -> camera_left_optical_frame` 直接使用
-  `T_body_camera`（TF 存的是 child 在 parent 中的位姿）；
-- 静态 TF `camera_left_optical_frame -> camera_right_optical_frame` 直接使用
-  `camera.T_left_right`（它把右目坐标变到左目：`p_left = T * p_right`）；
-- 求逆得到 `T_camera_body`，用于
-  `T_world_body = T_world_camera * T_camera_body`。
-
-如果手上拿到的是 body → camera（例如某些 CAD 或标定工具的输出），写入
-YAML 前必须求逆。
-
-## 5. 当前标定外参
-
-`libflyrat/configs/camera/uvc_640x480.yaml` 中的外参来自 `kalibr_ws/`
-（Aprilgrid 双目 + IMU-相机联合标定），不是占位值：
+配置文件 [`libflyrat/configs/camera/ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml) 当前标记 **`calibrated: false`**（名义几何占位值，仅用于软硬件联调）：
 
 ```yaml
+# 名义下视约定（p_body = T_body_camera * p_camera）：
+#   cam +x (图像右) -> body -y (机右)
+#   cam +y (图像下) -> body -x (机后)
+#   cam +z (光轴)   -> body -z (机下)
 imu:
-  T_body_camera: !!opencv-matrix
-    rows: 4
-    cols: 4
-    dt: d
-    data: [0.01898389545120597, -0.0028724480440791393, 0.9998156633878722, 0.042386487659436915,
-           0.9997530920477588, -0.011495945552930266, -0.019015734978936022, -0.04565232848455837,
-           0.011548448140020744, 0.9999297936745747, 0.0026535009853250343, 0.009187774336077164,
-           0.0, 0.0, 0.0, 1.0]
+  T_body_camera:
+    [ 0.0, -1.0,  0.0,  0.000,
+     -1.0,  0.0,  0.0,  0.000,
+      0.0,  0.0, -1.0, -0.020,
+      0.0,  0.0,  0.0,  1.0 ]
+
+tof:
+  T_body_tof:
+    [ 0.0, -1.0,  0.0,  0.000,
+     -1.0,  0.0,  0.0,  0.015,
+      0.0,  0.0, -1.0, -0.020,
+      0.0,  0.0,  0.0,  1.0 ]
 ```
 
-相机仍然是倒置安装，光轴大致朝 body 前方，但相对 body 有小角度偏差：
+OpenVINS 内部换算关系（`openvins_backend.cpp`）：
+- `R_ItoC = R_body_camera^T`
+- `p_IinC = -R_body_camera^T * p_cam_in_body`
 
-| 相机轴 | 在 body 中的方向 |
-|---|---|
-| 相机 x（图像右） | 约 body +y（左） |
-| 相机 y（图像下） | 约 body +z（上） |
-| 相机 z（光轴） | 约 body +x（前） |
+> **回填 Kalibr 外参时的方向检查**：Kalibr 输出的 `T_cam_imu` 是 `body -> camera`，写入 `imu.T_body_camera` 前必须**求逆**（`T_body_camera = T_cam_imu.inv()`），且旋转矩阵须满足正交且行列式为 `+1`。若下视 OV9281 模组在机架上相对上述名义方向旋转了 90°/180°，Kalibr 会自动求出准确旋转矩阵。
 
-平移是相机光心在 body 中的位置：前 +0.042386 m、左 -0.045652 m（即 IMU
-右侧 0.045652 m）、上 +0.009188 m。
-
-`camera.T_left_right` 同样来自 `kalibr_ws/calib-camchain.yaml`，是 Kalibr
-`cam1.T_cn_cnm1` 的逆（左目 ← 右目）：
-
-```yaml
-camera:
-  T_left_right: !!opencv-matrix
-    rows: 4
-    cols: 4
-    dt: d
-    data: [0.999952689916004, 4.83505034846312e-05, 0.009727054640603581, 0.06466722350146012,
-           -5.728347720749216e-05, 0.999999576917186, 0.0009180871726300503, 1.3218996064444315e-05,
-           -0.009727006135276871, -0.0009186009373615964, 0.9999522696228887, -0.0002998654991042714,
-           0.0, 0.0, 0.0, 1.0]
-```
-
-基线 0.064667 m，右目相对左目绕 y 轴约 0.558°。
-
-## 6. 如何调整
-
-### 6.1 只改 IMU 符号
-
-启动时覆盖参数，不改代码：
+## 5. TF 与 Foxglove 快速校验
 
 ```sh
-ros2 launch flyrat_sensors sensors.launch.py \
-  imu_accel_axis:=none \
-  imu_gyro_axis:=none
+# 1. 验证静态与动态 TF
+ros2 run tf2_ros tf2_echo map odom
+ros2 run tf2_ros tf2_echo odom imu_link
+ros2 run tf2_ros tf2_echo imu_link camera_optical_frame
+ros2 run tf2_ros tf2_echo imu_link tof_optical_frame
 ```
 
-### 6.2 改相机外参
-
-直接编辑 `libflyrat/configs/camera/uvc_640x480.yaml`。为避免每次
-`colcon build` 后安装目录不同步，运行时把 `camera_config_path` 指向源码树
-中的文件：
-
-```sh
-ros2 launch flyrat_odometry odometry.launch.py \
-  camera_config_path:=/workspaces/flyrat/libflyrat/configs/camera/uvc_640x480.yaml
-```
-
-`bringup.launch.py` 默认优先使用源码树中的配置。`odometry_node` 启动时会检查
-矩阵是否为有限值、旋转是否正交、行列式是否为 1；不满足会直接报错退出，不会
-带着错误矩阵运行。
-
-### 6.3 检查 TF 链
-
-```sh
-ros2 run tf2_ros tf2_echo odometry_map imu_link
-ros2 run tf2_ros tf2_echo imu_link camera_left_optical_frame
-ros2 run tf2_ros tf2_echo camera_left_optical_frame camera_right_optical_frame
-```
-
-第二条应输出 `T_body_camera`，即 `imu.T_body_camera` 本身（`tf2_echo` 打印的
-是把 target 的数据变换到 source 的矩阵）。若结果是它的逆，说明静态 TF 方向
-写反。第三条应输出 `camera.T_left_right`，标定值为平移约
-`(+0.064667, +0.0000132, -0.000300)`、绕 y 轴约 0.558°。
-
-## 7. 验证动作
-
-先启动 `sensor_receiver_node`，不启动里程计，单独检查 IMU：
-
-```sh
-ros2 topic echo /flyrat/sensors/imu --field linear_acceleration
-ros2 topic echo /flyrat/sensors/imu --field angular_velocity
-```
-
-| 动作 | 期望 |
-|---|---|
-| 静止水平放置 | `linear_acceleration.z ≈ +9.8`，x/y 接近 0 |
-| 绕竖直轴向左（俯视逆时针）偏航 | `angular_velocity.z > 0` |
-| 抬头 | `angular_velocity.y < 0` |
-| 右侧下沉（向右滚转） | `angular_velocity.x > 0` |
-
-如果左偏航时 `angular_velocity.z` 为负，`imu_gyro_axis` 改用 `bf_to_flu`
-（只翻 z）；如果 y 也相反，用 `frd_to_flu`（翻 y、z）。本机实测 `none`
-正确，不需要翻转。
-
-后端实现后，在 Foxglove 中：
-
-1. 固定坐标系选 `odometry_map`；
-2. 打开 `imu_link` 和 `camera_left_optical_frame` 的 TF；
-3. 手持设备缓慢平移、左右偏航、抬头低头；
-4. 观察 `imu_link` 的朝向是否与真实机体一致。
-
-不要在固定坐标系为 `imu_link` 时判断朝向；那样 `imu_link` 永远显示为单位姿态。
-
-## 8. 常见现象
-
-- **左偏航时轨迹向右**：优先检查 `angular_velocity.z` 符号和
-  `imu_gyro_axis`。
-- **机体滚转在相机系里像偏航**：相机光轴与 body x 平行，光学系的 z 就是
-  光轴；这是坐标分解，不是里程计算错。看 `imu_link`，不要看相机系。
-- **`imu_link` 绝对姿态在启动时漂移**：后端尚未完成重力对齐，世界系还没有
-  定义；等初始化完成后再判断。
-- **相机外参改了但运行没变化**：`camera_config_path` 指向的是安装目录中的旧
-  YAML；改指向源码树，或重新 `colcon build`。
-
-## 9. 相关提交
-
-| 提交 | 内容 | 对坐标的影响 |
-|---|---|---|
-| `22cc062` | 拆分加速度/陀螺仪轴向参数 | 引入 `bf_to_flu`，只翻陀螺仪 z |
-| `4d0005c` | 把陀螺仪默认值改成 `none` | **回归**：静态检查只看了加速度 z，没有覆盖偏航符号，左偏航仍为负 |
-| `0675026` | 发布机体位姿、对齐传感器时间戳 | `T_world_body = T_world_camera * T_camera_body`，数值链路正确 |
-| `2e9e00b` | 占位外参改为倒置正视前方 | 相机 z 与 body x 平行，滚转在相机系里表现为绕光轴旋转 |
-
-本轮用实机逐项复测后确认：本机陀螺仪原始数据已经是 FLU，默认应为
-`imu_gyro_axis=none`。左偏航实测 `angular_velocity.z ≈ +0.43 rad/s`，
-右偏航为负；此前默认 `bf_to_flu` 会把偏航方向翻反。如果后续再改轴向，
-请按第 7 节的偏航、俯仰、滚转三个动作逐项验证，不要只用静止加速度判断。
+Foxglove 3D 面板建议设置：
+- **Fixed frame** 选 `map`（观察回环与 2.5D 高程地图）或 `odom`（观察局部平滑里程计）；
+- 打开 TF（确认 `camera_optical_frame` 与 `tof_optical_frame` 的蓝色 z 轴均指向机体下方）；
+- 手持无人机离地 0.6–1.5 m 做平移与偏航，确认 `imu_link` 运动方向与真实世界一致。

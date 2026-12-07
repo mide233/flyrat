@@ -1,4 +1,6 @@
-# VIO 变散复盘：2026-11-21 飞行录制
+# VIO 变散复盘：2026-11-21 飞行录制（历史归档）
+
+> **归档说明**：本文记录旧平台（**RadioLinkF722 + 前视双目 SchurVINS + `VerticalCorrector`**）上的飞行发散排查。2026-12 硬件重构后上述组件均已移除，当前方案改为 **BETAFPV CUBE G4 + 下视单目 OpenVINS（紧耦合卡方门控 ToF EKF）+ `VerticalKalmanFilter` + 异步 `LoopMapper`**（详见 [`../odometry/overview.md`](../odometry/overview.md) 与 [`../estimation/velocity.md`](../estimation/velocity.md)）。本文保留原始证据，作为电机振动整流效应与 ToF 门控设计的参考教训。
 
 数据：`/userdata/flyrat/raw/20170804_090036_1030/sensor_bag.bin`（910 MB，
 1280x480@25，FLYRATB2）。共 12 588 帧相机、100 947 条 IMU（200 Hz）、
@@ -278,7 +280,7 @@ acc_bias_random_walk_sigma  = calibration.acc_walk * 100
 `P_ba` 变大后视觉更新就能把 `ba` 拉过去吸收偏差，而不是让速度误差一路累积。
 
 `acc_noise = 2.99e-3` 描述的是安静的传感器；电机转起来后有约 1.4 m/s² RMS 的
-宽带振动（见 [`imu_vio_input_eval.md`](imu_vio_input_eval.md) 的振动实测），
+宽带振动（见 [`imu_vio_input_eval.md`](../odometry/imu_vio_input_eval.md) 的振动实测），
 等效噪声远大于此。放大 10 倍是同一个思路的另一条路径：
 预测协方差整体变大，视觉更新的话语权随之提高。它不像偏置游走那样依赖
 `ba` 的可观测性，因此更"稳"，也更容易在参数扫描中出现平台区。

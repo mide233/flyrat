@@ -68,8 +68,9 @@ ey = vy_des - v_H.y
 不需要和飞控 yaw 对齐。VIO yaw 自身的缓慢漂移仍然存在，因此“前”会随时间
 缓慢旋转；这是速度保持，不是航向保持。
 
-垂直方向使用世界 z 速度：ToF 有效时用 `VerticalCorrector` 的 `corrected_vz`，
+垂直方向使用世界 z 速度：ToF 有效时用 `VerticalKalmanFilter` 输出的 `corrected_vz`，
 ToF 无效时用 `VIO velocity.world.z()`。不使用机体系速度的 z 分量。
+（控制环始终消费平滑无跳变的 `odom` 帧速度与航向，不受 `LoopMapper` 回环跳变影响。）
 
 ## 4. 数据流与线程
 
@@ -225,7 +226,7 @@ throttle = clamp(hover_throttle + Kp_z·e + Ki_z·∫e, throttle_min, throttle_m
 ### 5.2.1 垂直观测链路（一维卡尔曼）与 2026-11-22 的掉高度
 
 垂直速度由 `VerticalKalmanFilter`（`libflyrat/src/estimation/vertical_kalman.cpp`）
-给出，**不再使用 `VerticalCorrector`**（后者已标记 deprecated，只留给 ROS 节点）：
+给出，**旧版 `VerticalCorrector` 已从仓库移除**：
 
 ```text
 状态 x = [h, v]ᵀ        h = 离地高度, v = 爬升率（向上为正）
