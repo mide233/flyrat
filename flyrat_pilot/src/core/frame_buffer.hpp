@@ -19,12 +19,11 @@ namespace flyrat::pilot {
 
 struct FramePacket {
     // The MPP decoder owns the NV12/NV16 luma plane, the CPU fallback owns a
-    // cv::Mat. left/right are strided views into one of them; keeping the
-    // owner alive keeps those views valid in the queue.
+    // cv::Mat. `image` is a strided grayscale view into one of them; keeping
+    // the owner alive keeps that view valid in the queue.
     std::shared_ptr<std::vector<std::uint8_t>> storage;
     cv::Mat owner;
-    cv::Mat left;
-    cv::Mat right;
+    cv::Mat image;
     double stamp_s = 0.0;
     std::uint64_t sequence = 0;
     std::chrono::steady_clock::time_point decoded_at {};

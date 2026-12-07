@@ -35,7 +35,7 @@
 #   FLYRAT_POSE_PORT      telemetry listen port, default 5001
 #   FLYRAT_AUTOSTART      1 to enable boot start (default), 0 keeps it disabled
 #   BIN                   pilot binary (default build/arm/flyrat_pilot)
-#   CAMERA_CONFIG         default libflyrat/configs/camera/uvc_640x480.yaml
+#   CAMERA_CONFIG         default libflyrat/configs/camera/ov9281_640x400.yaml
 #   IMU_CONFIG            default flyrat_play/ros2_ws/src/flyrat_sensors/\
 #                         config/imu_intrinsics.yaml
 #
@@ -79,7 +79,8 @@ alt | forward | full) ;;
 esac
 
 BIN="${BIN:-${REPO_ROOT}/build/arm/flyrat_pilot}"
-CAMERA_CONFIG="${CAMERA_CONFIG:-${REPO_ROOT}/libflyrat/configs/camera/uvc_640x480.yaml}"
+CAMERA_CONFIG="${CAMERA_CONFIG:-${REPO_ROOT}/libflyrat/configs/camera/ov9281_640x400.yaml}"
+BRIEF_PATTERN="${BRIEF_PATTERN:-${REPO_ROOT}/libflyrat/configs/vocab/brief_pattern.yml}"
 IMU_CONFIG="${IMU_CONFIG:-${REPO_ROOT}/flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml}"
 HOVER="${FLYRAT_HOVER_THROTTLE:-0.535}"
 RATE="${FLYRAT_CONTROL_RATE:-50}"
@@ -113,7 +114,7 @@ cat >"${TMP}/pilot.sh" <<PILOT
 set -u
 
 BASE=/userdata/flyrat
-CAM=/dev/v4l/by-id/usb-DECXIN_DECXIN_Camera_01.00.00-video-index0
+CAM=/dev/v4l/by-id/usb-Generic_USB_Camera_200901010001-video-index0
 MSP=/dev/ttyS3
 STAGE="\${FLYRAT_STAGE:-${STAGE}}"
 HOVER="\${FLYRAT_HOVER_THROTTLE:-${HOVER}}"
@@ -172,6 +173,7 @@ while [ "\$attempt" -le 3 ]; do
         --velocity-log "\$BASE/data/control/velocity_\${name}.csv" \\
         \$rec_args \\
         --trajectory "\$BASE/data/traj/traj_\${name}.tum" \\
+        --map-trajectory "\$BASE/data/traj/map_\${name}.tum" \\
         >>"\$BASE/data/log/pilot_\${name}.log" 2>&1
     rc=\$?
     runtime=\$((\$(date +%s) - start))
@@ -200,7 +202,7 @@ cat >"${TMP}/record.sh" <<RECORD
 set -u
 
 BASE=/userdata/flyrat
-CAM=/dev/v4l/by-id/usb-DECXIN_DECXIN_Camera_01.00.00-video-index0
+CAM=/dev/v4l/by-id/usb-Generic_USB_Camera_200901010001-video-index0
 MSP=/dev/ttyS3
 POSE_ADDRESS="\${FLYRAT_POSE_ADDRESS:-0.0.0.0}"
 POSE_PORT="\${FLYRAT_POSE_PORT:-5001}"
@@ -247,6 +249,7 @@ echo "record: bag dir \$dir, telemetry \$POSE_ADDRESS:\$POSE_PORT"
     --pose-address "\$POSE_ADDRESS" --pose-port "\$POSE_PORT" \\
     --record "\$dir" \\
     --trajectory "\$BASE/data/traj/traj_\${stamp}.tum" \\
+    --map-trajectory "\$BASE/data/traj/map_\${stamp}.tum" \\
     >>"\$BASE/data/log/record_\${stamp}.log" 2>&1
 rc=\$?
 echo "record exited rc=\$rc after bag dir \$dir"
@@ -326,10 +329,13 @@ esac
 INIT
 
 echo "==> installing to /userdata/flyrat"
-"${ADB[@]}" shell 'mkdir -p /userdata/flyrat/bin /userdata/flyrat/config /userdata/flyrat/run /userdata/flyrat/data/log /userdata/flyrat/data/control /userdata/flyrat/data/traj'
+"${ADB[@]}" shell 'mkdir -p /userdata/flyrat/bin /userdata/flyrat/config /userdata/flyrat/vocab /userdata/flyrat/run /userdata/flyrat/data/log /userdata/flyrat/data/control /userdata/flyrat/data/traj'
 "${ADB[@]}" push "${BIN}" /userdata/flyrat/bin/flyrat_pilot >/dev/null
 "${ADB[@]}" push "${CAMERA_CONFIG}" /userdata/flyrat/config/camera.yaml >/dev/null
 "${ADB[@]}" push "${IMU_CONFIG}" /userdata/flyrat/config/imu.yaml >/dev/null
+if [ -f "${BRIEF_PATTERN}" ]; then
+    "${ADB[@]}" push "${BRIEF_PATTERN}" /userdata/flyrat/vocab/brief_pattern.yml >/dev/null
+fi
 "${ADB[@]}" push "${TMP}/pilot.sh" /userdata/flyrat/run/pilot.sh >/dev/null
 "${ADB[@]}" push "${TMP}/record.sh" /userdata/flyrat/run/record.sh >/dev/null
 "${ADB[@]}" push "${TMP}/S60flyrat-pilot" /etc/init.d/S60flyrat-pilot >/dev/null

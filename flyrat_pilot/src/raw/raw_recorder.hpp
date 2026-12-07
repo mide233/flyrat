@@ -8,7 +8,7 @@
 #include <memory>
 #include <string>
 
-#include "flyrat/hardware/stereo_jpeg_source.hpp"
+#include "flyrat/hardware/mono_jpeg_source.hpp"
 
 namespace flyrat::pilot {
 
@@ -27,8 +27,8 @@ struct RawRecorderConfig {
     std::string gyro_axis = "none";
 
     bool camera_enabled = true;
-    hardware::StereoJpegConfig camera;
-    std::string camera_layout = "side_by_side";
+    hardware::MonoJpegConfig camera;
+    std::string camera_layout = "mono";
     // Fail instead of continuing when the camera cannot negotiate the requested
     // capture rate.
     bool require_capture_fps = false;
@@ -55,7 +55,7 @@ struct RawRecorderStats {
 
     bool preview_connected = false;
     std::uint64_t preview_priority_sent = 0;
-    std::uint64_t preview_stereo_sent = 0;
+    std::uint64_t preview_image_sent = 0;
     std::uint64_t preview_dropped = 0;
     bool preview_enabled = false;
 };

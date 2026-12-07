@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "app_options.hpp"
 #include "capture/frame_decoder.hpp"
@@ -16,7 +18,9 @@
 #include "core/imu_buffer.hpp"
 #include "core/odometry_state.hpp"
 #include "diagnostics/trace_writer.hpp"
-#include "flyrat/hardware/stereo_jpeg_source.hpp"
+#include "flyrat/estimation/tof_height.hpp"
+#include "flyrat/hardware/mono_jpeg_source.hpp"
+#include "flyrat/mapping/loop_mapper.hpp"
 #include "flyrat/odometry/odometry.hpp"
 #include "pipeline/vertical_pipeline.hpp"
 #include "sensor_bag.hpp"
@@ -38,6 +42,21 @@ double processCpuTimeSeconds()
         + static_cast<double>(value.tv_nsec) * 1e-9;
 }
 
+std::vector<std::uint8_t> copyContiguousGray(const cv::Mat& img)
+{
+    std::vector<std::uint8_t> out(
+        static_cast<std::size_t>(img.rows) * static_cast<std::size_t>(img.cols));
+    if (img.isContinuous()) {
+        std::memcpy(out.data(), img.data, out.size());
+    } else {
+        for (int r = 0; r < img.rows; ++r) {
+            std::memcpy(out.data() + static_cast<std::size_t>(r) * img.cols,
+                img.ptr<std::uint8_t>(r), static_cast<std::size_t>(img.cols));
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 PipelineResult run_pipeline(PipelineContext& context)
@@ -46,11 +65,12 @@ PipelineResult run_pipeline(PipelineContext& context)
 
     const Options& options = *context.options;
     flyrat::odometry::Odometry& odometry = *context.odometry;
+    flyrat::mapping::LoopMapper* mapper = context.mapper;
     VerticalPipeline& vertical_pipeline = *context.vertical;
     FrameBuffer& frame_buffer = *context.frame_buffer;
     ImuBuffer& imu_buffer = *context.imu_buffer;
     FrameDecoder& decoder = *context.decoder;
-    flyrat::hardware::StereoJpegSource& camera = *context.camera;
+    flyrat::hardware::MonoJpegSource& camera = *context.camera;
     PoseStream& pose_stream = *context.pose_stream;
     TraceWriter& trace = *context.trace;
     BagWriter* bag = context.bag;
@@ -66,15 +86,25 @@ PipelineResult run_pipeline(PipelineContext& context)
     const std::atomic<bool>& replay_finished = *context.replay_finished;
     std::atomic<bool>& stop = *context.stop;
     std::atomic<bool>& reset = *context.reset;
-    const Eigen::Matrix4d& T_body_camera = context.T_body_camera;
+    const Eigen::Isometry3d& T_body_tof = context.T_body_tof;
+    const float tof_fov_deg = context.tof_fov_deg;
     const bool replaying = context.replaying;
 
     double last_frame_s = -1.0;
     double last_pose_s = -1.0;
+    Eigen::Quaterniond last_attitude = Eigen::Quaterniond::Identity();
+    bool have_attitude = false;
+
     std::uint64_t processed = 0;
     std::uint64_t published = 0;
     std::uint64_t invalid = 0;
     std::uint64_t skipped = 0;
+    std::uint64_t tof_ekf_updates = 0;
+    std::uint32_t last_published_loops = 0;
+    auto last_map_publish = Clock::now();
+    const auto map_publish_period = std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<double>(1.0 / std::max(0.1, options.map_publish_hz)));
+
     auto last_report = Clock::now();
     std::uint64_t last_report_processed = 0;
     std::uint64_t last_report_received = frame_buffer.received();
@@ -91,9 +121,15 @@ PipelineResult run_pipeline(PipelineContext& context)
         if (reset.exchange(false)) {
             odometry.reset();
             vertical_pipeline.reset();
+            if (mapper) {
+                mapper->reset();
+            }
             last_frame_s = -1.0;
             last_pose_s = -1.0;
-            std::cerr << "flyrat_pilot: odometry reset\n";
+            have_attitude = false;
+            last_attitude = Eigen::Quaterniond::Identity();
+            last_published_loops = 0;
+            std::cerr << "flyrat_pilot: odometry & map reset\n";
         }
 
         auto frame = frame_buffer.takeLatest();
@@ -143,6 +179,35 @@ PipelineResult run_pipeline(PipelineContext& context)
             last_frame_s = frame->stamp_s;
             continue;
         }
+
+        // Snapshot latest downward ToF frame once for both OpenVINS tightly-
+        // coupled height EKF update and the 1-D vertical filter / mapper.
+        std::optional<flyrat::hardware::TofFrame> tof_frame;
+        double tof_stamp_s = 0.0;
+        {
+            std::lock_guard<std::mutex> lock(tof_state_mutex);
+            tof_frame = latest_down_tof;
+            tof_stamp_s = latest_down_tof_stamp_s;
+        }
+
+        flyrat::odometry::TofDepthHint tof_hint;
+        if (tof_frame && options.odometry_tof_ekf) {
+            const double tof_age = std::abs(frame->stamp_s - (tof_stamp_s - options.tof_delay_ms / 1000.0));
+            if (tof_age <= 0.15) {
+                const auto pre_h = flyrat::estimation::extract_downward_height(
+                    *tof_frame,
+                    have_attitude ? last_attitude : Eigen::Quaterniond::Identity(),
+                    tof_stamp_s - options.tof_delay_ms / 1000.0,
+                    vertical_pipeline.tof_config());
+                if (pre_h.valid) {
+                    tof_hint.valid = true;
+                    tof_hint.height_m = pre_h.height_m;
+                    tof_hint.sigma_m = options.odometry_tof_sigma;
+                    tof_hint.timestamp = pre_h.stamp_s;
+                }
+            }
+        }
+
         const auto track_start = Clock::now();
         const double track_age_ms
             = (std::chrono::duration<double>(
@@ -151,13 +216,10 @@ PipelineResult run_pipeline(PipelineContext& context)
                   - frame->stamp_s)
             * 1000.0;
         const auto result = odometry.track(
-            flyrat::odometry::ImageView { frame->left.cols, frame->left.rows,
-                static_cast<int>(frame->left.step),
-                frame->left.ptr<std::uint8_t>() },
-            flyrat::odometry::ImageView { frame->right.cols, frame->right.rows,
-                static_cast<int>(frame->right.step),
-                frame->right.ptr<std::uint8_t>() },
-            frame->stamp_s, imu);
+            flyrat::odometry::ImageView { frame->image.cols, frame->image.rows,
+                static_cast<int>(frame->image.step),
+                frame->image.ptr<std::uint8_t>() },
+            frame->stamp_s, imu, tof_hint.valid ? &tof_hint : nullptr);
         const double track_ms
             = std::chrono::duration<double, std::milli>(
                   Clock::now() - track_start)
@@ -169,6 +231,9 @@ PipelineResult run_pipeline(PipelineContext& context)
         ++report_frames;
         last_frame_s = frame->stamp_s;
         ++processed;
+        if (result.tof_update_accepted) {
+            ++tof_ekf_updates;
+        }
 
         flyrat::sensors::PosePayload payload;
         const auto publish_start = Clock::now();
@@ -182,26 +247,22 @@ PipelineResult run_pipeline(PipelineContext& context)
         double vertical_ms = 0.0;
         double bag_ms = 0.0;
         double csv_ms = 0.0;
+
+        const std::int64_t publish_ns = static_cast<std::int64_t>(std::llround(
+            (result.pose.valid ? result.timestamp : frame->stamp_s) * 1e9));
+
         if (result.pose.valid) {
-            Eigen::Matrix4d T_world_camera = Eigen::Matrix4d::Identity();
-            T_world_camera.block<3, 3>(0, 0)
-                = result.pose.orientation.toRotationMatrix();
-            T_world_camera.block<3, 1>(0, 3) = result.pose.position;
-            const Eigen::Matrix4d T_world_body
-                = T_world_camera * T_body_camera.inverse();
-            Eigen::Quaterniond orientation(T_world_body.block<3, 3>(0, 0));
+            // OpenVINS directly outputs the FLU body pose T_odom_body.
+            Eigen::Quaterniond orientation = result.pose.orientation;
             orientation.normalize();
+            const Eigen::Matrix3d R_odom_body = orientation.toRotationMatrix();
+            last_attitude = orientation;
+            have_attitude = true;
 
-            const double raw_z = T_world_body(2, 3);
-            Eigen::Vector3d world_velocity = result.velocity.world;
+            const Eigen::Vector3d& p_odom_body = result.pose.position;
+            const double raw_z = p_odom_body.z();
+            const Eigen::Vector3d world_velocity = result.velocity.world;
 
-            std::optional<flyrat::hardware::TofFrame> tof_frame;
-            double tof_stamp_s = 0.0;
-            {
-                std::lock_guard<std::mutex> lock(tof_state_mutex);
-                tof_frame = latest_down_tof;
-                tof_stamp_s = latest_down_tof_stamp_s;
-            }
             const VerticalSample vertical
                 = vertical_pipeline.update(result.timestamp, raw_z,
                     world_velocity, result.velocity.valid, tof_frame,
@@ -222,8 +283,7 @@ PipelineResult run_pipeline(PipelineContext& context)
                 auto& state = control_snapshot.state;
                 state.vio_valid = result.velocity.valid
                     && result.state == flyrat::odometry::State::kTracking;
-                state.yaw_rad = std::atan2(
-                    T_world_body(1, 0), T_world_body(0, 0));
+                state.yaw_rad = std::atan2(R_odom_body(1, 0), R_odom_body(0, 0));
                 state.velocity_world = world_velocity;
                 state.body_to_world = orientation;
                 state.have_body_attitude = true;
@@ -235,8 +295,7 @@ PipelineResult run_pipeline(PipelineContext& context)
                           .count();
             }
 
-            payload.position = { T_world_body(0, 3), T_world_body(1, 3),
-                corrected_z };
+            payload.position = { p_odom_body.x(), p_odom_body.y(), corrected_z };
             payload.orientation = { orientation.x(), orientation.y(),
                 orientation.z(), orientation.w() };
             if (result.velocity.valid) {
@@ -248,11 +307,49 @@ PipelineResult run_pipeline(PipelineContext& context)
             payload.valid = 1;
             last_pose_s = result.timestamp;
             ++published;
+
+            // Feed asynchronous LoopMapper on recommended keyframes.
+            if (mapper && result.is_keyframe) {
+                flyrat::mapping::KeyframeInput kf;
+                kf.timestamp = result.timestamp;
+                kf.T_odom_body = Eigen::Isometry3d::Identity();
+                kf.T_odom_body.linear() = R_odom_body;
+                kf.T_odom_body.translation() = Eigen::Vector3d(
+                    p_odom_body.x(), p_odom_body.y(), corrected_z);
+                kf.width = frame->image.cols;
+                kf.height = frame->image.rows;
+                kf.gray_image = copyContiguousGray(frame->image);
+                kf.tof_height_m = vertical.tof_height;
+                kf.tof_valid = vertical.tof_valid;
+
+                if (tof_frame) {
+                    const auto tof_pts_sensor = flyrat::hardware::project_tof_points(
+                        *tof_frame, tof_fov_deg);
+                    kf.tof_points_body.reserve(tof_pts_sensor.size());
+                    for (const auto& pt : tof_pts_sensor) {
+                        const Eigen::Vector3d p_body = T_body_tof
+                            * Eigen::Vector3d(pt.x, pt.y, pt.z);
+                        kf.tof_points_body.push_back(p_body.cast<float>());
+                    }
+                }
+
+                if (!result.map_points.empty()) {
+                    const Eigen::Isometry3d T_body_odom = kf.T_odom_body.inverse();
+                    kf.visual_points_body.reserve(result.map_points.size());
+                    for (const auto& mp : result.map_points) {
+                        const Eigen::Vector3d p_body = T_body_odom * mp.position;
+                        if (p_body.allFinite() && p_body.norm() < 15.0) {
+                            kf.visual_points_body.push_back(p_body.cast<float>());
+                        }
+                    }
+                }
+
+                mapper->addKeyframe(std::move(kf));
+            }
+
             if (bag) {
-                // Keep the raw VIO pose in the bag; the corrected output can
-                // be reproduced offline with the recorded ToF stream.
                 const auto bag_start = Clock::now();
-                bag->writePose(result.timestamp, T_world_body.block<3, 1>(0, 3),
+                bag->writePose(result.timestamp, p_odom_body,
                     orientation, true, stateCode(result.state));
                 bag_ms = std::chrono::duration<double, std::milli>(
                     Clock::now() - bag_start)
@@ -276,9 +373,31 @@ PipelineResult run_pipeline(PipelineContext& context)
         }
 
         const auto pose_start = Clock::now();
-        pose_stream.publish(payload,
-            static_cast<std::int64_t>(std::llround(
-                (result.pose.valid ? result.timestamp : frame->stamp_s) * 1e9)));
+        pose_stream.publish(payload, publish_ns);
+
+        // Broadcast map transform, loop graph, 2.5D elevation grid, and point
+        // cloud at map_publish_hz (or immediately when a new loop closes).
+        if (mapper) {
+            const auto now_pub = Clock::now();
+            const auto mst = mapper->stats();
+            const bool new_loop = (mst.loop_closures > last_published_loops);
+            if (new_loop || (now_pub - last_map_publish >= map_publish_period)) {
+                const auto snap = mapper->snapshot();
+                pose_stream.publishMapTransform(snap.map_transform, publish_ns);
+                if (!snap.loop_graph.keyframes.empty()) {
+                    pose_stream.publishLoopGraph(snap.loop_graph, publish_ns);
+                }
+                if (!snap.elevation_grid.cells.empty()) {
+                    pose_stream.publishElevationGrid(snap.elevation_grid, publish_ns);
+                }
+                if (!snap.map_points.empty()) {
+                    pose_stream.publishMapPoints(snap.map_points, publish_ns);
+                }
+                last_published_loops = mst.loop_closures;
+                last_map_publish = now_pub;
+            }
+        }
+
         const double pose_ms = std::chrono::duration<double, std::milli>(
             Clock::now() - pose_start)
                                    .count();
@@ -324,8 +443,7 @@ PipelineResult run_pipeline(PipelineContext& context)
                 = std::chrono::duration<double>(now - last_report).count();
             const double cpu_s = processCpuTimeSeconds();
             const double cpu_pct = (cpu_s - last_cpu_s) / wall_s * 100.0;
-            struct rusage usage {
-            };
+            struct rusage usage {};
             getrusage(RUSAGE_SELF, &usage);
             const auto received = frame_buffer.received();
             const auto camera_stats = camera.stats();
@@ -350,11 +468,19 @@ PipelineResult run_pipeline(PipelineContext& context)
                       << " skipped=" << skipped
                       << " imu=" << imu_buffer.size()
                       << " tof=" << tof_frames.load()
+                      << " tof_ekf=" << tof_ekf_updates
                       << " vz=" << report_vz
                       << " tof_h=" << report_tof_h
                       << " tof_age=" << report_tof_age
-                      << " vflag=" << (report_vertical_valid ? 1 : 0)
-                      << " camera_drops=" << decoder.errors()
+                      << " vflag=" << (report_vertical_valid ? 1 : 0);
+            if (mapper) {
+                const auto mst = mapper->stats();
+                std::cerr << " kfs=" << mst.keyframes
+                          << " loops=" << mst.loop_closures
+                          << " cells=" << mst.elevation_cells
+                          << " bow=" << (mst.using_bow ? 1 : 0);
+            }
+            std::cerr << " camera_drops=" << decoder.errors()
                       << " decode_fallbacks=" << decoder.fallbacks()
                       << " cam_frames=" << source_frames
                       << " cam_running=" << source_running

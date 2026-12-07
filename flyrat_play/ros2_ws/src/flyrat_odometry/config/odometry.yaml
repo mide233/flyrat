@@ -1,14 +1,11 @@
 odometry_node:
   ros__parameters:
-    left_topic: /flyrat/sensors/stereo/left/image_raw
-    right_topic: /flyrat/sensors/stereo/right/image_raw
+    image_topic: /flyrat/sensors/mono/image_raw
     imu_topic: /flyrat/sensors/imu
-    mode: imu_stereo
-    world_frame: odometry_map
+    world_frame: odom
     body_frame: imu_link
-    camera_frame: camera_left_optical_frame
-    right_camera_frame: camera_right_optical_frame
-    sync_slop: 0.010
+    camera_frame: camera_optical_frame
+    tof_frame: tof_optical_frame
     imu_buffer_seconds: 1.0
     imu_lookahead: 0.015
     imu_initial_history: 0.1
@@ -16,11 +13,17 @@ odometry_node:
     path_publish_period: 0.2
     status_period: 1.0
     trajectory_path: ""
-    # Down-facing ToF vertical correction. The VIO height is corrected with
-    # the sensor-0 range; horizontal velocity still comes from VIO.
+    # Downward ToF height fusion (both tightly-coupled EKF update in OpenVINS
+    # and 1-D vertical Kalman filter).
     enable_tof_vertical: true
     tof_topic: /flyrat/sensors/tof_0
-    tof_lever_z: 0.0
+    tof_lever_z: -0.02
     tof_delay_ms: 0.0
-    vertical_kz: 0.25
-    vertical_kv: 0.8
+    vertical_accel_noise: 1.5
+    vertical_tof_sigma: 0.02
+    # OpenVINS tuning
+    num_pts: 150
+    max_clones: 11
+    max_slam: 25
+    use_zupt: true
+    tof_ekf_sigma: 0.04

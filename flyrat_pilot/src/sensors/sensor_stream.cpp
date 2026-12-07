@@ -97,7 +97,7 @@ struct SensorStreamServer::Impl {
         }
         std::lock_guard<std::mutex> lock(queue_mu);
         priority_queue.clear();
-        stereo_queue.clear();
+        image_queue.clear();
     }
 
     void open_server(const std::string& address, int port)
@@ -151,15 +151,15 @@ struct SensorStreamServer::Impl {
             std::move(payload)));
     }
 
-    void send_stereo(std::uint32_t width, std::uint32_t height,
+    void send_mono(std::uint32_t width, std::uint32_t height,
         const std::uint8_t* jpeg, std::size_t size, std::int64_t device_time_ns)
     {
         if (!running) {
             return;
         }
-        enqueue_stereo(sensors::encode_frame(sensors::MessageType::kStereoJpeg,
+        enqueue_image(sensors::encode_frame(sensors::MessageType::kMonoJpeg,
             ++sequence, device_time_ns,
-            sensors::encode_stereo_jpeg(width, height, jpeg, size)));
+            sensors::encode_mono_jpeg(width, height, jpeg, size)));
     }
 
     void enqueue_priority(std::vector<std::uint8_t> frame)
@@ -177,18 +177,18 @@ struct SensorStreamServer::Impl {
         queue_cv.notify_one();
     }
 
-    void enqueue_stereo(std::vector<std::uint8_t> frame)
+    void enqueue_image(std::vector<std::uint8_t> frame)
     {
         std::lock_guard<std::mutex> lock(queue_mu);
         if (client_fd < 0) {
-            ++counters.stereo_dropped;
+            ++counters.image_dropped;
             return;
         }
-        if (stereo_queue.size() >= 4) {
-            stereo_queue.pop_front();
-            ++counters.stereo_dropped;
+        if (image_queue.size() >= 4) {
+            image_queue.pop_front();
+            ++counters.image_dropped;
         }
-        stereo_queue.push_back(std::move(frame));
+        image_queue.push_back(std::move(frame));
         queue_cv.notify_one();
     }
 
@@ -197,11 +197,11 @@ struct SensorStreamServer::Impl {
         while (running) {
             std::vector<std::uint8_t> frame;
             int fd = -1;
-            bool stereo = false;
+            bool is_image = false;
             {
                 std::unique_lock<std::mutex> lock(queue_mu);
                 queue_cv.wait_for(lock, std::chrono::milliseconds(200), [this] {
-                    return !running || !priority_queue.empty() || !stereo_queue.empty();
+                    return !running || !priority_queue.empty() || !image_queue.empty();
                 });
                 if (!running) {
                     break;
@@ -209,16 +209,16 @@ struct SensorStreamServer::Impl {
                 if (!priority_queue.empty()) {
                     frame = std::move(priority_queue.front());
                     priority_queue.pop_front();
-                } else if (!stereo_queue.empty()) {
-                    frame = std::move(stereo_queue.front());
-                    stereo_queue.pop_front();
-                    stereo = true;
+                } else if (!image_queue.empty()) {
+                    frame = std::move(image_queue.front());
+                    image_queue.pop_front();
+                    is_image = true;
                 }
                 fd = client_fd;
                 if (fd < 0) {
                     if (!frame.empty()) {
-                        if (stereo) {
-                            ++counters.stereo_dropped;
+                        if (is_image) {
+                            ++counters.image_dropped;
                         } else {
                             ++counters.priority_dropped;
                         }
@@ -232,16 +232,16 @@ struct SensorStreamServer::Impl {
             if (!send_all(fd, frame)) {
                 close_client(fd);
                 std::lock_guard<std::mutex> lock(queue_mu);
-                if (stereo) {
-                    ++counters.stereo_dropped;
+                if (is_image) {
+                    ++counters.image_dropped;
                 } else {
                     ++counters.priority_dropped;
                 }
                 continue;
             }
             std::lock_guard<std::mutex> lock(queue_mu);
-            if (stereo) {
-                ++counters.stereo_sent;
+            if (is_image) {
+                ++counters.image_sent;
             } else {
                 ++counters.priority_sent;
             }
@@ -283,7 +283,7 @@ struct SensorStreamServer::Impl {
                 }
                 client_fd = fd;
                 priority_queue.clear();
-                stereo_queue.clear();
+                image_queue.clear();
                 counters.connected = true;
             }
             std::cerr << label << ": host connected\n";
@@ -342,7 +342,7 @@ struct SensorStreamServer::Impl {
     mutable std::mutex queue_mu;
     std::condition_variable queue_cv;
     std::deque<std::vector<std::uint8_t>> priority_queue;
-    std::deque<std::vector<std::uint8_t>> stereo_queue;
+    std::deque<std::vector<std::uint8_t>> image_queue;
 };
 
 SensorStreamServer::SensorStreamServer(std::string label)
@@ -392,13 +392,13 @@ void SensorStreamServer::send_tof(const sensors::TofPayload& payload,
         sensors::encode_tof(payload), device_time_ns);
 }
 
-void SensorStreamServer::send_stereo(std::uint32_t width, std::uint32_t height,
+void SensorStreamServer::send_mono(std::uint32_t width, std::uint32_t height,
     const std::uint8_t* jpeg, std::size_t size, std::int64_t device_time_ns)
 {
     if (!impl_->connected()) {
         return;
     }
-    impl_->send_stereo(width, height, jpeg, size, device_time_ns);
+    impl_->send_mono(width, height, jpeg, size, device_time_ns);
 }
 
 SensorStreamStats SensorStreamServer::stats() const

@@ -155,15 +155,16 @@ def main():
     accel_signs = axis_signs(args.accel_axis or imu_meta.get("accel_axis", "none"))
     gyro_signs = axis_signs(args.gyro_axis or imu_meta.get("gyro_axis", "none"))
 
+    layout = camera_meta.get("layout", "mono")
+    is_mono = (layout == "mono") or args.no_split
+
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
     cam0 = output / "cam0"
     cam1 = output / "cam1"
     if not args.no_images:
-        if args.no_split:
-            cam0.mkdir(exist_ok=True)
-        else:
-            cam0.mkdir(exist_ok=True)
+        cam0.mkdir(exist_ok=True)
+        if not is_mono:
             cam1.mkdir(exist_ok=True)
 
     imu_handle = None
@@ -186,7 +187,7 @@ def main():
     if not args.no_images:
         cam0_handle, cam0_writer = open_writer(output / "cam0.csv")
         cam0_writer.writerow(["timestamp", "filename"])
-        if not args.no_split:
+        if not is_mono:
             cam1_handle, cam1_writer = open_writer(output / "cam1.csv")
             cam1_writer.writerow(["timestamp", "filename"])
 
@@ -242,13 +243,13 @@ def main():
                     if args.no_images:
                         continue
                     image = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8),
-                                         cv2.IMREAD_COLOR)
+                                         cv2.IMREAD_GRAYSCALE if is_mono else cv2.IMREAD_COLOR)
                     if image is None:
                         bad_images += 1
                         continue
                     height, width = image.shape[:2]
                     name = time_map.filename(t_ns) + ".png"
-                    if args.no_split:
+                    if is_mono:
                         cv2.imwrite(str(cam0 / name), image)
                         cam0_writer.writerow(["%.9f" % time_map.timestamp(t_ns), name])
                         counts["cam0"] += 1
@@ -304,7 +305,7 @@ def main():
         json.dump({"raw": metadata, "export": exported}, handle, indent=2)
         handle.write("\n")
 
-    if not args.no_split and not args.no_images and counts["cam0"] > 0:
+    if not args.no_images and counts["cam0"] > 0 and (layout == "mono" or not args.no_split):
         script = output / "make_kalibr_bag.sh"
         script.write_text(
             "#!/usr/bin/env bash\n"
@@ -312,9 +313,6 @@ def main():
             "cd \"$(dirname \"$0\")\"\n"
             "kalibr_bagcreater --folder . --output-bag calibration.bag\n")
         script.chmod(0o755)
-    elif args.no_split:
-        print("note: --no-split keeps the side-by-side image; "
-              "no Kalibr bag script was generated", file=sys.stderr)
 
     print("exported %d IMU samples, %d images (%d/%d) in %.2f s"
           % (counts["imu"], counts["images"], counts["cam0"], counts["cam1"], duration))

@@ -20,7 +20,6 @@ find_package(geometry_msgs REQUIRED)
 find_package(diagnostic_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(tf2_ros REQUIRED)
-find_package(message_filters REQUIRED)
 find_package(flyrat_sensors_interfaces REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc)
 
@@ -44,14 +43,13 @@ target_link_libraries(odometry_node PRIVATE
   ${diagnostic_msgs_TARGETS}
   ${std_srvs_TARGETS}
   tf2_ros::tf2_ros
-  message_filters::message_filters
   ${OpenCV_LIBS})
 target_compile_options(odometry_node PRIVATE -Wall -Wextra)
 
 install(TARGETS odometry_node RUNTIME DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 install(FILES
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../../../libflyrat/configs/camera/uvc_640x480.yaml"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../../../libflyrat/configs/camera/ov9281_640x400.yaml"
   DESTINATION share/${PROJECT_NAME}/config)
 
 ament_package()

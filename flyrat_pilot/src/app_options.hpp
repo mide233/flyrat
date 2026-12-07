@@ -13,7 +13,7 @@ namespace flyrat::pilot {
 
 struct Options {
     std::string camera_config
-        = "/workspaces/flyrat/libflyrat/configs/camera/uvc_640x480.yaml";
+        = "/workspaces/flyrat/libflyrat/configs/camera/ov9281_640x400.yaml";
     std::string imu_config
         = "/workspaces/flyrat/flyrat_play/ros2_ws/src/flyrat_sensors/config/"
           "imu_intrinsics.yaml";
@@ -22,37 +22,49 @@ struct Options {
     int msp_raw_rc_hz = 50;
     bool tof = false;
     std::string tof_i2c = "/dev/i2c-2";
+    int tof_resolution = 4; // 4 (4x4 @ up to 60 Hz) or 8 (8x8 @ up to 15 Hz)
     int tof_hz = 60;
     double tof_lever_z = 0.0;
     double tof_delay_ms = 0.0;
     double vertical_accel_noise = 1.5;
     double vertical_tof_sigma = 0.02;
     std::string camera_device = "/dev/video10";
-    int width = 1280;
-    int height = 480;
+    int width = 640;
+    int height = 400;
     int fps = 25;
     std::string decode = "cpu";
     std::string pose_address = "127.0.0.1";
     int pose_port = 5001;
     std::string trajectory = "/tmp/flyrat_pilot.tum";
+    std::string map_trajectory;
     double imu_lookahead = 0.010;
     double imu_history = 0.1;
-    // Estimator tuning for offline experiments; see odometry::Tuning.
+
+    // OpenVINS mono-inertial + downward ToF tuning; see odometry::Tuning.
     double odometry_acc_scale = 1.0;
     double odometry_acc_bias_x = 0.0;
     double odometry_acc_bias_y = 0.0;
     double odometry_acc_bias_z = 0.0;
     double odometry_gyro_scale = 1.0;
     double odometry_imu_delay_s = 0.0;
-    double odometry_obs_stddev = 2.0;
-    int odometry_max_fts_drop = 100;
-    double odometry_acc_noise_scale = 10.0;
+    double odometry_acc_noise_scale = 1.0;
     double odometry_gyro_noise_scale = 1.0;
-    double odometry_acc_walk_scale = 100.0;
+    double odometry_acc_walk_scale = 1.0;
     double odometry_gyro_walk_scale = 1.0;
-    double odometry_zupt_sigma = 0.0;
-    double odometry_zupt_accel_std = 0.3;
-    double odometry_zupt_gyro_max_dps = 5.0;
+    int odometry_num_pts = 150;
+    int odometry_max_clones = 11;
+    int odometry_max_slam = 25;
+    bool odometry_use_zupt = true;
+    bool odometry_tof_ekf = true;
+    double odometry_tof_sigma = 0.04;
+
+    // Onboard loop closure & 2.5D mapping (flyrat::mapping::LoopMapper).
+    bool mapping = true;
+    std::string vocab_path;
+    std::string brief_pattern_path;
+    double map_grid_resolution_m = 0.10;
+    double map_publish_hz = 1.0;
+
     int opencv_threads = 2;
     double warmup_s = 1.0;
     int max_frames = 0;

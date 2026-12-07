@@ -14,19 +14,20 @@ void printUsage(const char* program)
 {
     std::cout
         << "Usage: " << program << " [options]\n"
-        << "  --camera-config PATH   stereo calibration YAML\n"
+        << "  --camera-config PATH   downward mono+IMU+ToF calibration YAML\n"
         << "  --imu-config PATH      IMU scale/misalignment YAML\n"
-        << "  --msp-device DEV       flight controller serial device\n"
+        << "  --msp-device DEV       flight controller serial device (default /dev/ttyS3)\n"
         << "  --msp-baud BAUD        MSP baud rate (default 921600)\n"
         << "  --msp-raw-rc-hz HZ     pre-override RC poll rate (default 50, 0 off)\n"
-        << "  --tof                  record the four VL53L5CX sensors (owns i2c-2;\n"
+        << "  --tof                  enable downward VL53L5CX ToF sensor (owns i2c-2;\n"
         << "                         stop flyrat_sensor_forwarder first)\n"
         << "  --tof-i2c DEV          ToF I2C device (default /dev/i2c-2)\n"
-        << "  --tof-hz HZ            ToF ranging rate, 4x4 only (default 60)\n"
+        << "  --tof-resolution N     ToF zone grid: 4 (4x4, default) or 8 (8x8)\n"
+        << "  --tof-hz HZ            ToF ranging rate (default 60 at 4x4, max 15 at 8x8)\n"
         << "  --tof-lever-z M        ToF sensor z in body frame, down negative\n"
         << "  --tof-delay-ms MS      ToF timestamp delay (default 0)\n"
         << "  --vertical-accel-noise Q  vertical Kalman acceleration noise (default 1.5)\n"
-        << "  --vertical-tof-sigma M    ToF range noise, metres (default 0.02)\n"
+        << "  --vertical-tof-sigma M    vertical filter ToF noise, metres (default 0.02)\n"
         << "  --velocity-log PATH    write per-frame velocity CSV\n"
         << "  --control              enable VIO/ToF velocity hold (default off)\n"
         << "  --control-dry-run      compute control but do not send MSP RC\n"
@@ -49,35 +50,41 @@ void printUsage(const char* program)
         << "  --control-rate HZ      control loop rate (default 50)\n"
         << "  --control-ignore-armed bench only: ignore MSP armed flag\n"
         << "  --camera-device DEV    V4L2 MJPEG device (default /dev/video10)\n"
-        << "  --width N              side-by-side width (default 1280)\n"
-        << "  --height N             image height (default 480)\n"
+        << "  --width N              mono camera width (default 640)\n"
+        << "  --height N             mono camera height (default 400)\n"
         << "  --fps N                delivered camera frame rate (default 25);\n"
         << "                         capture always runs at the sensor maximum\n"
         << "  --decode MODE          MJPEG decoder: cpu (default) or mpp\n"
-        << "  --pose-address ADDR    pose stream listen address\n"
-        << "  --pose-port PORT       pose stream port (default 5001)\n"
-        << "  --trajectory PATH      TUM output, empty disables\n"
+        << "  --pose-address ADDR    telemetry stream listen address (default 127.0.0.1)\n"
+        << "  --pose-port PORT       telemetry stream port (default 5001)\n"
+        << "  --trajectory PATH      odom TUM output, empty disables\n"
+        << "  --map-trajectory PATH  loop-closed map TUM output, empty disables\n"
         << "  --imu-lookahead SEC    IMU samples after each frame (default 0.010)\n"
         << "  --imu-history SEC      IMU history for the first frame (default 0.1)\n"
         << "  --acc-scale F          scale accelerometer input (default 1.0)\n"
         << "  --acc-bias X,Y,Z       accelerometer bias in m/s^2 (default 0,0,0)\n"
         << "  --gyro-scale F         scale gyroscope input (default 1.0)\n"
         << "  --imu-delay SEC        extra camera-IMU delay (default 0.0)\n"
-        << "  --obs-stddev PX        visual observation sigma in pixels (default 2.0)\n"
-        << "  --max-fts-drop N       feature drop before a frame is dropped as\n"
-        << "                         lost (default 100)\n"
-        << "  --acc-noise-scale F    IMU accel noise multiplier (default 10)\n"
+        << "  --acc-noise-scale F    IMU accel noise multiplier (default 1.0)\n"
         << "  --gyro-noise-scale F   IMU gyro noise multiplier (default 1.0)\n"
-        << "  --acc-walk-scale F     accel bias random-walk multiplier (default 100)\n"
+        << "  --acc-walk-scale F     accel bias random-walk multiplier (default 1.0)\n"
         << "  --gyro-walk-scale F    gyro bias random-walk multiplier (default 1.0)\n"
-        << "  --zupt-sigma MPS       zero-velocity update sigma; 0 disables\n"
-        << "  --zupt-accel-std MS2   max accel std for a zero-velocity update (default 0.3)\n"
-        << "  --zupt-gyro-max DPS    max mean gyro rate for a zero-velocity update (default 5.0)\n"
+        << "  --num-pts N            OpenVINS max tracked features (default 150)\n"
+        << "  --max-clones N         OpenVINS sliding-window clones (default 11)\n"
+        << "  --max-slam N           OpenVINS max SLAM landmarks (default 25)\n"
+        << "  --no-zupt              disable OpenVINS zero-velocity updates\n"
+        << "  --no-tof-ekf           disable tightly-coupled ToF EKF height update\n"
+        << "  --tof-ekf-sigma M      ToF EKF update noise sigma (default 0.04)\n"
+        << "  --no-mapping           disable onboard loop closure & 2.5D elevation map\n"
+        << "  --vocab PATH           DBoW2 BRIEF binary vocabulary (brief_k10L6.bin)\n"
+        << "  --brief-pattern PATH   BRIEF pattern YAML (brief_pattern.yml)\n"
+        << "  --map-grid-res M       2.5D elevation grid cell size in m (default 0.10)\n"
+        << "  --map-publish-hz HZ    map snapshot broadcast rate (default 1.0)\n"
         << "  --opencv-threads N     OpenCV worker threads (default 2)\n"
         << "  --warmup SEC           drop camera frames before SLAM starts (default 1.0)\n"
         << "  --max-frames N         stop after N processed frames (testing)\n"
         << "  --trace DIR            write per-frame timing CSVs to DIR\n"
-        << "  --record DIR           record camera JPEG + IMU into DIR\n"
+        << "  --record DIR           record camera JPEG + IMU + ToF into DIR\n"
         << "  --replay DIR           replay a recorded DIR instead of camera/MSP\n"
         << "  --check-config         validate calibration files and exit\n";
 }
@@ -107,6 +114,8 @@ Options parseOptions(int argc, char** argv)
             options.tof = true;
         } else if (arg == "--tof-i2c") {
             options.tof_i2c = value("--tof-i2c");
+        } else if (arg == "--tof-resolution") {
+            options.tof_resolution = std::stoi(value("--tof-resolution"));
         } else if (arg == "--tof-hz") {
             options.tof_hz = std::stoi(value("--tof-hz"));
         } else if (arg == "--tof-lever-z") {
@@ -189,6 +198,8 @@ Options parseOptions(int argc, char** argv)
             options.pose_port = std::stoi(value("--pose-port"));
         } else if (arg == "--trajectory") {
             options.trajectory = value("--trajectory");
+        } else if (arg == "--map-trajectory") {
+            options.map_trajectory = value("--map-trajectory");
         } else if (arg == "--imu-lookahead") {
             options.imu_lookahead = std::stod(value("--imu-lookahead"));
         } else if (arg == "--imu-history") {
@@ -206,10 +217,6 @@ Options parseOptions(int argc, char** argv)
             options.odometry_gyro_scale = std::stod(value("--gyro-scale"));
         } else if (arg == "--imu-delay") {
             options.odometry_imu_delay_s = std::stod(value("--imu-delay"));
-        } else if (arg == "--obs-stddev") {
-            options.odometry_obs_stddev = std::stod(value("--obs-stddev"));
-        } else if (arg == "--max-fts-drop") {
-            options.odometry_max_fts_drop = std::stoi(value("--max-fts-drop"));
         } else if (arg == "--acc-noise-scale") {
             options.odometry_acc_noise_scale = std::stod(value("--acc-noise-scale"));
         } else if (arg == "--gyro-noise-scale") {
@@ -218,12 +225,28 @@ Options parseOptions(int argc, char** argv)
             options.odometry_acc_walk_scale = std::stod(value("--acc-walk-scale"));
         } else if (arg == "--gyro-walk-scale") {
             options.odometry_gyro_walk_scale = std::stod(value("--gyro-walk-scale"));
-        } else if (arg == "--zupt-sigma") {
-            options.odometry_zupt_sigma = std::stod(value("--zupt-sigma"));
-        } else if (arg == "--zupt-accel-std") {
-            options.odometry_zupt_accel_std = std::stod(value("--zupt-accel-std"));
-        } else if (arg == "--zupt-gyro-max") {
-            options.odometry_zupt_gyro_max_dps = std::stod(value("--zupt-gyro-max"));
+        } else if (arg == "--num-pts") {
+            options.odometry_num_pts = std::stoi(value("--num-pts"));
+        } else if (arg == "--max-clones") {
+            options.odometry_max_clones = std::stoi(value("--max-clones"));
+        } else if (arg == "--max-slam") {
+            options.odometry_max_slam = std::stoi(value("--max-slam"));
+        } else if (arg == "--no-zupt") {
+            options.odometry_use_zupt = false;
+        } else if (arg == "--no-tof-ekf") {
+            options.odometry_tof_ekf = false;
+        } else if (arg == "--tof-ekf-sigma") {
+            options.odometry_tof_sigma = std::stod(value("--tof-ekf-sigma"));
+        } else if (arg == "--no-mapping") {
+            options.mapping = false;
+        } else if (arg == "--vocab") {
+            options.vocab_path = value("--vocab");
+        } else if (arg == "--brief-pattern") {
+            options.brief_pattern_path = value("--brief-pattern");
+        } else if (arg == "--map-grid-res") {
+            options.map_grid_resolution_m = std::stod(value("--map-grid-res"));
+        } else if (arg == "--map-publish-hz") {
+            options.map_publish_hz = std::stod(value("--map-publish-hz"));
         } else if (arg == "--opencv-threads") {
             options.opencv_threads = std::stoi(value("--opencv-threads"));
         } else if (arg == "--warmup") {
@@ -245,8 +268,8 @@ Options parseOptions(int argc, char** argv)
             throw std::runtime_error("unknown option: " + arg);
         }
     }
-    if (options.width <= 0 || options.height <= 0 || (options.width % 2) != 0) {
-        throw std::runtime_error("width must be positive and even");
+    if (options.width <= 0 || options.height <= 0) {
+        throw std::runtime_error("width and height must be positive");
     }
     if (options.fps <= 0 || options.pose_port <= 0 || options.pose_port > 65535) {
         throw std::runtime_error("invalid fps or pose port");
@@ -260,14 +283,25 @@ Options parseOptions(int argc, char** argv)
     if (options.tof_i2c.empty()) {
         throw std::runtime_error("--tof-i2c requires a device path");
     }
-    if (options.tof_hz < 1 || options.tof_hz > 60) {
-        throw std::runtime_error("ToF rate must be between 1 and 60 Hz at 4x4");
+    if (options.tof_resolution != 4 && options.tof_resolution != 8) {
+        throw std::runtime_error("--tof-resolution must be 4 or 8");
+    }
+    const int max_tof_hz = (options.tof_resolution == 8) ? 15 : 60;
+    if (options.tof_hz < 1 || options.tof_hz > max_tof_hz) {
+        throw std::runtime_error("ToF rate out of range for selected resolution");
     }
     if (options.tof_delay_ms < 0.0) {
         throw std::runtime_error("ToF delay must be non-negative");
     }
     if (options.vertical_accel_noise <= 0.0 || options.vertical_tof_sigma <= 0.0) {
-        throw std::runtime_error("vertical gains must be non-negative");
+        throw std::runtime_error("vertical gains must be positive");
+    }
+    if (options.odometry_num_pts < 20 || options.odometry_max_clones < 4
+        || options.odometry_max_slam < 0 || options.odometry_tof_sigma <= 0.0) {
+        throw std::runtime_error("invalid OpenVINS tuning parameters");
+    }
+    if (options.map_grid_resolution_m <= 0.01 || options.map_publish_hz <= 0.0) {
+        throw std::runtime_error("invalid mapping parameters");
     }
     if (options.control_stage != "alt" && options.control_stage != "forward" &&
         options.control_stage != "full") {
@@ -282,29 +316,16 @@ Options parseOptions(int argc, char** argv)
     if (options.control_max_tilt <= 0.0 || options.control_max_tilt > 80.0) {
         throw std::runtime_error("control tilt must be between 0 and 80 degrees");
     }
-    if (options.control_max_accel <= 0.0) {
-        throw std::runtime_error("--max-accel must be positive");
+    if (options.control_max_accel <= 0.0 || options.control_pulse_tilt <= 0.0) {
+        throw std::runtime_error("--max-accel and --pulse-tilt must be positive");
     }
-    if (options.control_pulse_tilt <= 0.0) {
-        throw std::runtime_error("--pulse-tilt must be positive");
+    if (options.control_kp_vertical < 0.0 || options.control_ki_vertical < 0.0
+        || options.control_ki_horizontal < 0.0 || options.control_min_height < 0.0) {
+        throw std::runtime_error("control gains and min height must be non-negative");
     }
-    if (options.control_kp_vertical < 0.0) {
-        throw std::runtime_error("--kp-vertical must be non-negative");
-    }
-    if (options.control_ki_vertical < 0.0) {
-        throw std::runtime_error("--ki-vertical must be non-negative");
-    }
-    if (options.control_ki_horizontal < 0.0) {
-        throw std::runtime_error("--ki-horizontal must be non-negative");
-    }
-    if (options.control_min_height < 0.0) {
-        throw std::runtime_error("minimum height must be non-negative");
-    }
-    if (options.control_pitch_sign != 1.0 && options.control_pitch_sign != -1.0) {
-        throw std::runtime_error("pitch sign must be +1 or -1");
-    }
-    if (options.control_roll_sign != 1.0 && options.control_roll_sign != -1.0) {
-        throw std::runtime_error("roll sign must be +1 or -1");
+    if ((options.control_pitch_sign != 1.0 && options.control_pitch_sign != -1.0)
+        || (options.control_roll_sign != 1.0 && options.control_roll_sign != -1.0)) {
+        throw std::runtime_error("pitch/roll sign must be +1 or -1");
     }
     if (options.control_rate_hz < 10 || options.control_rate_hz > 100) {
         throw std::runtime_error("control rate must be between 10 and 100 Hz");
@@ -327,6 +348,5 @@ Options parseOptions(int argc, char** argv)
     }
     return options;
 }
-
 
 } // namespace flyrat::pilot

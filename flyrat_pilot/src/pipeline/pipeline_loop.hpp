@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //
-// The per-frame processing loop: waits for a decoded frame, feeds IMU and
-// images to the estimator, corrects the vertical state with the ToF, publishes
-// the pose and records the per-frame timings.
+// The per-frame processing loop: waits for a decoded mono frame, feeds IMU +
+// downward ToF depth hint into OpenVINS, fuses the 1-D vertical filter, hands
+// keyframes to the asynchronous LoopMapper, and publishes odometry + map
+// telemetry to the host bridge.
 #pragma once
 
 #include <atomic>
@@ -12,15 +13,20 @@
 #include <optional>
 
 #include <Eigen/Core>
+#include <Eigen/Geometry>
 
 #include "flyrat/hardware/tof.hpp"
 
 namespace flyrat::hardware {
-class StereoJpegSource;
+class MonoJpegSource;
 }
 
 namespace flyrat::odometry {
 class Odometry;
+}
+
+namespace flyrat::mapping {
+class LoopMapper;
 }
 
 namespace flyrat::pilot {
@@ -38,11 +44,12 @@ struct Options;
 struct PipelineContext {
     const Options* options = nullptr;
     flyrat::odometry::Odometry* odometry = nullptr;
+    flyrat::mapping::LoopMapper* mapper = nullptr;
     VerticalPipeline* vertical = nullptr;
     FrameBuffer* frame_buffer = nullptr;
     ImuBuffer* imu_buffer = nullptr;
     FrameDecoder* decoder = nullptr;
-    flyrat::hardware::StereoJpegSource* camera = nullptr;
+    flyrat::hardware::MonoJpegSource* camera = nullptr;
     PoseStream* pose_stream = nullptr;
     TraceWriter* trace = nullptr;
     BagWriter* bag = nullptr;
@@ -59,7 +66,8 @@ struct PipelineContext {
 
     std::atomic<bool>* stop = nullptr;
     std::atomic<bool>* reset = nullptr;
-    Eigen::Matrix4d T_body_camera = Eigen::Matrix4d::Identity();
+    Eigen::Isometry3d T_body_tof = Eigen::Isometry3d::Identity();
+    float tof_fov_deg = 45.0f;
     bool replaying = false;
 };
 

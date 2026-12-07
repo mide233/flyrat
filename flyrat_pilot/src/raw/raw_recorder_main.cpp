@@ -25,9 +25,9 @@ void usage(const char* program) {
     std::printf(
         "Usage: %s --output DIR [options]\n"
         "\n"
-        "Records raw MSP IMU counts and native MJPEG stereo frames. No IMU\n"
-        "intrinsics, axis mapping, time offset, undistortion or splitting is\n"
-        "applied. Use tools/raw_export.py to produce Kalibr input.\n"
+        "Records raw MSP IMU counts and native MJPEG mono frames. No IMU\n"
+        "intrinsics, axis mapping, time offset or undistortion is applied.\n"
+        "Use tools/raw_export.py to produce Kalibr input.\n"
         "\n"
         "Output:\n"
         "  --output DIR                 directory for raw_sensors.bin\n"
@@ -47,14 +47,14 @@ void usage(const char* program) {
         "\n"
         "Camera:\n"
         "  --camera-device DEV          V4L2 device (default /dev/video10)\n"
-        "  --camera-width PX            full side-by-side width (default 1280)\n"
-        "  --camera-height PX           height (default 480)\n"
-        "  --camera-capture-fps FPS     requested capture rate (default 60)\n"
+        "  --camera-width PX            width (default 640)\n"
+        "  --camera-height PX           height (default 400)\n"
+        "  --camera-capture-fps FPS     requested capture rate (0 = max, default 0)\n"
         "  --camera-fps FPS             delivered/kept rate; extra frames are dropped (default "
         "20)\n"
-        "  --layout NAME                side_by_side (default)\n"
+        "  --layout NAME                mono (default) or side_by_side\n"
         "  --require-capture-fps        fail when the camera negotiates less than requested\n"
-        "  --no-stereo                  do not record camera\n"
+        "  --no-camera                  do not record camera\n"
         "\n"
         "Preview:\n"
         "  --preview                    stream raw IMU and JPEG to a host while recording\n"
@@ -144,10 +144,10 @@ void print_stats(const flyrat::pilot::RawRecorderStats& stats) {
         static_cast<double>(stats.bytes) / (1024.0 * 1024.0));
     if (stats.preview_enabled) {
         std::printf(
-            "raw recorder: preview %s  IMU frames %llu  stereo frames %llu  dropped %llu\n",
+            "raw recorder: preview %s  IMU frames %llu  image frames %llu  dropped %llu\n",
             stats.preview_connected ? "connected" : "waiting",
             static_cast<unsigned long long>(stats.preview_priority_sent),
-            static_cast<unsigned long long>(stats.preview_stereo_sent),
+            static_cast<unsigned long long>(stats.preview_image_sent),
             static_cast<unsigned long long>(stats.preview_dropped));
     }
 }
@@ -157,9 +157,9 @@ void print_stats(const flyrat::pilot::RawRecorderStats& stats) {
 int main(int argc, char** argv) {
     flyrat::pilot::RawRecorderConfig config;
     config.camera.device = "/dev/video10";
-    config.camera.width = 1280;
-    config.camera.height = 480;
-    config.camera.capture_fps = 60;
+    config.camera.width = 640;
+    config.camera.height = 400;
+    config.camera.capture_fps = 0;
     config.camera.fps = 20;
 
     double duration_s = 0.0;
@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
                 config.camera_layout = value();
             } else if (arg == "--require-capture-fps") {
                 config.require_capture_fps = true;
-            } else if (arg == "--no-stereo") {
+            } else if (arg == "--no-camera" || arg == "--no-stereo") {
                 config.camera_enabled = false;
             } else if (arg == "--preview") {
                 config.preview_enabled = true;
@@ -238,8 +238,8 @@ int main(int argc, char** argv) {
         if (self_test) {
             return flyrat::pilot::run_raw_bag_self_test();
         }
-        if (config.camera_layout != "side_by_side") {
-            throw std::invalid_argument("only --layout side_by_side is supported");
+        if (config.camera_layout != "mono" && config.camera_layout != "side_by_side") {
+            throw std::invalid_argument("--layout must be mono or side_by_side");
         }
         if (config.imu_hz <= 0) {
             throw std::invalid_argument("--imu-hz must be positive");

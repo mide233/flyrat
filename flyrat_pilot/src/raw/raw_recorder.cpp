@@ -27,7 +27,7 @@ using flyrat::steady_now_ns;
 using flyrat::system_now_ns;
 using flyrat::to_ns;
 
-std::string camera_stats_json(const hardware::StereoJpegStats& stats) {
+std::string camera_stats_json(const hardware::MonoJpegStats& stats) {
     std::ostringstream out;
     out << "{\"frames\":" << stats.frames << ",\"driver_dropped\":" << stats.dropped
         << ",\"errors\":" << stats.errors << ",\"throttled\":" << stats.throttled
@@ -44,7 +44,7 @@ struct RawRecorder::Impl {
 
     RawRecorderConfig config;
     std::unique_ptr<MspInteract> msp;
-    std::unique_ptr<hardware::StereoJpegSource> camera;
+    std::unique_ptr<hardware::MonoJpegSource> camera;
     std::unique_ptr<RawBagWriter> bag;
     std::unique_ptr<SensorStreamServer> preview;
     RawBagMetadata metadata;
@@ -54,7 +54,7 @@ struct RawRecorder::Impl {
     bool started = false;
     bool last_link_state = false;
     bool have_link_state = false;
-    hardware::StereoJpegStats last_camera_stats{};
+    hardware::MonoJpegStats last_camera_stats{};
     bool have_last_camera_stats = false;
     LinkStats last_link_stats{};
     bool have_last_link_stats = false;
@@ -84,7 +84,7 @@ struct RawRecorder::Impl {
         }
     }
 
-    void on_image(const hardware::StereoJpegFrame& frame) {
+    void on_image(const hardware::MonoJpegFrame& frame) {
         if (!bag || frame.jpeg.empty()) {
             return;
         }
@@ -93,7 +93,7 @@ struct RawRecorder::Impl {
         images.fetch_add(1, std::memory_order_relaxed);
 
         if (preview) {
-            preview->send_stereo(static_cast<std::uint32_t>(frame.width),
+            preview->send_mono(static_cast<std::uint32_t>(frame.width),
                 static_cast<std::uint32_t>(frame.height), frame.jpeg.data(),
                 frame.jpeg.size(), stamp_ns);
         }
@@ -110,7 +110,7 @@ struct RawRecorder::Impl {
             message.empty() ? "" : ": ", message.c_str());
     }
 
-    void check_capture_rate(const hardware::StereoJpegStats& stats) const {
+    void check_capture_rate(const hardware::MonoJpegStats& stats) const {
         const int requested = config.camera.capture_fps;
         if (requested <= 0 || stats.capture_fps + 0.5 >= requested) {
             return;
@@ -136,7 +136,7 @@ struct RawRecorder::Impl {
             out.bytes = bag_stats.bytes_written;
         }
         if (camera) {
-            const hardware::StereoJpegStats camera_stats = camera->stats();
+            const hardware::MonoJpegStats camera_stats = camera->stats();
             out.throttled = camera_stats.throttled;
             out.driver_dropped = camera_stats.dropped;
             out.capture_fps = camera_stats.capture_fps;
@@ -155,14 +155,14 @@ struct RawRecorder::Impl {
             const SensorStreamStats stream_stats = preview->stats();
             out.preview_connected = stream_stats.connected;
             out.preview_priority_sent = stream_stats.priority_sent;
-            out.preview_stereo_sent = stream_stats.stereo_sent;
-            out.preview_dropped = stream_stats.priority_dropped + stream_stats.stereo_dropped;
+            out.preview_image_sent = stream_stats.image_sent;
+            out.preview_dropped = stream_stats.priority_dropped + stream_stats.image_dropped;
         } else if (have_last_preview_stats) {
             out.preview_connected = last_preview_stats.connected;
             out.preview_priority_sent = last_preview_stats.priority_sent;
-            out.preview_stereo_sent = last_preview_stats.stereo_sent;
+            out.preview_image_sent = last_preview_stats.image_sent;
             out.preview_dropped =
-                last_preview_stats.priority_dropped + last_preview_stats.stereo_dropped;
+                last_preview_stats.priority_dropped + last_preview_stats.image_dropped;
         }
         if (start_time.time_since_epoch().count() != 0) {
             out.elapsed_s =
@@ -208,7 +208,7 @@ struct RawRecorder::Impl {
 
         std::ostringstream event;
         event << "{\"event\":\"sensor_stats\"";
-        hardware::StereoJpegStats camera_stats;
+        hardware::MonoJpegStats camera_stats;
         bool have_camera_stats = false;
         if (camera) {
             camera_stats = camera->stats();
@@ -254,9 +254,9 @@ struct RawRecorder::Impl {
             event << ",\"preview\":{\"connected\":"
                   << (stream.connected ? "true" : "false")
                   << ",\"priority_sent\":" << stream.priority_sent
-                  << ",\"stereo_sent\":" << stream.stereo_sent
+                  << ",\"image_sent\":" << stream.image_sent
                   << ",\"dropped\":"
-                  << (stream.priority_dropped + stream.stereo_dropped) << '}';
+                  << (stream.priority_dropped + stream.image_dropped) << '}';
         }
         event << '}';
         try {
@@ -336,9 +336,9 @@ void RawRecorder::start() {
         }
 
         if (impl.config.camera_enabled) {
-            impl.camera = std::make_unique<hardware::StereoJpegSource>(impl.config.camera);
+            impl.camera = std::make_unique<hardware::MonoJpegSource>(impl.config.camera);
             impl.camera->start();
-            const hardware::StereoJpegStats stats = impl.camera->stats();
+            const hardware::MonoJpegStats stats = impl.camera->stats();
             if (stats.width <= 0 || stats.height <= 0) {
                 throw std::runtime_error("camera reported an invalid image size");
             }
@@ -359,7 +359,7 @@ void RawRecorder::start() {
 
         if (impl.camera) {
             impl.camera->set_callback(
-                [&impl](const hardware::StereoJpegFrame& frame) { impl.on_image(frame); });
+                [&impl](const hardware::MonoJpegFrame& frame) { impl.on_image(frame); });
             // The callback must be installed after the bag exists, but frames
             // captured before this point are still available through latest();
             // they are intentionally not back-filled.
@@ -436,7 +436,7 @@ void RawRecorder::check() {
     }
 
     if (impl.config.camera_enabled) {
-        hardware::StereoJpegSource camera(impl.config.camera);
+        hardware::MonoJpegSource camera(impl.config.camera);
         camera.start();
         const auto stats = camera.stats();
         impl.check_capture_rate(stats);

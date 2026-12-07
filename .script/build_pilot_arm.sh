@@ -86,6 +86,8 @@ cmake -S flyrat_pilot -B "${CMAKE_DIR}" \
     -DCMAKE_C_FLAGS="${CPU_FLAGS}" \
     -DCMAKE_CXX_FLAGS="${CPU_FLAGS}" \
     -DFLYRAT_STATIC_DEPS=ON \
+    -DFLYRAT_WITH_OPENVINS=ON \
+    -DFLYRAT_WITH_MAPPING=ON \
     -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
 cmake --build "${CMAKE_DIR}" -j "${JOBS}"
 
@@ -130,7 +132,7 @@ if [ "${STATIC_FORWARDER}" -eq 1 ]; then
         libflyrat/src/msp_interact.cpp
         libflyrat/src/hardware/serial_transport.cpp
         libflyrat/src/hardware/tof.cpp
-        libflyrat/src/hardware/stereo_jpeg_source.cpp
+        libflyrat/src/hardware/mono_jpeg_source.cpp
     )
 
     OBJ_DIR="${STATIC_DIR}/obj"

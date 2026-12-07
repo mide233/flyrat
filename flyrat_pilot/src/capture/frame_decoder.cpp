@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 //
-// MJPEG frame decoder. See frame_decoder.hpp.
+// MJPEG frame decoder for the pilot.
+//
+// A monocular MJPEG frame becomes one FramePacket with a grayscale view.
+// Decoding prefers the Rockchip MPP hardware decoder (direct Y-plane output)
+// and falls back to cv::imdecode; after ten consecutive MPP failures it stays
+// on the CPU path.
 #include "capture/frame_decoder.hpp"
 
 #include <chrono>
@@ -44,13 +49,10 @@ void FrameDecoder::decode_and_push(const std::vector<std::uint8_t>& jpeg,
                 >= static_cast<std::size_t>(decoded.stride)
                     * static_cast<std::size_t>(decoded.height)) {
             FramePacket packet;
-            const int half = decoded.width / 2;
             packet.storage = std::make_shared<std::vector<std::uint8_t>>(
                 std::move(decoded.luma));
-            packet.left = cv::Mat(decoded.height, half, CV_8UC1,
+            packet.image = cv::Mat(decoded.height, decoded.width, CV_8UC1,
                 packet.storage->data(), decoded.stride);
-            packet.right = cv::Mat(decoded.height, half, CV_8UC1,
-                packet.storage->data() + half, decoded.stride);
             packet.stamp_s = stamp_s;
             packet.sequence = sequence;
             packet.decoded_at = Clock::now();
@@ -81,10 +83,8 @@ void FrameDecoder::decode_and_push(const std::vector<std::uint8_t>& jpeg,
     }
 
     FramePacket packet;
-    const int half = image.cols / 2;
     packet.owner = image;
-    packet.left = image.colRange(0, half);
-    packet.right = image.colRange(half, image.cols);
+    packet.image = image;
     packet.stamp_s = stamp_s;
     packet.sequence = sequence;
     packet.decoded_at = Clock::now();

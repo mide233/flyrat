@@ -27,7 +27,7 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include "flyrat/hardware/mpp_jpeg_decoder.hpp"
-#include "flyrat/hardware/stereo_jpeg_source.hpp"
+#include "flyrat/hardware/mono_jpeg_source.hpp"
 
 namespace {
 
@@ -36,9 +36,9 @@ using Clock = std::chrono::steady_clock;
 struct Options {
     std::string device = "/dev/video10";
     std::string mode = "both";
-    int width = 1280;
-    int height = 480;
-    int fps = 25;
+    int width = 640;
+    int height = 400;
+    int fps = 30;
     int seconds = 60;
     int verify_every = 25;
 };
@@ -47,7 +47,7 @@ void usage()
 {
     std::printf(
         "usage: decode_bench [--camera /dev/video10] [--mode mpp|cpu|both]\n"
-        "                    [--width 1280] [--height 480] [--fps 25]\n"
+        "                    [--width 640] [--height 400] [--fps 30]\n"
         "                    [--seconds 60] [--verify-every 25]\n"
         "  --fps is the delivered rate; capture always uses the sensor maximum.\n");
 }
@@ -172,7 +172,7 @@ int main(int argc, char** argv)
         return 2;
     }
 
-    flyrat::hardware::StereoJpegConfig config;
+    flyrat::hardware::MonoJpegConfig config;
     config.device = options.device;
     config.width = options.width;
     config.height = options.height;
@@ -191,7 +191,7 @@ int main(int argc, char** argv)
     std::uint64_t source_errors = 0;
 
     try {
-        flyrat::hardware::StereoJpegSource source(config);
+        flyrat::hardware::MonoJpegSource source(config);
         source.start();
 
         const double cpu_start = process_cpu_seconds();

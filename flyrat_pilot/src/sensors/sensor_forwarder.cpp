@@ -96,20 +96,20 @@ struct SensorForwarder::Impl {
             }
         }
 
-        if (config.enable_stereo) {
+        if (config.enable_camera) {
             try {
-                camera = std::make_unique<hardware::StereoJpegSource>(config.camera);
-                camera->set_callback([this](const hardware::StereoJpegFrame& frame) {
-                    on_stereo(frame);
+                camera = std::make_unique<hardware::MonoJpegSource>(config.camera);
+                camera->set_callback([this](const hardware::MonoJpegFrame& frame) {
+                    on_camera(frame);
                 });
                 camera->start();
                 const auto camera_stats = camera->stats();
-                std::cerr << "sensor forwarder: stereo " << config.camera.width
+                std::cerr << "sensor forwarder: mono camera " << config.camera.width
                           << "x" << config.camera.height << " target "
                           << config.camera.fps << " fps, capture "
                           << camera_stats.capture_fps << " fps\n";
             } catch (const std::exception& error) {
-                std::cerr << "sensor forwarder: stereo disabled: " << error.what() << '\n';
+                std::cerr << "sensor forwarder: camera disabled: " << error.what() << '\n';
                 camera.reset();
             }
         }
@@ -138,9 +138,9 @@ struct SensorForwarder::Impl {
         stream->send_tof(payload, to_ns(frame.stamp));
     }
 
-    void on_stereo(const hardware::StereoJpegFrame& frame)
+    void on_camera(const hardware::MonoJpegFrame& frame)
     {
-        stream->send_stereo(static_cast<std::uint32_t>(frame.width),
+        stream->send_mono(static_cast<std::uint32_t>(frame.width),
             static_cast<std::uint32_t>(frame.height),
             frame.jpeg.data(), frame.jpeg.size(), to_ns(frame.stamp));
     }
@@ -150,7 +150,7 @@ struct SensorForwarder::Impl {
     std::unique_ptr<SensorStreamServer> stream;
     std::unique_ptr<MspInteract> msp;
     std::unique_ptr<hardware::TofArray> tof;
-    std::unique_ptr<hardware::StereoJpegSource> camera;
+    std::unique_ptr<hardware::MonoJpegSource> camera;
 };
 
 SensorForwarder::SensorForwarder(SensorForwarderConfig config)

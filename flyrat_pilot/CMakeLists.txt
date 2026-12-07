@@ -34,7 +34,7 @@ else()
   # Re-run the package lookup in this directory so the imported targets are
   # visible here; the parent scope only sees their transitive link interface.
   find_package(OpenCV CONFIG REQUIRED COMPONENTS
-    core imgproc imgcodecs highgui calib3d video)
+    core imgproc imgcodecs highgui calib3d video features2d flann)
   set(OpenCV_INCLUDE_DIRS "${FLYRAT_OPENCV_INCLUDE_DIRS}")
 endif()
 find_package(Threads REQUIRED)
@@ -60,6 +60,7 @@ add_executable(flyrat_pilot
 target_include_directories(flyrat_pilot PRIVATE src ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(flyrat_pilot PRIVATE
   flyrat::odometry
+  flyrat::mapping
   flyrat::estimation
   flyrat::flyrat_msp_interact
   flyrat::flyrat_hardware

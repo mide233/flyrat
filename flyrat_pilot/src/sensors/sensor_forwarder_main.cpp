@@ -36,10 +36,12 @@ void usage()
         << "  --msp-device PATH    default /dev/ttyS3\n"
         << "  --msp-baud N         default 921600\n"
         << "  --camera-device PATH default /dev/video10\n"
-        << "  --camera-width N     default 1280 (full side-by-side width)\n"
-        << "  --camera-height N    default 480\n"
-        << "  --camera-fps N       delivered FPS, default 60 (capture always max)\n"
-        << "  --no-imu --no-tof --no-stereo\n"
+        << "  --camera-width N     default 640\n"
+        << "  --camera-height N    default 400\n"
+        << "  --camera-fps N       delivered FPS, default 30 (capture always max)\n"
+        << "  --tof-resolution N   4 (60 Hz) or 8 (15 Hz), default 4\n"
+        << "  --tof-hz N           ranging Hz (default 60 for 4x4, 15 for 8x8)\n"
+        << "  --no-imu --no-tof --no-camera\n"
         << "  --help\n";
 }
 
@@ -86,12 +88,19 @@ int main(int argc, char** argv)
             config.camera.height = std::atoi(next("--camera-height").c_str());
         } else if (arg == "--camera-fps") {
             config.camera.fps = std::atoi(next("--camera-fps").c_str());
+        } else if (arg == "--tof-resolution") {
+            config.tof.resolution = std::atoi(next("--tof-resolution").c_str());
+            if (config.tof.resolution == 8 && config.tof.ranging_hz > 15) {
+                config.tof.ranging_hz = 15;
+            }
+        } else if (arg == "--tof-hz") {
+            config.tof.ranging_hz = std::atoi(next("--tof-hz").c_str());
         } else if (arg == "--no-imu") {
             config.enable_imu = false;
         } else if (arg == "--no-tof") {
             config.enable_tof = false;
-        } else if (arg == "--no-stereo") {
-            config.enable_stereo = false;
+        } else if (arg == "--no-camera" || arg == "--no-stereo") {
+            config.enable_camera = false;
         } else if (arg == "--help" || arg == "-h") {
             usage();
             return 0;

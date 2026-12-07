@@ -161,6 +161,30 @@ struct PoseStream::Impl {
             device_time_ns, sensors::encode_tof(tof)));
     }
 
+    void publishMapTransform(const sensors::MapTransformPayload& tf, std::int64_t device_time_ns)
+    {
+        enqueue(sensors::encode_frame(sensors::MessageType::kMapTransform, ++sequence,
+            device_time_ns, sensors::encode_map_transform(tf)));
+    }
+
+    void publishMapPoints(const std::vector<sensors::MapPointWire>& points, std::int64_t device_time_ns)
+    {
+        enqueue(sensors::encode_frame(sensors::MessageType::kMapPoints, ++sequence,
+            device_time_ns, sensors::encode_map_points(points)));
+    }
+
+    void publishElevationGrid(const sensors::ElevationGridPayload& grid, std::int64_t device_time_ns)
+    {
+        enqueue(sensors::encode_frame(sensors::MessageType::kElevationGrid, ++sequence,
+            device_time_ns, sensors::encode_elevation_grid(grid)));
+    }
+
+    void publishLoopGraph(const sensors::LoopGraphPayload& graph, std::int64_t device_time_ns)
+    {
+        enqueue(sensors::encode_frame(sensors::MessageType::kLoopGraph, ++sequence,
+            device_time_ns, sensors::encode_loop_graph(graph)));
+    }
+
     void writer_loop()
     {
         flyrat::setThreadName("pose-writer");
@@ -292,6 +316,30 @@ void PoseStream::publishTof(
     const sensors::TofPayload& tof, std::int64_t device_time_ns)
 {
     impl_->publishTof(tof, device_time_ns);
+}
+
+void PoseStream::publishMapTransform(
+    const sensors::MapTransformPayload& tf, std::int64_t device_time_ns)
+{
+    impl_->publishMapTransform(tf, device_time_ns);
+}
+
+void PoseStream::publishMapPoints(
+    const std::vector<sensors::MapPointWire>& points, std::int64_t device_time_ns)
+{
+    impl_->publishMapPoints(points, device_time_ns);
+}
+
+void PoseStream::publishElevationGrid(
+    const sensors::ElevationGridPayload& grid, std::int64_t device_time_ns)
+{
+    impl_->publishElevationGrid(grid, device_time_ns);
+}
+
+void PoseStream::publishLoopGraph(
+    const sensors::LoopGraphPayload& graph, std::int64_t device_time_ns)
+{
+    impl_->publishLoopGraph(graph, device_time_ns);
 }
 
 sensors::TofPayload encodeTofPayload(const flyrat::hardware::TofFrame& frame)

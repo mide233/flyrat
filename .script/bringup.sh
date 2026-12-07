@@ -225,7 +225,7 @@ run_sensors() {
     START_DEVICE=1
     RECORD=0
     RECORD_PATH=""
-    RECORD_TOPICS="/flyrat/sensors/imu /flyrat/sensors/stereo/compressed"
+    RECORD_TOPICS="/flyrat/sensors/imu /flyrat/sensors/mono/compressed /flyrat/sensors/tof_0"
     RECORD_IMU_ONLY=0
     RECORD_STORAGE=mcap
     RECORD_DURATION=0
@@ -366,7 +366,7 @@ run_slam() {
     DEVICE_BINARY="/tmp/flyrat_pilot"
     DEVICE_DIR="/tmp/flyrat/config"
     LOCAL_PORT=5001
-    CAMERA_CONFIG="${REPO_ROOT}/libflyrat/configs/camera/uvc_640x480.yaml"
+    CAMERA_CONFIG="${REPO_ROOT}/libflyrat/configs/camera/ov9281_640x400.yaml"
     IMU_CONFIG="${REPO_ROOT}/flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml"
     FPS=25
     MAX_FRAMES=0
@@ -374,7 +374,7 @@ run_slam() {
     TRACE=""
     RECORD=""
     REPLAY=""
-    TOF=0
+    TOF=1
     TOF_LEVER_Z=0.0
     TOF_DELAY_MS=0.0
     VELOCITY_LOG=""
@@ -781,9 +781,9 @@ run_raw() {
         fi
 
         echo "[preview] topics: /flyrat/sensors/imu"
-        echo "[preview]         /flyrat/sensors/stereo/left/image_raw"
-        echo "[preview]         /flyrat/sensors/stereo/right/image_raw"
-        echo "[preview]         /flyrat/sensors/stereo/compressed"
+        echo "[preview]         /flyrat/sensors/mono/image_raw"
+        echo "[preview]         /flyrat/sensors/mono/compressed"
+        echo "[preview]         /flyrat/sensors/tof_0"
     }
 
     cleanup_raw() {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //
-// TCP server that streams the on-vehicle SLAM pose and the sensor samples the
-// host bridge mirrors for Foxglove: IMU counts and the four ToF frames. Images
-// deliberately stay out of this link; the sensor forwarder exists for those.
+// TCP server that streams the on-vehicle SLAM pose, mapping/loop-closure state,
+// and sensor telemetry (IMU counts + downward ToF) to the host ROS 2 bridge.
+// Images stay out of this link; flyrat_sensor_forwarder exists for those.
 //
 // Poses are latest-only. IMU and ToF share a bounded queue that drops the
 // oldest sample when the host falls behind, so a slow tunnel can never block
@@ -43,6 +43,10 @@ public:
     void publish(const sensors::PosePayload& pose, std::int64_t device_time_ns);
     void publishImu(const sensors::ImuPayload& imu, std::int64_t device_time_ns);
     void publishTof(const sensors::TofPayload& tof, std::int64_t device_time_ns);
+    void publishMapTransform(const sensors::MapTransformPayload& tf, std::int64_t device_time_ns);
+    void publishMapPoints(const std::vector<sensors::MapPointWire>& points, std::int64_t device_time_ns);
+    void publishElevationGrid(const sensors::ElevationGridPayload& grid, std::int64_t device_time_ns);
+    void publishLoopGraph(const sensors::LoopGraphPayload& graph, std::int64_t device_time_ns);
 
 private:
     struct Impl;

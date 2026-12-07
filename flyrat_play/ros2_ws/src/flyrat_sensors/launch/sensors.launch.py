@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 #
-# Start the real-vehicle sensor receiver. Run adb_forward.sh first (installed
-# next to this launch file) so 127.0.0.1:5000 reaches the RK3566.
+# Start the real-vehicle sensor receiver (downward mono OV9281 + single downward
+# VL53L5CX ToF + BETAFPV G4 MSP IMU). Run adb_forward.sh first so 127.0.0.1:5000
+# reaches the RK3566.
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
@@ -13,9 +14,8 @@ from launch_ros.substitutions import FindPackageShare
 def generate_launch_description():
     host = LaunchConfiguration('host')
     port = LaunchConfiguration('port')
-    stereo_color = LaunchConfiguration('stereo_color')
-    stereo_compressed_topic = LaunchConfiguration('stereo_compressed_topic')
-    stereo_frame_id = LaunchConfiguration('stereo_frame_id')
+    mono_compressed_topic = LaunchConfiguration('mono_compressed_topic')
+    mono_frame_id = LaunchConfiguration('mono_frame_id')
     acc_lsb_per_g = LaunchConfiguration('acc_lsb_per_g')
     gyro_lsb_per_dps = LaunchConfiguration('gyro_lsb_per_dps')
     imu_accel_axis = LaunchConfiguration('imu_accel_axis')
@@ -29,21 +29,18 @@ def generate_launch_description():
         DeclareLaunchArgument('host', default_value='127.0.0.1'),
         DeclareLaunchArgument('port', default_value='5000'),
         DeclareLaunchArgument(
-            'stereo_color', default_value='false',
-            description='Publish bgr8 images instead of mono8.'),
+            'mono_compressed_topic',
+            default_value='/flyrat/sensors/mono/compressed',
+            description='Downward mono JPEG topic used for recording.'),
         DeclareLaunchArgument(
-            'stereo_compressed_topic',
-            default_value='/flyrat/sensors/stereo/compressed',
-            description='Side-by-side JPEG topic used for recording.'),
-        DeclareLaunchArgument(
-            'stereo_frame_id', default_value='camera_stereo',
-            description='Frame id of the side-by-side compressed image.'),
+            'mono_frame_id', default_value='camera_optical_frame',
+            description='Optical frame id of the downward mono camera.'),
         DeclareLaunchArgument(
             'acc_lsb_per_g', default_value='2048.0',
-            description='Betaflight MSP_RAW_IMU accelerometer scale.'),
+            description='Betaflight MSP_RAW_IMU accelerometer scale (ICM42605 16g).'),
         DeclareLaunchArgument(
             'gyro_lsb_per_dps', default_value='16.4',
-            description='Betaflight MSP_RAW_IMU gyroscope scale.'),
+            description='Betaflight MSP_RAW_IMU gyroscope scale (ICM42605 2000dps).'),
         DeclareLaunchArgument(
             'imu_accel_axis', default_value='none',
             description="Accelerometer axes: 'none' (already FLU) or 'frd_to_flu'."),
@@ -64,9 +61,9 @@ def generate_launch_description():
             parameters=[intrinsics_file, {
                 'host': host,
                 'port': ParameterValue(port, value_type=int),
-                'stereo_color': ParameterValue(stereo_color, value_type=bool),
-                'stereo_compressed_topic': stereo_compressed_topic,
-                'stereo_frame_id': stereo_frame_id,
+                'mono_compressed_topic': mono_compressed_topic,
+                'mono_frame_id': mono_frame_id,
+                'tof_count': 1,
                 'acc_lsb_per_g': ParameterValue(acc_lsb_per_g, value_type=float),
                 'gyro_lsb_per_dps': ParameterValue(
                     gyro_lsb_per_dps, value_type=float),

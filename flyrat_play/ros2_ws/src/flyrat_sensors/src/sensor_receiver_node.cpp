@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //
 // Receives the flyrat sensor stream from the real vehicle over an adb TCP
-// tunnel and publishes ROS 2 topics. The wire format is defined in
-// flyrat/sensors/protocol.hpp and is shared with flyrat_sensor_forwarder.
+// tunnel and publishes ROS 2 topics (downward mono OV9281, downward ToF 0,
+// and BETAFPV G4 MSP IMU). Wire format: flyrat/sensors/protocol.hpp.
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/tcp.h>
@@ -58,10 +58,7 @@ bool read_exact(int fd, std::uint8_t* data, std::size_t size, const std::atomic<
         if (n == 0) {
             return false;
         }
-        if (errno == EINTR) {
-            continue;
-        }
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
             continue;
         }
         return false;
@@ -99,14 +96,10 @@ public:
         reconnect_ms_ = declare_parameter<int>("reconnect_ms", 1000);
         imu_frame_id_ = declare_parameter<std::string>("imu_frame_id", "imu_link");
         tof_frame_prefix_ = declare_parameter<std::string>("tof_frame_id", "tof_");
-        left_frame_id_ = declare_parameter<std::string>(
-            "left_frame_id", "camera_left_optical_frame");
-        right_frame_id_ = declare_parameter<std::string>(
-            "right_frame_id", "camera_right_optical_frame");
-        stereo_compressed_topic_ = declare_parameter<std::string>(
-            "stereo_compressed_topic", "/flyrat/sensors/stereo/compressed");
-        stereo_frame_id_ = declare_parameter<std::string>(
-            "stereo_frame_id", "camera_stereo");
+        mono_frame_id_ = declare_parameter<std::string>(
+            "mono_frame_id", "camera_optical_frame");
+        mono_compressed_topic_ = declare_parameter<std::string>(
+            "mono_compressed_topic", "/flyrat/sensors/mono/compressed");
         acc_lsb_per_g_ = declare_parameter<double>("acc_lsb_per_g", 2048.0);
         gyro_lsb_per_dps_ = declare_parameter<double>("gyro_lsb_per_dps", 16.4);
         imu_accel_axis_ = declare_parameter<std::string>("imu_accel_axis", "none");
@@ -128,13 +121,11 @@ public:
             "imu_gyr_A", zero9);
         const auto gyr_c = declare_parameter<std::vector<double>>(
             "imu_gyr_C_gyro_i", identity9);
-        stereo_color_ = declare_parameter<bool>("stereo_color", false);
-        const int tof_count = declare_parameter<int>("tof_count", 4);
+        const int tof_count = declare_parameter<int>("tof_count", 1);
 
         if (!imu_corrections_) {
             RCLCPP_INFO(get_logger(),
-                "IMU corrections disabled: publishing raw scale/axis values, "
-                "no intrinsics or stamp offset");
+                "IMU corrections disabled: publishing raw scale/axis values");
         } else if (imu_intrinsics_enable_) {
             const auto to_mat = [](const std::vector<double>& v,
                                     const char* name) {
@@ -157,11 +148,8 @@ public:
             acc_M_inv_ = acc_M_.inv();
             gyr_M_inv_ = gyr_M_.inv();
             RCLCPP_INFO(get_logger(),
-                "IMU intrinsics: scale/misalignment enabled, stamp offset %+.6f s",
+                "IMU intrinsics enabled, stamp offset %+.6f s",
                 imu_time_offset_);
-        } else if (imu_time_offset_ != 0.0) {
-            RCLCPP_WARN(get_logger(),
-                "scale/misalignment is disabled; imu_time_offset is still applied");
         }
 
         if (acc_lsb_per_g_ <= 0.0 || gyro_lsb_per_dps_ <= 0.0) {
@@ -176,21 +164,13 @@ public:
                 "imu_gyro_axis must be 'bf_to_flu', 'frd_to_flu' or 'none'");
         }
 
-        // On this vehicle both MSP_RAW_IMU streams are already ROS FLU (x
-        // forward, y left, z up): level gives +9.8 on accel z, and yawing the
-        // nose left gives a positive gyro z. The default is therefore "none".
-        // bf_to_flu is kept for flight controllers that report clockwise yaw
-        // (negate gyro z); frd_to_flu is for a true FRD source (negate y, z).
         accel_y_sign_ = imu_accel_axis_ == "frd_to_flu" ? -1.0 : 1.0;
         accel_z_sign_ = imu_accel_axis_ == "frd_to_flu" ? -1.0 : 1.0;
         const bool gyro_frd = imu_gyro_axis_ == "frd_to_flu";
         const bool gyro_bf = imu_gyro_axis_ == "bf_to_flu";
         gyro_y_sign_ = gyro_frd ? -1.0 : 1.0;
         gyro_z_sign_ = (gyro_frd || gyro_bf) ? -1.0 : 1.0;
-        RCLCPP_INFO(get_logger(),
-            "IMU axis mapping: accel=%s (y%+.0f z%+.0f), gyro=%s (y%+.0f z%+.0f)",
-            imu_accel_axis_.c_str(), accel_y_sign_, accel_z_sign_,
-            imu_gyro_axis_.c_str(), gyro_y_sign_, gyro_z_sign_);
+
         if (port_ <= 0 || port_ > 65535) {
             throw std::runtime_error("port must be in 1..65535");
         }
@@ -198,12 +178,10 @@ public:
         const auto qos = rclcpp::SensorDataQoS().keep_last(2);
         imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(
             "/flyrat/sensors/imu", qos);
-        left_pub_ = create_publisher<sensor_msgs::msg::Image>(
-            "/flyrat/sensors/stereo/left/image_raw", qos);
-        right_pub_ = create_publisher<sensor_msgs::msg::Image>(
-            "/flyrat/sensors/stereo/right/image_raw", qos);
-        stereo_compressed_pub_ = create_publisher<sensor_msgs::msg::CompressedImage>(
-            stereo_compressed_topic_, rclcpp::SensorDataQoS().keep_last(5));
+        mono_pub_ = create_publisher<sensor_msgs::msg::Image>(
+            "/flyrat/sensors/mono/image_raw", qos);
+        mono_compressed_pub_ = create_publisher<sensor_msgs::msg::CompressedImage>(
+            mono_compressed_topic_, rclcpp::SensorDataQoS().keep_last(5));
         for (int i = 0; i < std::max(tof_count, 0); ++i) {
             tof_pubs_.push_back(create_publisher<flyrat_sensors_interfaces::msg::TofFrame>(
                 "/flyrat/sensors/tof_" + std::to_string(i), qos));
@@ -328,15 +306,11 @@ private:
             return now();
         }
 
-        // Estimate the device-to-host offset from small TIME frames only.
-        // Updating it for every message would bias image timestamps by the
-        // JPEG decode time, leaving the IMU tens of milliseconds behind.
         if (!have_offset_) {
             offset_ns_ = host_ns - device_ns;
             have_offset_ = true;
         } else if (refresh_offset) {
             const std::int64_t sample = host_ns - device_ns;
-            // Light smoothing; a slow drift is fine for algorithm testing.
             offset_ns_ = static_cast<std::int64_t>(
                 static_cast<double>(offset_ns_) * 0.99 +
                 static_cast<double>(sample) * 0.01);
@@ -349,8 +323,6 @@ private:
     {
         switch (header.type) {
         case flyrat::sensors::MessageType::kTime:
-            // TIME frames are tiny and are sent once per second, so they give
-            // an offset that is not biased by image transfer or decode time.
             (void)stamp_for(header.device_time_ns, true);
             break;
         case flyrat::sensors::MessageType::kImu:
@@ -359,12 +331,10 @@ private:
         case flyrat::sensors::MessageType::kTof:
             publish_tof(header, payload);
             break;
-        case flyrat::sensors::MessageType::kStereoJpeg:
-            publish_stereo(header, payload);
+        case flyrat::sensors::MessageType::kMonoJpeg:
+            publish_mono(header, payload);
             break;
-        case flyrat::sensors::MessageType::kStats:
-            break;
-        case flyrat::sensors::MessageType::kPose:
+        default:
             break;
         }
     }
@@ -389,14 +359,9 @@ private:
             static_cast<double>(raw.gyro[2]) / gyro_lsb_per_dps_ * kPi / 180.0 * gyro_z_sign_);
 
         if (imu_intrinsics_enable_ && imu_corrections_) {
-            // Kalibr scale-misalignment model, biases left to the odometry backend:
-            //   a_body = inv(M_acc) * a_raw
-            //   w_body = C^T * inv(M_gyr) * (w_raw - A * C * a_body)
-            const cv::Vec3d a_raw = accel;
-            const cv::Vec3d accel_body = acc_M_inv_ * a_raw;
+            const cv::Vec3d accel_body = acc_M_inv_ * accel;
             const cv::Vec3d gyro_in_accel_frame = gyr_C_ * accel_body;
-            gyro = gyr_C_.t() * (gyr_M_inv_ *
-                (gyro - gyr_A_ * gyro_in_accel_frame));
+            gyro = gyr_C_.t() * (gyr_M_inv_ * (gyro - gyr_A_ * gyro_in_accel_frame));
             accel = accel_body;
         }
 
@@ -413,7 +378,6 @@ private:
         msg.angular_velocity.x = gyro[0];
         msg.angular_velocity.y = gyro[1];
         msg.angular_velocity.z = gyro[2];
-        // No orientation estimate is available from MSP_RAW_IMU.
         msg.orientation_covariance[0] = -1.0;
         imu_pub_->publish(msg);
         ++imu_count_;
@@ -449,23 +413,19 @@ private:
         ++tof_count_;
     }
 
-    void publish_stereo(const flyrat::sensors::Header& header,
+    void publish_mono(const flyrat::sensors::Header& header,
         const std::vector<std::uint8_t>& payload)
     {
-        flyrat::sensors::StereoJpegView view;
-        if (!flyrat::sensors::decode_stereo_jpeg(payload.data(), payload.size(), view)) {
+        flyrat::sensors::MonoJpegView view;
+        if (!flyrat::sensors::decode_mono_jpeg(payload.data(), payload.size(), view)) {
             RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
-                "malformed stereo JPEG payload");
-            return;
-        }
-        if ((view.width % 2U) != 0U) {
+                "malformed mono JPEG payload");
             return;
         }
 
         cv::Mat encoded(1, static_cast<int>(view.size), CV_8UC1,
             const_cast<std::uint8_t*>(view.jpeg));
-        cv::Mat decoded = cv::imdecode(
-            encoded, stereo_color_ ? cv::IMREAD_COLOR : cv::IMREAD_GRAYSCALE);
+        cv::Mat decoded = cv::imdecode(encoded, cv::IMREAD_GRAYSCALE);
         if (decoded.empty() || decoded.cols != static_cast<int>(view.width) ||
             decoded.rows != static_cast<int>(view.height)) {
             RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
@@ -473,28 +433,19 @@ private:
             return;
         }
 
-        const int half = decoded.cols / 2;
-        const cv::Mat left = decoded.colRange(0, half);
-        const cv::Mat right = decoded.colRange(half, decoded.cols);
         const rclcpp::Time stamp = stamp_for(header.device_time_ns);
-        const std::string encoding = stereo_color_ ? "bgr8" : "mono8";
 
-        sensor_msgs::msg::Image left_msg;
-        sensor_msgs::msg::Image right_msg;
-        fill_image(left_msg, left, encoding, stamp, left_frame_id_);
-        fill_image(right_msg, right, encoding, stamp, right_frame_id_);
-        left_pub_->publish(left_msg);
-        right_pub_->publish(right_msg);
+        sensor_msgs::msg::Image mono_msg;
+        fill_image(mono_msg, decoded, "mono8", stamp, mono_frame_id_);
+        mono_pub_->publish(mono_msg);
 
-        // Keep the original side-by-side JPEG so a recording does not depend
-        // on two independent, best-effort raw image topics staying in step.
         sensor_msgs::msg::CompressedImage compressed;
         compressed.header.stamp = stamp;
-        compressed.header.frame_id = stereo_frame_id_;
+        compressed.header.frame_id = mono_frame_id_;
         compressed.format = "jpeg";
         compressed.data.assign(view.jpeg, view.jpeg + view.size);
-        stereo_compressed_pub_->publish(compressed);
-        ++stereo_count_;
+        mono_compressed_pub_->publish(compressed);
+        ++mono_count_;
     }
 
     std::string host_;
@@ -502,10 +453,8 @@ private:
     int reconnect_ms_ = 1000;
     std::string imu_frame_id_;
     std::string tof_frame_prefix_;
-    std::string left_frame_id_;
-    std::string right_frame_id_;
-    std::string stereo_compressed_topic_;
-    std::string stereo_frame_id_;
+    std::string mono_frame_id_;
+    std::string mono_compressed_topic_;
     double acc_lsb_per_g_ = 2048.0;
     double gyro_lsb_per_dps_ = 16.4;
     std::string imu_accel_axis_ = "none";
@@ -523,14 +472,12 @@ private:
     cv::Matx33d gyr_M_inv_ = cv::Matx33d::eye();
     cv::Matx33d gyr_A_ = cv::Matx33d::zeros();
     cv::Matx33d gyr_C_ = cv::Matx33d::eye();
-    bool stereo_color_ = false;
 
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
     std::vector<rclcpp::Publisher<flyrat_sensors_interfaces::msg::TofFrame>::SharedPtr>
         tof_pubs_;
-    rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr left_pub_;
-    rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr right_pub_;
-    rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr stereo_compressed_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr mono_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr mono_compressed_pub_;
 
     std::thread thread_;
     std::atomic<bool> stop_ { false };
@@ -539,7 +486,7 @@ private:
     std::int64_t offset_ns_ = 0;
     std::uint64_t imu_count_ = 0;
     std::uint64_t tof_count_ = 0;
-    std::uint64_t stereo_count_ = 0;
+    std::uint64_t mono_count_ = 0;
 };
 
 } // namespace flyrat_sensors

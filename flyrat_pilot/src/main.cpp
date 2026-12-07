@@ -1,26 +1,22 @@
 // SPDX-License-Identifier: MIT
 //
-// On-vehicle SLAM runtime.
+// On-vehicle SLAM + mapping runtime for the BETAFPV CUBE G4 + downward OV9281
+// + downward VL53L5CX + RK3566 hardware platform.
 //
-// The pilot decodes the side-by-side MJPEG stream locally, converts the MSP IMU
-// stream with the same calibration as the host sensor receiver, runs SchurVINS
-// and streams body poses over TCP. The host bridge publishes them as ROS 2
-// odometry, path and TF so Foxglove can display the vehicle pose.
+// The pilot decodes the downward monocular MJPEG stream locally (Rockchip MPP
+// hardware decode or CPU fallback), converts the 200 Hz MSP IMU stream, fuses
+// downward ToF into OpenVINS (MSCKF + SLAM features + tightly-coupled ToF height
+// EKF update), runs asynchronous DBoW2 BRIEF loop closure + 4-DoF Ceres PGO +
+// 2.5D elevation mapping, and streams telemetry over TCP to the host ROS 2
+// bridge for Foxglove visualization.
 #include <opencv2/core.hpp>
-#include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc.hpp>
 
-#include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
-#include <ctime>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -31,73 +27,64 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include <Eigen/Geometry>
 
 #include "app_options.hpp"
 #include "capture/camera_source.hpp"
-#include "control/control_thread.hpp"
 #include "capture/frame_decoder.hpp"
 #include "capture/replay_source.hpp"
-#include "core/clock_mapper.hpp"
+#include "control/control_thread.hpp"
+#include "control/velocity_controller.hpp"
 #include "core/body_camera.hpp"
-#include "core/odometry_state.hpp"
+#include "core/clock_mapper.hpp"
 #include "core/frame_buffer.hpp"
 #include "core/imu_buffer.hpp"
-#include "control/velocity_controller.hpp"
+#include "core/odometry_state.hpp"
 #include "diagnostics/trace_writer.hpp"
+#include "flyrat/hardware/mono_jpeg_source.hpp"
 #include "flyrat/hardware/mpp_jpeg_decoder.hpp"
 #include "flyrat/hardware/serial_transport.hpp"
-#include "flyrat/hardware/stereo_jpeg_source.hpp"
 #include "flyrat/hardware/tof.hpp"
+#include "flyrat/mapping/loop_mapper.hpp"
 #include "flyrat/msp_interact.hpp"
 #include "flyrat/odometry/odometry.hpp"
 #include "flyrat/thread_name.hpp"
 #include "pipeline/pipeline_loop.hpp"
 #include "pipeline/vertical_pipeline.hpp"
-
+#include "sensor_bag.hpp"
 #include "slam/imu_converter.hpp"
 #include "slam/msp_link.hpp"
 #include "slam/pose_stream.hpp"
-#include "sensor_bag.hpp"
 
 namespace {
 
 using Clock = std::chrono::steady_clock;
-using flyrat::pilot::BagReader;
-using flyrat::pilot::BagRecord;
+using flyrat::pilot::BagWriter;
 using flyrat::pilot::CameraLoopContext;
-using flyrat::pilot::ControlSnapshot;
-using flyrat::pilot::ControlState;
-using flyrat::pilot::ControlThreadContext;
-using flyrat::pilot::run_control_thread;
-using flyrat::pilot::FrameDecoder;
-using flyrat::pilot::ReplayLoopContext;
-using flyrat::pilot::run_camera_loop;
-using flyrat::pilot::run_replay_loop;
 using flyrat::pilot::ClockMapper;
+using flyrat::pilot::ControlSnapshot;
+using flyrat::pilot::ControlThreadContext;
+using flyrat::pilot::encodeTofPayload;
 using flyrat::pilot::FrameBuffer;
-using flyrat::pilot::FramePacket;
+using flyrat::pilot::FrameDecoder;
 using flyrat::pilot::ImuBuffer;
+using flyrat::pilot::loadSensorRigCalibration;
 using flyrat::pilot::make_msp_link;
 using flyrat::pilot::MspLinkContext;
 using flyrat::pilot::Options;
-using flyrat::pilot::BagWriter;
-using flyrat::pilot::loadBodyCamera;
-using flyrat::pilot::stateCode;
-using flyrat::pilot::stateName;
-using flyrat::pilot::toEigen;
-using flyrat::pilot::encodeTofPayload;
 using flyrat::pilot::parseOptions;
-using flyrat::pilot::VerticalPipeline;
-using flyrat::pilot::writeVerticalCsvHeader;
 using flyrat::pilot::PipelineContext;
 using flyrat::pilot::PipelineResult;
-using flyrat::pilot::run_pipeline;
 using flyrat::pilot::printUsage;
-using flyrat::pilot::TraceRow;
+using flyrat::pilot::ReplayLoopContext;
+using flyrat::pilot::run_camera_loop;
+using flyrat::pilot::run_control_thread;
+using flyrat::pilot::run_pipeline;
+using flyrat::pilot::run_replay_loop;
 using flyrat::pilot::TraceWriter;
+using flyrat::pilot::VerticalPipeline;
+using flyrat::pilot::writeVerticalCsvHeader;
 
 std::atomic<bool> g_stop { false };
 std::atomic<bool> g_reset { false };
@@ -109,6 +96,16 @@ void handleSignal(int signal)
     } else if (signal == SIGUSR1) {
         g_reset = true;
     }
+}
+
+std::string firstExistingFile(const std::initializer_list<std::string>& candidates)
+{
+    for (const auto& path : candidates) {
+        if (!path.empty() && std::filesystem::is_regular_file(path)) {
+            return path;
+        }
+    }
+    return {};
 }
 
 } // namespace
@@ -132,7 +129,13 @@ int main(int argc, char** argv)
     try {
         const ClockMapper clock;
         const auto intrinsics = flyrat::pilot::loadImuIntrinsics(options.imu_config);
-        const Eigen::Matrix4d T_body_camera = toEigen(loadBodyCamera(options.camera_config));
+        const auto rig_cal = loadSensorRigCalibration(options.camera_config);
+
+        if (!rig_cal.calibrated) {
+            std::cerr << "flyrat_pilot: WARNING: " << options.camera_config
+                      << " is marked calibrated=false (nominal geometry); "
+                         "run Kalibr before precision flights\n";
+        }
 
         cv::setNumThreads(options.opencv_threads);
 
@@ -140,35 +143,84 @@ int main(int argc, char** argv)
         const bool trace_enabled = trace.open(options.trace_dir);
 
         flyrat::odometry::Options odometry_options;
-        odometry_options.mode = flyrat::odometry::Mode::kImuStereo;
+        odometry_options.mode = flyrat::odometry::Mode::kImuMono;
         odometry_options.camera_config_path = options.camera_config;
         odometry_options.tuning.acc_scale = options.odometry_acc_scale;
         odometry_options.tuning.acc_bias = Eigen::Vector3d(options.odometry_acc_bias_x,
             options.odometry_acc_bias_y, options.odometry_acc_bias_z);
         odometry_options.tuning.gyro_scale = options.odometry_gyro_scale;
         odometry_options.tuning.imu_delay_s = options.odometry_imu_delay_s;
-        odometry_options.tuning.obs_stddev = options.odometry_obs_stddev;
-        odometry_options.tuning.quality_max_fts_drop = options.odometry_max_fts_drop;
         odometry_options.tuning.acc_noise_scale = options.odometry_acc_noise_scale;
         odometry_options.tuning.gyro_noise_scale = options.odometry_gyro_noise_scale;
         odometry_options.tuning.acc_walk_scale = options.odometry_acc_walk_scale;
         odometry_options.tuning.gyro_walk_scale = options.odometry_gyro_walk_scale;
-        odometry_options.tuning.zupt_sigma = options.odometry_zupt_sigma;
-        odometry_options.tuning.zupt_accel_std = options.odometry_zupt_accel_std;
-        odometry_options.tuning.zupt_gyro_max_dps = options.odometry_zupt_gyro_max_dps;
+        odometry_options.tuning.num_pts = options.odometry_num_pts;
+        odometry_options.tuning.max_clones = options.odometry_max_clones;
+        odometry_options.tuning.max_slam_features = options.odometry_max_slam;
+        odometry_options.tuning.num_opencv_threads = options.opencv_threads;
+        odometry_options.tuning.use_zupt = options.odometry_use_zupt;
+        odometry_options.tuning.enable_tof_fusion = options.odometry_tof_ekf;
+        odometry_options.tuning.tof_sigma_m = options.odometry_tof_sigma;
         if (trace_enabled) {
             odometry_options.trace_dir = options.trace_dir;
         }
         flyrat::odometry::Odometry odometry(odometry_options);
 
+        // Resolve optional DBoW2 vocabulary & BRIEF pattern paths.
+        const std::string vocab_path = options.vocab_path.empty()
+            ? firstExistingFile({
+                  "/userdata/flyrat/vocab/brief_k10L6.bin",
+                  "/workspaces/flyrat/build/vocab/brief_k10L6.bin",
+              })
+            : options.vocab_path;
+        const std::string brief_pattern_path = options.brief_pattern_path.empty()
+            ? firstExistingFile({
+                  "/userdata/flyrat/vocab/brief_pattern.yml",
+                  "/workspaces/flyrat/libflyrat/configs/vocab/brief_pattern.yml",
+              })
+            : options.brief_pattern_path;
+
         if (options.check_config) {
             std::cout << "camera_config=" << options.camera_config << "\n"
+                      << "calibrated=" << (rig_cal.calibrated ? 1 : 0) << "\n"
+                      << "image=" << rig_cal.width << "x" << rig_cal.height << "\n"
                       << "imu_config=" << options.imu_config << "\n"
                       << "imu_intrinsics_enable=" << intrinsics.enable << "\n"
                       << "imu_time_offset=" << intrinsics.time_offset_s << "\n"
+                      << "vocab_path=" << (vocab_path.empty() ? "(ORB fallback)" : vocab_path) << "\n"
+                      << "brief_pattern=" << (brief_pattern_path.empty() ? "(none)" : brief_pattern_path) << "\n"
                       << "T_body_camera=\n"
-                      << T_body_camera << "\n";
+                      << rig_cal.T_body_camera.matrix() << "\n"
+                      << "T_body_tof=\n"
+                      << rig_cal.T_body_tof.matrix() << "\n";
             return 0;
+        }
+
+        std::unique_ptr<flyrat::mapping::LoopMapper> mapper;
+        if (options.mapping) {
+            flyrat::mapping::LoopMapperConfig map_cfg;
+            map_cfg.vocab_path = vocab_path;
+            map_cfg.brief_pattern_path = brief_pattern_path;
+            map_cfg.image_width = rig_cal.width;
+            map_cfg.image_height = rig_cal.height;
+            map_cfg.fx = rig_cal.fx;
+            map_cfg.fy = rig_cal.fy;
+            map_cfg.cx = rig_cal.cx;
+            map_cfg.cy = rig_cal.cy;
+            map_cfg.T_body_camera = rig_cal.T_body_camera;
+            map_cfg.grid_resolution_m = options.map_grid_resolution_m;
+            map_cfg.async_worker = true;
+
+            const auto map_init_start = Clock::now();
+            mapper = std::make_unique<flyrat::mapping::LoopMapper>(map_cfg);
+            const double map_init_ms = std::chrono::duration<double, std::milli>(
+                Clock::now() - map_init_start)
+                                           .count();
+            const auto mst = mapper->stats();
+            std::cerr << "flyrat_pilot: LoopMapper ready in " << map_init_ms
+                      << " ms (place_rec="
+                      << (mst.using_bow ? "DBoW2-BRIEF" : "ORB-fallback")
+                      << ", grid=" << options.map_grid_resolution_m << " m)\n";
         }
 
         flyrat::pilot::PoseStreamConfig stream_config;
@@ -197,8 +249,11 @@ int main(int argc, char** argv)
         flyrat::estimation::VerticalKalmanConfig vertical_filter_config;
         vertical_filter_config.accel_noise = options.vertical_accel_noise;
         vertical_filter_config.measurement_sigma_m = options.vertical_tof_sigma;
-        VerticalPipeline vertical_pipeline(
-            options.tof_lever_z, vertical_filter_config);
+        const double lever_z = (options.tof_lever_z != 0.0)
+            ? options.tof_lever_z
+            : rig_cal.T_body_tof.translation().z();
+        VerticalPipeline vertical_pipeline(lever_z, vertical_filter_config);
+
         ControlSnapshot control_snapshot;
         control_snapshot.state.raw_rc.fill(1500);
         std::ofstream velocity_log;
@@ -216,6 +271,8 @@ int main(int argc, char** argv)
         if (!replaying && options.tof) {
             flyrat::hardware::TofConfig tof_config;
             tof_config.i2c_device = options.tof_i2c;
+            tof_config.sensor_count = 1; // Single downward VL53L5CX
+            tof_config.resolution = options.tof_resolution;
             tof_config.ranging_hz = options.tof_hz;
             tof = std::make_unique<flyrat::hardware::TofArray>(tof_config);
             tof->set_callback([&](const flyrat::hardware::TofFrame& frame) {
@@ -233,13 +290,16 @@ int main(int argc, char** argv)
                 }
             });
             const auto tof_start = Clock::now();
-            std::cerr << "flyrat_pilot: initialising four ToF sensors on "
-                      << options.tof_i2c << " (up to ~10 s)\n";
+            std::cerr << "flyrat_pilot: initialising downward ToF on "
+                      << options.tof_i2c << " (" << options.tof_resolution
+                      << "x" << options.tof_resolution << "@" << options.tof_hz
+                      << " Hz)\n";
             tof->start();
             const double tof_init_s = std::chrono::duration<double>(
                 Clock::now() - tof_start)
                                           .count();
-            std::cerr << "flyrat_pilot: ToF ready in " << tof_init_s << " s\n";
+            std::cerr << "flyrat_pilot: downward ToF ready in " << tof_init_s
+                      << " s\n";
         }
 
         std::unique_ptr<flyrat::MspInteract> msp;
@@ -257,12 +317,12 @@ int main(int argc, char** argv)
 
         FrameBuffer frame_buffer;
         FrameDecoder decoder(options.width, options.height, options.decode);
-        flyrat::hardware::StereoJpegConfig camera_config;
+        flyrat::hardware::MonoJpegConfig camera_config;
         camera_config.device = options.camera_device;
         camera_config.width = options.width;
         camera_config.height = options.height;
         camera_config.fps = options.fps;
-        flyrat::hardware::StereoJpegSource camera(camera_config);
+        flyrat::hardware::MonoJpegSource camera(camera_config);
 
         std::thread camera_thread;
         std::thread replay_thread;
@@ -276,13 +336,10 @@ int main(int argc, char** argv)
         pose_stream.start();
         std::atomic<bool> control_stop { false };
         std::thread control_thread;
-        // Ensure an exception anywhere below cannot unwind while the camera,
-        // replay or control threads are still joinable. std::thread's
-        // destructor calls std::terminate in that case and hides the original
-        // error. The normal exit path calls std::_Exit(0) before this runs.
+
         struct ThreadGuard {
             std::atomic<bool>& control_stop;
-            flyrat::hardware::StereoJpegSource& camera;
+            flyrat::hardware::MonoJpegSource& camera;
             std::thread& camera_thread;
             std::thread& replay_thread;
             std::thread& control_thread;
@@ -304,6 +361,7 @@ int main(int argc, char** argv)
         } thread_guard {
             control_stop, camera, camera_thread, replay_thread, control_thread
         };
+
         std::ofstream control_log;
         std::unique_ptr<flyrat::pilot::VelocityController> controller;
         if (options.control) {
@@ -323,12 +381,10 @@ int main(int argc, char** argv)
             control_config.min_height_m = options.control_min_height;
             control_config.hover_throttle = options.hover_throttle;
             control_config.ki_horizontal = options.control_ki_horizontal;
-            control_config.horizontal_incremental =
-                options.control_incremental_pid;
+            control_config.horizontal_incremental = options.control_incremental_pid;
             control_config.kp_vertical = options.control_kp_vertical;
             control_config.ki_vertical = options.control_ki_vertical;
-            control_config.vertical_incremental =
-                options.control_vertical_incremental;
+            control_config.vertical_incremental = options.control_vertical_incremental;
             control_config.invert_pitch = options.control_pitch_sign < 0.0;
             control_config.invert_roll = options.control_roll_sign < 0.0;
             control_config.ignore_armed = options.control_ignore_armed;
@@ -367,6 +423,7 @@ int main(int argc, char** argv)
                 run_control_thread(control_ctx);
             });
         }
+
         if (replaying) {
             ReplayLoopContext replay_ctx;
             replay_ctx.directory = options.replay_dir;
@@ -417,7 +474,7 @@ int main(int argc, char** argv)
             });
         }
 
-        std::cerr << "flyrat_pilot: SLAM started; pose stream on "
+        std::cerr << "flyrat_pilot: OpenVINS+ToF SLAM started; stream on "
                   << options.pose_address << ":" << options.pose_port
                   << ", " << (replaying ? "replay " + options.replay_dir
                                         : "camera " + options.camera_device)
@@ -434,6 +491,7 @@ int main(int argc, char** argv)
         PipelineContext pipeline_context;
         pipeline_context.options = &options;
         pipeline_context.odometry = &odometry;
+        pipeline_context.mapper = mapper.get();
         pipeline_context.vertical = &vertical_pipeline;
         pipeline_context.frame_buffer = &frame_buffer;
         pipeline_context.imu_buffer = &imu_buffer;
@@ -452,13 +510,12 @@ int main(int argc, char** argv)
         pipeline_context.replay_finished = &replay_finished;
         pipeline_context.stop = &g_stop;
         pipeline_context.reset = &g_reset;
-        pipeline_context.T_body_camera = T_body_camera;
+        pipeline_context.T_body_tof = rig_cal.T_body_tof;
+        pipeline_context.tof_fov_deg = rig_cal.tof_fov_deg;
         pipeline_context.replaying = replaying;
 
         const PipelineResult pipeline_result = run_pipeline(pipeline_context);
 
-        // The main loop can end on --max-frames or an internal error, not only
-        // on SIGINT. Tell the camera thread to leave before joining it.
         g_stop = true;
 
         const double run_duration_s = pipeline_result.duration_s;
@@ -470,10 +527,6 @@ int main(int argc, char** argv)
                          : 0.0)
                   << "\n";
 
-        // Stop recording before the camera/MPP teardown: the IMU callback keeps
-        // running until MSP stops, and a slow teardown would otherwise append
-        // tens of seconds of IMU-only data to a bag that already covered the
-        // final image frame.
         if (tof) {
             tof->stop();
         }
@@ -505,6 +558,14 @@ int main(int argc, char** argv)
         if (msp) {
             msp->stop();
         }
+        if (mapper) {
+            if (!options.map_trajectory.empty()) {
+                mapper->saveTrajectory(options.map_trajectory);
+                std::cerr << "flyrat_pilot: saved loop-closed trajectory to "
+                          << options.map_trajectory << "\n";
+            }
+            mapper->shutdown();
+        }
         pose_stream.stop();
         if (!options.trajectory.empty()) {
             odometry.saveTrajectory(options.trajectory);
@@ -515,9 +576,6 @@ int main(int argc, char** argv)
                   << pipeline_result.processed << " frames\n";
         trace.summary();
         trace.close();
-        // The vendored SVO and the Rockchip MPP decoder both own worker threads
-        // whose teardown can block on this kernel. All application state has
-        // been saved above, so leave without running those global destructors.
         std::_Exit(0);
     } catch (const std::exception& error) {
         std::cerr << "flyrat_pilot: " << error.what() << "\n";

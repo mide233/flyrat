@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: MIT
 //
-// Host-side bridge for the on-vehicle SLAM runtime.
+// Host-side ROS 2 bridge for the on-vehicle flyrat_pilot SLAM + mapping runtime.
 //
-// flyrat_pilot runs SchurVINS on the vehicle and streams body poses over TCP
-// (usually through `adb forward tcp:5001 tcp:5001`). This node turns that
-// stream into the same ROS 2 interface that the host-side odometry node uses,
-// so Foxglove layouts keep working when SLAM moves onto the vehicle.
+// Decodes the TCP telemetry stream (default 127.0.0.1:5001 via adb forward)
+// and publishes:
+//   - TF: map -> odom (loop-closure transform), odom -> imu_link, and static
+//         imu_link -> camera_optical_frame / tof_optical_frame
+//   - /flyrat/odometry/{odometry,path,status}, /flyrat/velocity{,_body}
+//   - /flyrat/sensors/{imu,tof_0}
+//   - /flyrat/map/path       (loop-closed keyframe trajectory in `map` frame)
+//   - /flyrat/map/cloud      (PointCloud2 of loop-closed ToF + visual landmarks)
+//   - /flyrat/map/elevation  (PointCloud2 2.5D elevation grid, z=mean, I=max)
+//   - /flyrat/map/loop_edges (Marker LINE_LIST showing verified loop closures)
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -14,45 +20,47 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <deque>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include <opencv2/core.hpp>
 
 #include <diagnostic_msgs/msg/diagnostic_status.hpp>
 #include <flyrat_sensors_interfaces/msg/tof_frame.hpp>
+#include <geometry_msgs/msg/point.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/imu.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/msg/point_field.hpp>
 #include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_ros/static_transform_broadcaster.h>
 #include <tf2_ros/transform_broadcaster.h>
+#include <visualization_msgs/msg/marker.hpp>
 
 #include "flyrat/sensors/protocol.hpp"
 
 namespace {
 
-using namespace std::chrono_literals;
-
 struct Calibration {
     cv::Matx44d T_body_camera = cv::Matx44d::eye();
-    cv::Matx44d T_left_right = cv::Matx44d::eye();
+    cv::Matx44d T_body_tof = cv::Matx44d::eye();
+    bool has_tof = false;
 };
 
 cv::Matx44d readMatrix(const cv::FileNode& node, const char* name)
@@ -80,8 +88,11 @@ Calibration loadCalibration(const std::string& path)
     Calibration calibration;
     calibration.T_body_camera = readMatrix(
         fs["imu"]["T_body_camera"], "imu.T_body_camera");
-    calibration.T_left_right = readMatrix(
-        fs["camera"]["T_left_right"], "camera.T_left_right");
+    if (!fs["tof"].empty() && !fs["tof"]["T_body_tof"].empty()) {
+        calibration.T_body_tof = readMatrix(
+            fs["tof"]["T_body_tof"], "tof.T_body_tof");
+        calibration.has_tof = true;
+    }
     return calibration;
 }
 
@@ -157,6 +168,30 @@ bool recvAll(int fd, std::uint8_t* data, std::size_t size, std::atomic<bool>& st
     return offset == size;
 }
 
+sensor_msgs::msg::PointCloud2 makeXyziCloud(const rclcpp::Time& stamp,
+    const std::string& frame_id, std::size_t num_points)
+{
+    sensor_msgs::msg::PointCloud2 msg;
+    msg.header.stamp = stamp;
+    msg.header.frame_id = frame_id;
+    msg.height = 1;
+    msg.width = static_cast<std::uint32_t>(num_points);
+    msg.is_bigendian = false;
+    msg.is_dense = true;
+    msg.point_step = 16;
+    msg.row_step = msg.point_step * msg.width;
+    const char* names[4] = { "x", "y", "z", "intensity" };
+    msg.fields.resize(4);
+    for (int i = 0; i < 4; ++i) {
+        msg.fields[i].name = names[i];
+        msg.fields[i].offset = static_cast<std::uint32_t>(i * 4);
+        msg.fields[i].datatype = sensor_msgs::msg::PointField::FLOAT32;
+        msg.fields[i].count = 1;
+    }
+    msg.data.resize(static_cast<std::size_t>(msg.row_step));
+    return msg;
+}
+
 } // namespace
 
 namespace flyrat::pilot_bridge {
@@ -169,12 +204,12 @@ public:
         host_ = declare_parameter<std::string>("host", "127.0.0.1");
         port_ = declare_parameter<int>("port", 5001);
         reconnect_ms_ = declare_parameter<int>("reconnect_ms", 1000);
-        world_frame_ = declare_parameter<std::string>("world_frame", "odometry_map");
+        map_frame_ = declare_parameter<std::string>("map_frame", "map");
+        world_frame_ = declare_parameter<std::string>("world_frame", "odom");
         body_frame_ = declare_parameter<std::string>("body_frame", "imu_link");
         camera_frame_ = declare_parameter<std::string>(
-            "camera_frame", "camera_left_optical_frame");
-        right_camera_frame_ = declare_parameter<std::string>(
-            "right_camera_frame", "camera_right_optical_frame");
+            "camera_frame", "camera_optical_frame");
+        tof_frame_ = declare_parameter<std::string>("tof_frame", "tof_optical_frame");
         const std::string camera_config_path = declare_parameter<std::string>(
             "camera_config_path", "");
         path_max_poses_ = declare_parameter<int>("path_max_poses", 2000);
@@ -186,8 +221,8 @@ public:
         tof_frame_prefix_ = declare_parameter<std::string>("tof_frame_prefix", "tof_");
         acc_lsb_per_g_ = declare_parameter<double>("acc_lsb_per_g", 2048.0);
         gyro_lsb_per_dps_ = declare_parameter<double>("gyro_lsb_per_dps", 16.4);
-        if (port_ <= 0 || port_ > 65535 || reconnect_ms_ <= 0
-            || path_max_poses_ <= 0) {
+
+        if (port_ <= 0 || port_ > 65535 || reconnect_ms_ <= 0 || path_max_poses_ <= 0) {
             throw std::runtime_error("invalid bridge parameters");
         }
         if (acc_lsb_per_g_ <= 0.0 || gyro_lsb_per_dps_ <= 0.0) {
@@ -201,23 +236,24 @@ public:
             "/flyrat/odometry/odometry", 10);
         path_pub_ = create_publisher<nav_msgs::msg::Path>(
             "/flyrat/odometry/path", rclcpp::QoS(1).transient_local());
+        map_path_pub_ = create_publisher<nav_msgs::msg::Path>(
+            "/flyrat/map/path", rclcpp::QoS(1).transient_local());
+        map_cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
+            "/flyrat/map/cloud", rclcpp::QoS(1).transient_local());
+        elevation_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
+            "/flyrat/map/elevation", rclcpp::QoS(1).transient_local());
+        loop_edges_pub_ = create_publisher<visualization_msgs::msg::Marker>(
+            "/flyrat/map/loop_edges", rclcpp::QoS(1).transient_local());
         velocity_pub_ = create_publisher<geometry_msgs::msg::Vector3Stamped>(
             "/flyrat/velocity", 10);
         velocity_body_pub_ = create_publisher<geometry_msgs::msg::Vector3Stamped>(
             "/flyrat/velocity_body", 10);
         status_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticStatus>(
             "/flyrat/odometry/status", 10);
-        // Reliable QoS: ros2 topic hz/echo and the Foxglove bridge subscribe
-        // reliable by default, and a best-effort publisher is invisible to
-        // them even though the data is flowing.
         imu_pub_ = create_publisher<sensor_msgs::msg::Imu>(
             "/flyrat/sensors/imu", rclcpp::QoS(10));
-        for (std::size_t i = 0; i < tof_pubs_.size(); ++i) {
-            tof_pubs_[i]
-                = create_publisher<flyrat_sensors_interfaces::msg::TofFrame>(
-                    "/flyrat/sensors/" + tof_frame_prefix_ + std::to_string(i),
-                    rclcpp::QoS(10));
-        }
+        tof_pub_ = create_publisher<flyrat_sensors_interfaces::msg::TofFrame>(
+            "/flyrat/sensors/" + tof_frame_prefix_ + "0", rclcpp::QoS(10));
 
         if (publish_tf_) {
             tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
@@ -264,12 +300,14 @@ private:
         camera.transform = matrixToTransform(calibration.T_body_camera);
         transforms.push_back(camera);
 
-        geometry_msgs::msg::TransformStamped right;
-        right.header.stamp = stamp;
-        right.header.frame_id = camera_frame_;
-        right.child_frame_id = right_camera_frame_;
-        right.transform = matrixToTransform(calibration.T_left_right);
-        transforms.push_back(right);
+        if (calibration.has_tof && !tof_frame_.empty()) {
+            geometry_msgs::msg::TransformStamped tof;
+            tof.header.stamp = stamp;
+            tof.header.frame_id = body_frame_;
+            tof.child_frame_id = tof_frame_;
+            tof.transform = matrixToTransform(calibration.T_body_tof);
+            transforms.push_back(tof);
+        }
 
         static_broadcaster_->sendTransform(transforms);
     }
@@ -293,24 +331,23 @@ private:
                        sizeof(address)) < 0) {
                 ::close(fd);
                 RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
-                    "waiting for flyrat_pilot pose stream on %s:%d",
+                    "waiting for flyrat_pilot stream on %s:%d",
                     host_.c_str(), port_);
                 std::this_thread::sleep_for(std::chrono::milliseconds(reconnect_ms_));
                 continue;
             }
             connected_ = true;
-            RCLCPP_INFO(get_logger(), "connected to flyrat_pilot pose stream on %s:%d",
+            RCLCPP_INFO(get_logger(), "connected to flyrat_pilot stream on %s:%d",
                 host_.c_str(), port_);
 
-            bool healthy = true;
-            while (!stop_ && healthy) {
+            while (!stop_) {
                 std::uint8_t header_bytes[sensors::kHeaderSize];
                 if (!recvAll(fd, header_bytes, sizeof(header_bytes), stop_)) {
                     break;
                 }
                 sensors::Header header;
                 if (!sensors::decode_header(header_bytes, sizeof(header_bytes), header)) {
-                    RCLCPP_WARN(get_logger(), "invalid pose stream header");
+                    RCLCPP_WARN(get_logger(), "invalid stream header");
                     break;
                 }
                 std::vector<std::uint8_t> payload(header.payload_size);
@@ -318,46 +355,69 @@ private:
                     && !recvAll(fd, payload.data(), payload.size(), stop_)) {
                     break;
                 }
-                if (header.type == sensors::MessageType::kPose) {
+
+                switch (header.type) {
+                case sensors::MessageType::kPose: {
                     PosePacket packet;
-                    if (!sensors::decode_pose(
-                            payload.data(), payload.size(), packet.pose)) {
-                        RCLCPP_WARN(get_logger(), "malformed pose payload");
-                        continue;
-                    }
-                    packet.stamp_ns = header.device_time_ns;
-                    packet.sequence = header.sequence;
-                    {
-                        std::lock_guard<std::mutex> lock(mutex_);
-                        latest_ = packet;
+                    if (sensors::decode_pose(payload.data(), payload.size(), packet.pose)) {
+                        packet.stamp_ns = header.device_time_ns;
+                        packet.sequence = header.sequence;
                         ++received_;
+                        publishPose(packet);
                     }
-                    publishPose(packet);
-                } else if (header.type == sensors::MessageType::kImu) {
+                    break;
+                }
+                case sensors::MessageType::kImu: {
                     sensors::ImuPayload imu;
-                    if (!sensors::decode_imu(
-                            payload.data(), payload.size(), imu)) {
-                        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
-                            "malformed IMU payload");
-                        continue;
+                    if (sensors::decode_imu(payload.data(), payload.size(), imu)) {
+                        publishImu(imu, header.device_time_ns);
                     }
-                    publishImu(imu, header.device_time_ns);
-                } else if (header.type == sensors::MessageType::kTof) {
+                    break;
+                }
+                case sensors::MessageType::kTof: {
                     sensors::TofPayload tof;
-                    if (!sensors::decode_tof(
-                            payload.data(), payload.size(), tof)) {
-                        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
-                            "malformed ToF payload");
-                        continue;
+                    if (sensors::decode_tof(payload.data(), payload.size(), tof)) {
+                        publishTof(tof, header.device_time_ns);
                     }
-                    publishTof(tof, header.device_time_ns);
+                    break;
+                }
+                case sensors::MessageType::kMapTransform: {
+                    sensors::MapTransformPayload tf;
+                    if (sensors::decode_map_transform(payload.data(), payload.size(), tf)) {
+                        publishMapTransform(tf, header.device_time_ns);
+                    }
+                    break;
+                }
+                case sensors::MessageType::kMapPoints: {
+                    std::vector<sensors::MapPointWire> pts;
+                    if (sensors::decode_map_points(payload.data(), payload.size(), pts)) {
+                        publishMapPoints(pts, header.device_time_ns);
+                    }
+                    break;
+                }
+                case sensors::MessageType::kElevationGrid: {
+                    sensors::ElevationGridPayload grid;
+                    if (sensors::decode_elevation_grid(payload.data(), payload.size(), grid)) {
+                        publishElevationGrid(grid, header.device_time_ns);
+                    }
+                    break;
+                }
+                case sensors::MessageType::kLoopGraph: {
+                    sensors::LoopGraphPayload graph;
+                    if (sensors::decode_loop_graph(payload.data(), payload.size(), graph)) {
+                        publishLoopGraph(graph, header.device_time_ns);
+                    }
+                    break;
+                }
+                default:
+                    break;
                 }
             }
 
             connected_ = false;
             ::close(fd);
             if (!stop_) {
-                RCLCPP_WARN(get_logger(), "pose stream disconnected; reconnecting");
+                RCLCPP_WARN(get_logger(), "flyrat_pilot stream disconnected; reconnecting");
                 std::this_thread::sleep_for(std::chrono::milliseconds(reconnect_ms_));
             }
         }
@@ -393,12 +453,12 @@ private:
 
     void publishTof(const sensors::TofPayload& wire, std::int64_t stamp_ns)
     {
-        if (wire.sensor_id >= tof_pubs_.size()) {
+        if (wire.sensor_id != 0) {
             return;
         }
         flyrat_sensors_interfaces::msg::TofFrame msg;
         msg.header.stamp = sensorStamp(stamp_ns);
-        msg.header.frame_id = tof_frame_prefix_ + std::to_string(wire.sensor_id);
+        msg.header.frame_id = tof_frame_prefix_ + "0";
         msg.sensor_id = wire.sensor_id;
         msg.resolution = wire.resolution;
         msg.temperature_c = wire.temperature_c;
@@ -411,8 +471,116 @@ private:
             zone.nb_target = wire.zones[static_cast<std::size_t>(i)].nb_target;
             zone.valid = zone.target_status == 5 || zone.target_status == 9;
         }
-        tof_pubs_[wire.sensor_id]->publish(msg);
+        tof_pub_->publish(msg);
         ++received_tof_;
+    }
+
+    void publishMapTransform(const sensors::MapTransformPayload& tf, std::int64_t stamp_ns)
+    {
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            map_tf_ = tf;
+            map_keyframes_ = tf.keyframe_count;
+            map_loops_ = tf.loop_count;
+        }
+        if (publish_tf_ && tf_broadcaster_) {
+            geometry_msgs::msg::TransformStamped t;
+            t.header.stamp = sensorStamp(stamp_ns);
+            t.header.frame_id = map_frame_;
+            t.child_frame_id = world_frame_;
+            t.transform.translation.x = tf.position[0];
+            t.transform.translation.y = tf.position[1];
+            t.transform.translation.z = tf.position[2];
+            t.transform.rotation.x = tf.orientation[0];
+            t.transform.rotation.y = tf.orientation[1];
+            t.transform.rotation.z = tf.orientation[2];
+            t.transform.rotation.w = tf.orientation[3];
+            tf_broadcaster_->sendTransform(t);
+        }
+    }
+
+    void publishMapPoints(const std::vector<sensors::MapPointWire>& pts, std::int64_t stamp_ns)
+    {
+        const rclcpp::Time stamp = sensorStamp(stamp_ns);
+        auto cloud = makeXyziCloud(stamp, map_frame_, pts.size());
+        for (std::size_t i = 0; i < pts.size(); ++i) {
+            float xyzi[4] = {
+                pts[i].x, pts[i].y, pts[i].z,
+                pts[i].source == 1 ? 1.0f : 0.0f
+            };
+            std::memcpy(cloud.data.data() + i * 16U, xyzi, 16U);
+        }
+        map_cloud_pub_->publish(cloud);
+        map_points_count_ = static_cast<std::uint32_t>(pts.size());
+    }
+
+    void publishElevationGrid(const sensors::ElevationGridPayload& grid, std::int64_t stamp_ns)
+    {
+        const rclcpp::Time stamp = sensorStamp(stamp_ns);
+        const float res = grid.resolution_m > 0.0f ? grid.resolution_m : 0.10f;
+        auto cloud = makeXyziCloud(stamp, map_frame_, grid.cells.size());
+        for (std::size_t i = 0; i < grid.cells.size(); ++i) {
+            const auto& c = grid.cells[i];
+            float xyzi[4] = {
+                (static_cast<float>(c.gx) + 0.5f) * res,
+                (static_cast<float>(c.gy) + 0.5f) * res,
+                c.z_mean,
+                c.z_max
+            };
+            std::memcpy(cloud.data.data() + i * 16U, xyzi, 16U);
+        }
+        elevation_pub_->publish(cloud);
+        elevation_cells_count_ = static_cast<std::uint32_t>(grid.cells.size());
+    }
+
+    void publishLoopGraph(const sensors::LoopGraphPayload& graph, std::int64_t stamp_ns)
+    {
+        const rclcpp::Time stamp = sensorStamp(stamp_ns);
+
+        nav_msgs::msg::Path mpath;
+        mpath.header.stamp = stamp;
+        mpath.header.frame_id = map_frame_;
+        mpath.poses.reserve(graph.keyframes.size());
+        std::unordered_map<std::uint32_t, geometry_msgs::msg::Point> id_to_pt;
+        id_to_pt.reserve(graph.keyframes.size());
+        for (const auto& kf : graph.keyframes) {
+            geometry_msgs::msg::PoseStamped ps;
+            ps.header = mpath.header;
+            ps.pose.position.x = kf.x;
+            ps.pose.position.y = kf.y;
+            ps.pose.position.z = kf.z;
+            ps.pose.orientation.w = 1.0;
+            mpath.poses.push_back(ps);
+            geometry_msgs::msg::Point pt;
+            pt.x = kf.x;
+            pt.y = kf.y;
+            pt.z = kf.z;
+            id_to_pt[kf.id] = pt;
+        }
+        map_path_pub_->publish(mpath);
+
+        visualization_msgs::msg::Marker marker;
+        marker.header.stamp = stamp;
+        marker.header.frame_id = map_frame_;
+        marker.ns = "loop_closures";
+        marker.id = 0;
+        marker.type = visualization_msgs::msg::Marker::LINE_LIST;
+        marker.action = visualization_msgs::msg::Marker::ADD;
+        marker.scale.x = 0.025;
+        marker.color.r = 0.1f;
+        marker.color.g = 0.95f;
+        marker.color.b = 0.2f;
+        marker.color.a = 0.9f;
+        marker.points.reserve(graph.edges.size() * 2);
+        for (const auto& e : graph.edges) {
+            const auto it_a = id_to_pt.find(e.from_id);
+            const auto it_b = id_to_pt.find(e.to_id);
+            if (it_a != id_to_pt.end() && it_b != id_to_pt.end()) {
+                marker.points.push_back(it_a->second);
+                marker.points.push_back(it_b->second);
+            }
+        }
+        loop_edges_pub_->publish(marker);
     }
 
     void publishPose(const PosePacket& packet)
@@ -421,26 +589,19 @@ private:
             return;
         }
         last_sequence_ = packet.sequence;
+        sensors::MapTransformPayload map_tf_copy;
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
             last_pose_time_ = std::chrono::steady_clock::now();
             last_state_ = packet.pose.state;
+            map_tf_copy = map_tf_;
         }
 
         if (!packet.pose.valid) {
             return;
         }
 
-        rclcpp::Time stamp;
-        if (stamp_source_ == "host") {
-            stamp = now();
-        } else if (packet.stamp_ns > 0) {
-            const std::int64_t offset_ns
-                = static_cast<std::int64_t>(std::llround(time_offset_s_ * 1e9));
-            stamp = rclcpp::Time(packet.stamp_ns + offset_ns);
-        } else {
-            stamp = now();
-        }
+        const rclcpp::Time stamp = sensorStamp(packet.stamp_ns);
 
         nav_msgs::msg::Odometry odometry;
         odometry.header.stamp = stamp;
@@ -494,14 +655,30 @@ private:
         path_pub_->publish(path_);
 
         if (publish_tf_ && tf_broadcaster_) {
-            geometry_msgs::msg::TransformStamped transform;
-            transform.header = odometry.header;
-            transform.child_frame_id = body_frame_;
-            transform.transform.translation.x = odometry.pose.pose.position.x;
-            transform.transform.translation.y = odometry.pose.pose.position.y;
-            transform.transform.translation.z = odometry.pose.pose.position.z;
-            transform.transform.rotation = odometry.pose.pose.orientation;
-            tf_broadcaster_->sendTransform(transform);
+            std::vector<geometry_msgs::msg::TransformStamped> tfs;
+            geometry_msgs::msg::TransformStamped map_to_odom;
+            map_to_odom.header.stamp = stamp;
+            map_to_odom.header.frame_id = map_frame_;
+            map_to_odom.child_frame_id = world_frame_;
+            map_to_odom.transform.translation.x = map_tf_copy.position[0];
+            map_to_odom.transform.translation.y = map_tf_copy.position[1];
+            map_to_odom.transform.translation.z = map_tf_copy.position[2];
+            map_to_odom.transform.rotation.x = map_tf_copy.orientation[0];
+            map_to_odom.transform.rotation.y = map_tf_copy.orientation[1];
+            map_to_odom.transform.rotation.z = map_tf_copy.orientation[2];
+            map_to_odom.transform.rotation.w = map_tf_copy.orientation[3];
+            tfs.push_back(map_to_odom);
+
+            geometry_msgs::msg::TransformStamped odom_to_body;
+            odom_to_body.header = odometry.header;
+            odom_to_body.child_frame_id = body_frame_;
+            odom_to_body.transform.translation.x = odometry.pose.pose.position.x;
+            odom_to_body.transform.translation.y = odometry.pose.pose.position.y;
+            odom_to_body.transform.translation.z = odometry.pose.pose.position.z;
+            odom_to_body.transform.rotation = odometry.pose.pose.orientation;
+            tfs.push_back(odom_to_body);
+
+            tf_broadcaster_->sendTransform(tfs);
         }
 
         ++published_;
@@ -511,10 +688,14 @@ private:
     {
         std::uint8_t last_state = 0;
         std::chrono::steady_clock::time_point last_pose_time;
+        std::uint32_t kfs = 0;
+        std::uint32_t loops = 0;
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
             last_state = last_state_;
             last_pose_time = last_pose_time_;
+            kfs = map_keyframes_;
+            loops = map_loops_;
         }
 
         diagnostic_msgs::msg::DiagnosticStatus status;
@@ -531,47 +712,29 @@ private:
             status.message = "tracking";
         }
 
-        diagnostic_msgs::msg::KeyValue state;
-        state.key = "state";
-        state.value = stateName(last_state);
-        status.values.push_back(state);
-
-        diagnostic_msgs::msg::KeyValue connected;
-        connected.key = "connected";
-        connected.value = connected_ ? "true" : "false";
-        status.values.push_back(connected);
-
-        diagnostic_msgs::msg::KeyValue received;
-        received.key = "received_poses";
-        received.value = std::to_string(received_);
-        status.values.push_back(received);
-
-        diagnostic_msgs::msg::KeyValue published;
-        published.key = "published_poses";
-        published.value = std::to_string(published_);
-        status.values.push_back(published);
-
-        diagnostic_msgs::msg::KeyValue imu;
-        imu.key = "received_imu";
-        imu.value = std::to_string(received_imu_);
-        status.values.push_back(imu);
-
-        diagnostic_msgs::msg::KeyValue tof;
-        tof.key = "received_tof";
-        tof.value = std::to_string(received_tof_);
-        status.values.push_back(tof);
-
-        diagnostic_msgs::msg::KeyValue age;
-        age.key = "last_pose_age_s";
+        auto add = [&](const char* key, const std::string& val) {
+            diagnostic_msgs::msg::KeyValue kv;
+            kv.key = key;
+            kv.value = val;
+            status.values.push_back(std::move(kv));
+        };
+        add("state", stateName(last_state));
+        add("connected", connected_ ? "true" : "false");
+        add("received_poses", std::to_string(received_.load()));
+        add("published_poses", std::to_string(published_.load()));
+        add("received_imu", std::to_string(received_imu_.load()));
+        add("received_tof", std::to_string(received_tof_.load()));
+        add("keyframes", std::to_string(kfs));
+        add("loop_closures", std::to_string(loops));
+        add("elevation_cells", std::to_string(elevation_cells_count_.load()));
+        add("map_points", std::to_string(map_points_count_.load()));
         if (last_pose_time.time_since_epoch().count() == 0) {
-            age.value = "never";
+            add("last_pose_age_s", "never");
         } else {
             const double seconds = std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - last_pose_time)
-                                       .count();
-            age.value = std::to_string(seconds);
+                std::chrono::steady_clock::now() - last_pose_time).count();
+            add("last_pose_age_s", std::to_string(seconds));
         }
-        status.values.push_back(age);
 
         status_pub_->publish(status);
     }
@@ -579,10 +742,11 @@ private:
     std::string host_;
     int port_ = 5001;
     int reconnect_ms_ = 1000;
+    std::string map_frame_;
     std::string world_frame_;
     std::string body_frame_;
     std::string camera_frame_;
-    std::string right_camera_frame_;
+    std::string tof_frame_;
     int path_max_poses_ = 2000;
     bool publish_tf_ = true;
     double status_period_s_ = 1.0;
@@ -595,12 +759,15 @@ private:
 
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
+    rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr map_path_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr map_cloud_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr elevation_pub_;
+    rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr loop_edges_pub_;
     rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr velocity_pub_;
     rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr velocity_body_pub_;
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_pub_;
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
-    std::array<rclcpp::Publisher<flyrat_sensors_interfaces::msg::TofFrame>::SharedPtr, 4>
-        tof_pubs_;
+    rclcpp::Publisher<flyrat_sensors_interfaces::msg::TofFrame>::SharedPtr tof_pub_;
     std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
     std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_broadcaster_;
     rclcpp::TimerBase::SharedPtr status_timer_;
@@ -612,13 +779,16 @@ private:
     std::atomic<std::uint64_t> published_ { 0 };
     std::atomic<std::uint64_t> received_imu_ { 0 };
     std::atomic<std::uint64_t> received_tof_ { 0 };
+    std::atomic<std::uint32_t> elevation_cells_count_ { 0 };
+    std::atomic<std::uint32_t> map_points_count_ { 0 };
 
-    std::mutex mutex_;
-    std::optional<PosePacket> latest_;
     std::uint64_t last_sequence_ = 0;
     std::mutex state_mutex_;
     std::uint8_t last_state_ = 0;
     std::chrono::steady_clock::time_point last_pose_time_ {};
+    sensors::MapTransformPayload map_tf_;
+    std::uint32_t map_keyframes_ = 0;
+    std::uint32_t map_loops_ = 0;
 
     nav_msgs::msg::Path path_;
 };
