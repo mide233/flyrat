@@ -23,9 +23,13 @@ enum class MessageType : std::uint16_t {
     kTime = 1,
     kImu = 2,
     kTof = 3,
-    kStereoJpeg = 4,
+    kMonoJpeg = 4,
     kStats = 5,
     kPose = 6,
+    kMapTransform = 7,
+    kMapPoints = 8,
+    kElevationGrid = 9,
+    kLoopGraph = 10,
 };
 
 struct Header {
@@ -57,7 +61,7 @@ struct TofPayload {
     std::array<TofZoneWire, 64> zones {};
 };
 
-struct StereoJpegView {
+struct MonoJpegView {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     const std::uint8_t* jpeg = nullptr;
@@ -93,6 +97,14 @@ inline void put_i16(std::vector<std::uint8_t>& out, std::int16_t value)
 inline void put_i64(std::vector<std::uint8_t>& out, std::int64_t value)
 {
     put_u64(out, static_cast<std::uint64_t>(value));
+}
+
+inline void put_f32(std::vector<std::uint8_t>& out, float value)
+{
+    static_assert(sizeof(float) == sizeof(std::uint32_t), "IEEE-754 float required");
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    put_u32(out, bits);
 }
 
 inline void put_f64(std::vector<std::uint8_t>& out, double value)
@@ -134,6 +146,14 @@ inline std::int16_t get_i16(const std::uint8_t* data)
 inline std::int64_t get_i64(const std::uint8_t* data)
 {
     return static_cast<std::int64_t>(get_u64(data));
+}
+
+inline float get_f32(const std::uint8_t* data)
+{
+    const std::uint32_t bits = get_u32(data);
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
 }
 
 inline double get_f64(const std::uint8_t* data)
@@ -252,7 +272,7 @@ inline bool decode_tof(const std::uint8_t* data, std::size_t size, TofPayload& t
     return true;
 }
 
-inline std::vector<std::uint8_t> encode_stereo_jpeg(std::uint32_t width,
+inline std::vector<std::uint8_t> encode_mono_jpeg(std::uint32_t width,
     std::uint32_t height, const std::uint8_t* jpeg, std::size_t jpeg_size)
 {
     std::vector<std::uint8_t> out;
@@ -265,8 +285,8 @@ inline std::vector<std::uint8_t> encode_stereo_jpeg(std::uint32_t width,
     return out;
 }
 
-inline bool decode_stereo_jpeg(const std::uint8_t* data, std::size_t size,
-    StereoJpegView& view)
+inline bool decode_mono_jpeg(const std::uint8_t* data, std::size_t size,
+    MonoJpegView& view)
 {
     if (size < 8) {
         return false;
@@ -346,6 +366,209 @@ inline bool decode_pose(const std::uint8_t* data, std::size_t size, PosePayload&
         pose.velocity_valid = 0;
         pose.vertical_valid = 0;
         pose.reserved = { 0, 0, 0, 0 };
+    }
+    return true;
+}
+
+// Loop-closed correction transform T_map_odom (position + unit quaternion xyzw).
+struct MapTransformPayload {
+    std::array<double, 3> position {};
+    std::array<double, 4> orientation { 0.0, 0.0, 0.0, 1.0 };
+    std::uint32_t loop_count = 0;
+    std::uint32_t keyframe_count = 0;
+};
+
+inline std::vector<std::uint8_t> encode_map_transform(const MapTransformPayload& tf)
+{
+    std::vector<std::uint8_t> out;
+    out.reserve(64);
+    for (double v : tf.position) {
+        put_f64(out, v);
+    }
+    for (double v : tf.orientation) {
+        put_f64(out, v);
+    }
+    put_u32(out, tf.loop_count);
+    put_u32(out, tf.keyframe_count);
+    return out;
+}
+
+inline bool decode_map_transform(const std::uint8_t* data, std::size_t size,
+    MapTransformPayload& tf)
+{
+    if (size != 64) {
+        return false;
+    }
+    for (std::size_t i = 0; i < 3; ++i) {
+        tf.position[i] = get_f64(data + i * 8);
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+        tf.orientation[i] = get_f64(data + 24 + i * 8);
+    }
+    tf.loop_count = get_u32(data + 56);
+    tf.keyframe_count = get_u32(data + 60);
+    return true;
+}
+
+// Global 3D map point cloud snapshot (sparse visual + ToF points in map frame).
+// source: 0 = visual sparse, 1 = ToF.
+struct MapPointWire {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    std::uint8_t source = 0;
+};
+
+inline std::vector<std::uint8_t> encode_map_points(const std::vector<MapPointWire>& points)
+{
+    std::vector<std::uint8_t> out;
+    out.reserve(4 + points.size() * 13);
+    put_u32(out, static_cast<std::uint32_t>(points.size()));
+    for (const auto& pt : points) {
+        put_f32(out, pt.x);
+        put_f32(out, pt.y);
+        put_f32(out, pt.z);
+        out.push_back(pt.source);
+    }
+    return out;
+}
+
+inline bool decode_map_points(const std::uint8_t* data, std::size_t size,
+    std::vector<MapPointWire>& points)
+{
+    if (size < 4) {
+        return false;
+    }
+    const std::uint32_t count = get_u32(data);
+    if (size != 4U + static_cast<std::size_t>(count) * 13U) {
+        return false;
+    }
+    points.resize(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::uint8_t* p = data + 4 + i * 13;
+        points[i].x = get_f32(p);
+        points[i].y = get_f32(p + 4);
+        points[i].z = get_f32(p + 8);
+        points[i].source = p[12];
+    }
+    return true;
+}
+
+// Sparse 2.5D elevation grid cells in the loop-closed map frame.
+struct ElevationCellWire {
+    std::int32_t gx = 0;
+    std::int32_t gy = 0;
+    float z_mean = 0.0f;
+    float z_max = 0.0f;
+    std::uint16_t count = 0;
+};
+
+struct ElevationGridPayload {
+    float resolution_m = 0.1f;
+    std::vector<ElevationCellWire> cells;
+};
+
+inline std::vector<std::uint8_t> encode_elevation_grid(const ElevationGridPayload& grid)
+{
+    std::vector<std::uint8_t> out;
+    out.reserve(8 + grid.cells.size() * 18);
+    put_f32(out, grid.resolution_m);
+    put_u32(out, static_cast<std::uint32_t>(grid.cells.size()));
+    for (const auto& c : grid.cells) {
+        put_u32(out, static_cast<std::uint32_t>(c.gx));
+        put_u32(out, static_cast<std::uint32_t>(c.gy));
+        put_f32(out, c.z_mean);
+        put_f32(out, c.z_max);
+        put_u16(out, c.count);
+    }
+    return out;
+}
+
+inline bool decode_elevation_grid(const std::uint8_t* data, std::size_t size,
+    ElevationGridPayload& grid)
+{
+    if (size < 8) {
+        return false;
+    }
+    grid.resolution_m = get_f32(data);
+    const std::uint32_t count = get_u32(data + 4);
+    if (size != 8U + static_cast<std::size_t>(count) * 18U) {
+        return false;
+    }
+    grid.cells.resize(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::uint8_t* p = data + 8 + i * 18;
+        grid.cells[i].gx = static_cast<std::int32_t>(get_u32(p));
+        grid.cells[i].gy = static_cast<std::int32_t>(get_u32(p + 4));
+        grid.cells[i].z_mean = get_f32(p + 8);
+        grid.cells[i].z_max = get_f32(p + 12);
+        grid.cells[i].count = get_u16(p + 16);
+    }
+    return true;
+}
+
+// Loop-closed keyframe trajectory and loop edges for Foxglove visualization.
+struct LoopKeyframeWire {
+    std::uint32_t id = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct LoopEdgeWire {
+    std::uint32_t from_id = 0;
+    std::uint32_t to_id = 0;
+};
+
+struct LoopGraphPayload {
+    std::vector<LoopKeyframeWire> keyframes;
+    std::vector<LoopEdgeWire> edges;
+};
+
+inline std::vector<std::uint8_t> encode_loop_graph(const LoopGraphPayload& graph)
+{
+    std::vector<std::uint8_t> out;
+    out.reserve(8 + graph.keyframes.size() * 16 + graph.edges.size() * 8);
+    put_u32(out, static_cast<std::uint32_t>(graph.keyframes.size()));
+    put_u32(out, static_cast<std::uint32_t>(graph.edges.size()));
+    for (const auto& kf : graph.keyframes) {
+        put_u32(out, kf.id);
+        put_f32(out, kf.x);
+        put_f32(out, kf.y);
+        put_f32(out, kf.z);
+    }
+    for (const auto& e : graph.edges) {
+        put_u32(out, e.from_id);
+        put_u32(out, e.to_id);
+    }
+    return out;
+}
+
+inline bool decode_loop_graph(const std::uint8_t* data, std::size_t size,
+    LoopGraphPayload& graph)
+{
+    if (size < 8) {
+        return false;
+    }
+    const std::uint32_t nk = get_u32(data);
+    const std::uint32_t ne = get_u32(data + 4);
+    const std::size_t expected = 8U + static_cast<std::size_t>(nk) * 16U
+        + static_cast<std::size_t>(ne) * 8U;
+    if (size != expected) {
+        return false;
+    }
+    graph.keyframes.resize(nk);
+    std::size_t off = 8;
+    for (std::size_t i = 0; i < nk; ++i, off += 16) {
+        graph.keyframes[i].id = get_u32(data + off);
+        graph.keyframes[i].x = get_f32(data + off + 4);
+        graph.keyframes[i].y = get_f32(data + off + 8);
+        graph.keyframes[i].z = get_f32(data + off + 12);
+    }
+    graph.edges.resize(ne);
+    for (std::size_t i = 0; i < ne; ++i, off += 8) {
+        graph.edges[i].from_id = get_u32(data + off);
+        graph.edges[i].to_id = get_u32(data + off + 4);
     }
     return true;
 }

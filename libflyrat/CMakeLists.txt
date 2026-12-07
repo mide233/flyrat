@@ -1,18 +1,10 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.16)
 
-# Emit compile_commands.json so clangd/editors can resolve this translation
-# unit. .script/export_compile_commands.sh merges the per-project databases
-# into one file at the repository root.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-project(flyrat VERSION 0.1.0 LANGUAGES C CXX)
+project(flyrat VERSION 0.2.0 LANGUAGES C CXX)
 
-# libflyrat is the ROS-free core shared by the simulator and the real machine:
-# the autopilot algorithms plus the Betaflight MSP / UDP transport. It builds as
-# a standalone CMake project (cmake -B build && cmake --build build && ctest
-# --test-dir build) and can also be dropped into a ROS 2 package via
-# add_subdirectory().
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(FLYRAT_STANDALONE ON)
 else()
@@ -24,17 +16,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(Threads REQUIRED)
-
-# Eigen for the manifold maths, OSQP for the QP the MPC solves every cycle.
-# The pilot/SLAM runtime does not use the MPC, so it can disable this core and
-# avoid pulling OSQP into the cross build.
 find_package(Eigen3 REQUIRED NO_MODULE)
+
 option(FLYRAT_BUILD_CORE "Build the attitude/MPC core (requires OSQP)" ON)
 if(FLYRAT_BUILD_CORE)
   find_package(osqp CONFIG QUIET)
   if(NOT osqp_FOUND)
-    # Fall back to a plain system install (libosqp-dev, Homebrew, or a build
-    # pointed at by OSQP_ROOT). Keeps libflyrat usable outside a ROS workspace.
     find_path(FLYRAT_OSQP_INCLUDE_DIR osqp/osqp.h)
     find_library(FLYRAT_OSQP_LIBRARY NAMES osqp)
     if(NOT FLYRAT_OSQP_INCLUDE_DIR OR NOT FLYRAT_OSQP_LIBRARY)
@@ -61,18 +48,13 @@ if(FLYRAT_BUILD_CORE)
   target_compile_options(flyrat PRIVATE -Wall -Wextra)
 endif()
 
-# Odometry interface. With SchurVINS enabled this is a stereo-inertial VIO
-# backend; without it the stub validates the calibration and reports
-# NOT_INITIALIZED so the ROS pipeline can still be developed.
-#
-# SchurVINS is GPL-3.0. Linking it into flyrat_odometry makes the combined
-# binary subject to the GPL; libflyrat's own sources remain MIT.
-option(FLYRAT_WITH_SCHURVINS "Build the SchurVINS stereo-inertial odometry backend" ON)
-option(FLYRAT_SCHURVINS_VERBOSE "Enable the very chatty SVO debug traces" OFF)
+# Monocular visual-inertial + downward ToF odometry backend (OpenVINS, GPL-3.0).
+option(FLYRAT_WITH_OPENVINS "Build the OpenVINS mono-inertial+ToF odometry backend" ON)
+option(FLYRAT_WITH_MAPPING "Build the loop-closure + 2.5D elevation mapping module" ON)
+option(FLYRAT_STATIC_DEPS
+  "Use static OpenCV/Ceres/Boost/glog/yaml-cpp from CMAKE_SYSROOT (cross builds)" OFF)
 
-if(FLYRAT_WITH_SCHURVINS)
-  option(FLYRAT_STATIC_DEPS
-    "Use static OpenCV/glog/yaml-cpp from CMAKE_SYSROOT (cross builds)" OFF)
+if(FLYRAT_WITH_OPENVINS OR FLYRAT_WITH_MAPPING)
   if(FLYRAT_STATIC_DEPS)
     set(FLYRAT_STATIC_PREFIX "${CMAKE_SYSROOT}/usr/local" CACHE PATH
       "Prefix of the minimal static OpenCV build")
@@ -80,90 +62,135 @@ if(FLYRAT_WITH_SCHURVINS)
     set(OpenCV_DIR "${FLYRAT_STATIC_PREFIX}/lib/cmake/opencv4" CACHE PATH "" FORCE)
     set(OpenCV_STATIC ON)
     find_package(OpenCV CONFIG QUIET COMPONENTS
-      core imgproc imgcodecs highgui calib3d video)
+      core imgproc imgcodecs highgui calib3d video features2d flann)
     if(NOT OpenCV_FOUND)
       message(FATAL_ERROR
-        "Static OpenCV not found under ${FLYRAT_STATIC_PREFIX}. Build OpenCV "
-        "with BUILD_SHARED_LIBS=OFF and install it there.")
+        "Static OpenCV not found under ${FLYRAT_STATIC_PREFIX}.")
     endif()
 
-    add_library(gflags STATIC IMPORTED GLOBAL)
-    set_target_properties(gflags PROPERTIES
-      IMPORTED_LOCATION "${_flyrat_libdir}/libgflags.a"
-      INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SYSROOT}/usr/include")
-    add_library(glog::glog STATIC IMPORTED GLOBAL)
-    set_target_properties(glog::glog PROPERTIES
-      IMPORTED_LOCATION "${_flyrat_libdir}/libglog.a"
-      INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SYSROOT}/usr/include"
-      INTERFACE_LINK_LIBRARIES gflags)
-    add_library(yaml-cpp STATIC IMPORTED GLOBAL)
-    set_target_properties(yaml-cpp PROPERTIES
-      IMPORTED_LOCATION "${_flyrat_libdir}/libyaml-cpp.a"
-      INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SYSROOT}/usr/include")
-    set(yaml-cpp_FOUND TRUE)
-    set(glog_FOUND TRUE)
-    # Visible to the parent project (flyrat_pilot) as well.
+    if(NOT TARGET gflags)
+      add_library(gflags STATIC IMPORTED GLOBAL)
+      set_target_properties(gflags PROPERTIES
+        IMPORTED_LOCATION "${_flyrat_libdir}/libgflags.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SYSROOT}/usr/include")
+    endif()
+    if(NOT TARGET glog::glog)
+      add_library(glog::glog STATIC IMPORTED GLOBAL)
+      set_target_properties(glog::glog PROPERTIES
+        IMPORTED_LOCATION "${_flyrat_libdir}/libglog.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SYSROOT}/usr/include"
+        INTERFACE_LINK_LIBRARIES gflags)
+    endif()
+    if(NOT TARGET yaml-cpp)
+      add_library(yaml-cpp STATIC IMPORTED GLOBAL)
+      set_target_properties(yaml-cpp PROPERTIES
+        IMPORTED_LOCATION "${_flyrat_libdir}/libyaml-cpp.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SYSROOT}/usr/include")
+    endif()
+
+    set(_flyrat_ceres_deps glog::glog gflags Threads::Threads)
+    foreach(_ss_lib spqr cholmod cxsparse ccolamd colamd camd amd suitesparseconfig lapack lapack_atlas blas f77blas cblas atlas)
+      if(EXISTS "${_flyrat_libdir}/lib${_ss_lib}.a")
+        list(APPEND _flyrat_ceres_deps "${_flyrat_libdir}/lib${_ss_lib}.a")
+      endif()
+    endforeach()
+    # Add static libgfortran.a and libgomp.a (from sysroot or cross toolchain)
+    # so ATLAS/LAPACK/CHOLMOD have zero extra runtime .so dependencies on Buildroot.
+    foreach(_gcc_rt libgfortran.a libgomp.a)
+      file(GLOB _sysroot_rt "${CMAKE_SYSROOT}/usr/lib/gcc/*/*/${_gcc_rt}")
+      if(_sysroot_rt)
+        list(GET _sysroot_rt 0 _rt_path)
+        list(APPEND _flyrat_ceres_deps "${_rt_path}")
+      else()
+        execute_process(
+          COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=${_gcc_rt}
+          OUTPUT_VARIABLE _rt_path
+          OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(EXISTS "${_rt_path}")
+          list(APPEND _flyrat_ceres_deps "${_rt_path}")
+        endif()
+      endif()
+    endforeach()
+    if(NOT TARGET flyrat_ceres_static)
+      add_library(flyrat_ceres_static STATIC IMPORTED GLOBAL)
+      set_target_properties(flyrat_ceres_static PROPERTIES
+        IMPORTED_LOCATION "${_flyrat_libdir}/libceres.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SYSROOT}/usr/include"
+        INTERFACE_LINK_LIBRARIES "${_flyrat_ceres_deps}")
+    endif()
+    set(FLYRAT_CERES_TARGET flyrat_ceres_static)
+
+    set(_flyrat_boost_libs "")
+    foreach(_b_lib boost_filesystem boost_date_time boost_system)
+      if(EXISTS "${_flyrat_libdir}/lib${_b_lib}.a")
+        list(APPEND _flyrat_boost_libs "${_flyrat_libdir}/lib${_b_lib}.a")
+      endif()
+    endforeach()
+    set(FLYRAT_BOOST_LIBS "${_flyrat_boost_libs}")
+    set(FLYRAT_BOOST_INCLUDE_DIRS "${CMAKE_SYSROOT}/usr/include")
+
     set(FLYRAT_OPENCV_INCLUDE_DIRS "${OpenCV_INCLUDE_DIRS}" CACHE INTERNAL "")
     set(FLYRAT_OPENCV_LIBS "${OpenCV_LIBS}" CACHE INTERNAL "")
   else()
-    find_package(OpenCV QUIET COMPONENTS
-      core imgproc imgcodecs highgui calib3d video)
+    find_package(OpenCV REQUIRED COMPONENTS
+      core imgproc imgcodecs highgui calib3d video features2d flann)
+    find_package(Ceres REQUIRED)
+    find_package(Boost REQUIRED COMPONENTS system filesystem date_time)
     find_package(yaml-cpp QUIET)
-    find_package(glog QUIET)
+    set(FLYRAT_CERES_TARGET Ceres::ceres)
+    set(FLYRAT_BOOST_LIBS Boost::filesystem Boost::date_time Boost::system)
+    set(FLYRAT_BOOST_INCLUDE_DIRS "${Boost_INCLUDE_DIRS}")
   endif()
-  if(NOT OpenCV_FOUND OR NOT yaml-cpp_FOUND OR NOT glog_FOUND)
-    message(FATAL_ERROR
-      "FLYRAT_WITH_SCHURVINS=ON needs OpenCV (core/imgproc/imgcodecs/highgui/video), "
-      "yaml-cpp and glog. Install them or configure with "
-      "-DFLYRAT_WITH_SCHURVINS=OFF.")
-  endif()
+endif()
 
-  set(SCHURVINS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/schurvins)
-  file(GLOB SCHURVINS_SOURCES
-    ${SCHURVINS_DIR}/svo/src/*.cpp
-    ${SCHURVINS_DIR}/svo_common/src/*.cpp
-    ${SCHURVINS_DIR}/svo_direct/src/*.cpp
-    ${SCHURVINS_DIR}/svo_img_align/src/sparse_img_align.cpp
-    ${SCHURVINS_DIR}/svo_img_align/src/sparse_img_align_base.cpp
-    ${SCHURVINS_DIR}/svo_tracker/src/*.cpp
-    ${SCHURVINS_DIR}/svo_vio_common/src/vio_common.cpp
-    ${SCHURVINS_DIR}/vikit/vikit_common/src/*.cpp
-    ${SCHURVINS_DIR}/vikit/vikit_cameras/src/*.cpp
-    ${SCHURVINS_DIR}/vikit/vikit_solver/src/*.cpp
-    ${SCHURVINS_DIR}/fast/src/fast_10.cpp
-    ${SCHURVINS_DIR}/fast/src/fast_10_score.cpp
-    ${SCHURVINS_DIR}/fast/src/nonmax_3x3.cpp)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i.86")
-    list(APPEND SCHURVINS_SOURCES
-      ${SCHURVINS_DIR}/fast/src/faster_corner_10_sse.cpp)
-  endif()
+if(FLYRAT_WITH_OPENVINS)
+  set(OPENVINS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/openvins)
+  set(OPENVINS_SOURCES
+    # ov_core
+    ${OPENVINS_DIR}/ov_core/src/cpi/CpiV1.cpp
+    ${OPENVINS_DIR}/ov_core/src/cpi/CpiV2.cpp
+    ${OPENVINS_DIR}/ov_core/src/feat/Feature.cpp
+    ${OPENVINS_DIR}/ov_core/src/feat/FeatureDatabase.cpp
+    ${OPENVINS_DIR}/ov_core/src/feat/FeatureInitializer.cpp
+    ${OPENVINS_DIR}/ov_core/src/track/TrackBase.cpp
+    ${OPENVINS_DIR}/ov_core/src/track/TrackDescriptor.cpp
+    ${OPENVINS_DIR}/ov_core/src/track/TrackKLT.cpp
+    ${OPENVINS_DIR}/ov_core/src/track/TrackSIM.cpp
+    ${OPENVINS_DIR}/ov_core/src/types/Landmark.cpp
+    ${OPENVINS_DIR}/ov_core/src/utils/print.cpp
+    # ov_init
+    ${OPENVINS_DIR}/ov_init/src/ceres/Factor_GenericPrior.cpp
+    ${OPENVINS_DIR}/ov_init/src/ceres/Factor_ImageReprojCalib.cpp
+    ${OPENVINS_DIR}/ov_init/src/ceres/Factor_ImuCPIv1.cpp
+    ${OPENVINS_DIR}/ov_init/src/ceres/State_JPLQuatLocal.cpp
+    ${OPENVINS_DIR}/ov_init/src/dynamic/DynamicInitializer.cpp
+    ${OPENVINS_DIR}/ov_init/src/init/InertialInitializer.cpp
+    ${OPENVINS_DIR}/ov_init/src/static/StaticInitializer.cpp
+    # ov_msckf
+    ${OPENVINS_DIR}/ov_msckf/src/core/VioManager.cpp
+    ${OPENVINS_DIR}/ov_msckf/src/core/VioManagerHelper.cpp
+    ${OPENVINS_DIR}/ov_msckf/src/state/Propagator.cpp
+    ${OPENVINS_DIR}/ov_msckf/src/state/State.cpp
+    ${OPENVINS_DIR}/ov_msckf/src/state/StateHelper.cpp
+    ${OPENVINS_DIR}/ov_msckf/src/update/UpdaterHelper.cpp
+    ${OPENVINS_DIR}/ov_msckf/src/update/UpdaterMSCKF.cpp
+    ${OPENVINS_DIR}/ov_msckf/src/update/UpdaterSLAM.cpp
+    ${OPENVINS_DIR}/ov_msckf/src/update/UpdaterZeroVelocity.cpp)
 
-  add_library(flyrat_schurvins STATIC ${SCHURVINS_SOURCES})
-  target_include_directories(flyrat_schurvins PUBLIC
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/svo/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/svo_common/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/svo_direct/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/svo_img_align/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/svo_tracker/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/svo_vio_common/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/vikit/vikit_common/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/vikit/vikit_cameras/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/vikit/vikit_solver/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/rpg_common/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/minkindr/include>
-    $<BUILD_INTERFACE:${SCHURVINS_DIR}/fast/include>
-    $<BUILD_INTERFACE:${OpenCV_INCLUDE_DIRS}>)
-  # USE_SCHUR_VINS selects the EKF/Schur-complement path in the SVO frontend.
-  # svo/global.h defines it for every translation unit; redefining it here
-  # would only add a warning.
-  # The vendored code predates modern warning hygiene; keep its warnings out of
-  # the flyrat build log.
-  target_compile_options(flyrat_schurvins PRIVATE -w)
-  if(FLYRAT_SCHURVINS_VERBOSE)
-    target_compile_definitions(flyrat_schurvins PRIVATE SVO_ENABLE_DEBUG_LOGGING)
-  endif()
-  target_link_libraries(flyrat_schurvins PUBLIC
-    ${OpenCV_LIBS} yaml-cpp glog::glog Threads::Threads Eigen3::Eigen)
+  add_library(flyrat_openvins STATIC ${OPENVINS_SOURCES})
+  target_include_directories(flyrat_openvins PUBLIC
+    $<BUILD_INTERFACE:${OPENVINS_DIR}/ov_core/src>
+    $<BUILD_INTERFACE:${OPENVINS_DIR}/ov_init/src>
+    $<BUILD_INTERFACE:${OPENVINS_DIR}/ov_msckf/src>
+    $<BUILD_INTERFACE:${OpenCV_INCLUDE_DIRS}>
+    $<BUILD_INTERFACE:${FLYRAT_BOOST_INCLUDE_DIRS}>)
+  target_compile_options(flyrat_openvins PRIVATE -w)
+  target_link_libraries(flyrat_openvins PUBLIC
+    ${OpenCV_LIBS}
+    ${FLYRAT_CERES_TARGET}
+    ${FLYRAT_BOOST_LIBS}
+    Threads::Threads
+    Eigen3::Eigen)
 endif()
 
 add_library(flyrat_odometry src/odometry/odometry.cpp)
@@ -173,19 +200,52 @@ target_include_directories(flyrat_odometry PUBLIC
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(flyrat_odometry PUBLIC Threads::Threads Eigen3::Eigen)
 target_compile_options(flyrat_odometry PRIVATE -Wall -Wextra)
-if(FLYRAT_WITH_SCHURVINS)
-  target_sources(flyrat_odometry PRIVATE
-    src/odometry/schurvins_backend.cpp)
-  target_compile_definitions(flyrat_odometry PRIVATE
-    FLYRAT_ODOMETRY_WITH_SCHURVINS)
-  target_link_libraries(flyrat_odometry PRIVATE flyrat_schurvins)
+if(FLYRAT_WITH_OPENVINS)
+  target_sources(flyrat_odometry PRIVATE src/odometry/openvins_backend.cpp)
+  target_compile_definitions(flyrat_odometry PRIVATE FLYRAT_ODOMETRY_WITH_OPENVINS)
+  target_link_libraries(flyrat_odometry PRIVATE flyrat_openvins)
 endif()
 
-# Down-facing ToF height extraction and the vertical corrector used by the
-# pilot. This target has no OSQP/OpenCV dependency.
+# Loop closure (DBoW2 BRIEF + ORB fallback), 4-DoF Ceres PGO and loop-consistent
+# 2.5D elevation grid + sparse 3D map.
+if(FLYRAT_WITH_MAPPING)
+  set(DBOW2_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/dbow2_brief/src)
+  add_library(flyrat_dbow2_brief STATIC
+    ${DBOW2_DIR}/DBoW/BowVector.cpp
+    ${DBOW2_DIR}/DBoW/FBrief.cpp
+    ${DBOW2_DIR}/DBoW/FeatureVector.cpp
+    ${DBOW2_DIR}/DBoW/QueryResults.cpp
+    ${DBOW2_DIR}/DBoW/ScoringObject.cpp
+    ${DBOW2_DIR}/DUtils/Random.cpp
+    ${DBOW2_DIR}/DUtils/Timestamp.cpp
+    ${DBOW2_DIR}/DVision/BRIEF.cpp
+    ${DBOW2_DIR}/VocabularyBinary.cpp)
+  target_include_directories(flyrat_dbow2_brief PUBLIC
+    $<BUILD_INTERFACE:${DBOW2_DIR}>
+    $<BUILD_INTERFACE:${OpenCV_INCLUDE_DIRS}>
+    $<BUILD_INTERFACE:${FLYRAT_BOOST_INCLUDE_DIRS}>)
+  target_compile_options(flyrat_dbow2_brief PRIVATE -w)
+  target_link_libraries(flyrat_dbow2_brief PUBLIC ${OpenCV_LIBS})
+
+  add_library(flyrat_mapping src/mapping/loop_mapper.cpp)
+  add_library(flyrat::mapping ALIAS flyrat_mapping)
+  target_include_directories(flyrat_mapping PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+  target_include_directories(flyrat_mapping PRIVATE ${OpenCV_INCLUDE_DIRS})
+  target_link_libraries(flyrat_mapping PUBLIC
+    Threads::Threads
+    Eigen3::Eigen
+    PRIVATE
+    flyrat_dbow2_brief
+    ${OpenCV_LIBS}
+    ${FLYRAT_CERES_TARGET})
+  target_compile_options(flyrat_mapping PRIVATE -Wall -Wextra)
+endif()
+
+# Downward ToF height extraction and 1-D vertical Kalman filter.
 add_library(flyrat_estimation
   src/estimation/tof_height.cpp
-  src/estimation/vertical_corrector.cpp
   src/estimation/vertical_kalman.cpp)
 add_library(flyrat::estimation ALIAS flyrat_estimation)
 target_include_directories(flyrat_estimation PUBLIC
@@ -194,9 +254,7 @@ target_include_directories(flyrat_estimation PUBLIC
 target_link_libraries(flyrat_estimation PUBLIC Eigen3::Eigen flyrat_hardware)
 target_compile_options(flyrat_estimation PRIVATE -Wall -Wextra)
 
-# ST VL53L5CX user-space driver (ULD). The output is trimmed to the blocks the
-# flight stack needs: distance, target status, target count and temperature.
-# Four sensors on one 750 kHz bus cannot afford the full 532-byte result block.
+# ST VL53L5CX user-space driver (ULD).
 add_library(flyrat_vl53l5cx STATIC
   third_party/vl53l5cx/src/vl53l5cx_api.c
   third_party/vl53l5cx/src/vl53l5cx_plugin_detection_thresholds.c
@@ -206,16 +264,12 @@ add_library(flyrat_vl53l5cx STATIC
 target_include_directories(flyrat_vl53l5cx PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/vl53l5cx/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/vl53l5cx/platform>)
-# The VL53L5CX output-selection macros live in platform/platform.h, not here.
-# They change the layout of VL53L5CX_ResultsData, so they must be identical for
-# the C driver and every C++ consumer; defining them per-target broke that.
 
-# Hardware access lives in its own target so the protocol layer can depend on
-# the header-only Transport interface without pulling in a particular backend.
+# Hardware abstraction: downward OV9281 mono MJPEG, MPP decoder, downward ToF, serial/TCP.
 add_library(flyrat_hardware
+  src/hardware/mono_jpeg_source.cpp
   src/hardware/mpp_jpeg_decoder.cpp
   src/hardware/serial_transport.cpp
-  src/hardware/stereo_jpeg_source.cpp
   src/hardware/tcp_transport.cpp
   src/hardware/tof.cpp)
 add_library(flyrat::flyrat_hardware ALIAS flyrat_hardware)
@@ -226,9 +280,7 @@ target_link_libraries(flyrat_hardware PUBLIC Threads::Threads)
 target_link_libraries(flyrat_hardware PRIVATE flyrat_vl53l5cx ${CMAKE_DL_LIBS})
 target_compile_options(flyrat_hardware PRIVATE -Wall -Wextra)
 
-# MSP protocol and scheduling. It only depends on the header-only Transport
-# interface, so it can be tested with a fake transport and stays free of
-# Eigen/OSQP.
+# MSP protocol and scheduling.
 add_library(flyrat_msp_interact
   src/msp_frame.cpp
   src/msp_parse.cpp
@@ -240,8 +292,6 @@ target_include_directories(flyrat_msp_interact PUBLIC
 target_link_libraries(flyrat_msp_interact PUBLIC Threads::Threads)
 target_compile_options(flyrat_msp_interact PRIVATE -Wall -Wextra)
 
-# The IMU facade reads MspInteract snapshots, so hardware depends on the
-# protocol layer (not the other way around).
 target_link_libraries(flyrat_hardware PUBLIC flyrat_msp_interact)
 
 set(FLYRAT_INSTALL_TARGETS
@@ -254,13 +304,19 @@ install(TARGETS ${FLYRAT_INSTALL_TARGETS}
   EXPORT flyrat_targets
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib)
-if(FLYRAT_WITH_SCHURVINS)
-  install(TARGETS flyrat_schurvins
+if(FLYRAT_WITH_OPENVINS)
+  install(TARGETS flyrat_openvins
     EXPORT flyrat_targets
     ARCHIVE DESTINATION lib
     LIBRARY DESTINATION lib)
-  install(FILES third_party/schurvins/LICENSE third_party/schurvins/README.md
+  install(FILES third_party/openvins/LICENSE third_party/openvins/README.md
     DESTINATION share/doc/flyrat)
+endif()
+if(FLYRAT_WITH_MAPPING)
+  install(TARGETS flyrat_mapping flyrat_dbow2_brief
+    EXPORT flyrat_targets
+    ARCHIVE DESTINATION lib
+    LIBRARY DESTINATION lib)
 endif()
 install(DIRECTORY include/ DESTINATION include)
 install(FILES third_party/vl53l5cx/LICENSE DESTINATION share/doc/flyrat)
@@ -269,8 +325,6 @@ if(FLYRAT_STANDALONE)
     NAMESPACE flyrat:: DESTINATION lib/cmake/flyrat)
 endif()
 
-# Tests are only built when this project owns the build (standalone) or when a
-# parent explicitly enables them. Downstream ROS packages skip them by default.
 if(FLYRAT_STANDALONE)
   set(FLYRAT_BUILD_TESTS ON)
 endif()
@@ -289,7 +343,6 @@ if(FLYRAT_BUILD_TOOLS)
   add_executable(tof_bench tools/tof_bench.cpp)
   target_link_libraries(tof_bench PRIVATE flyrat_hardware)
   target_compile_options(tof_bench PRIVATE -Wall -Wextra)
-
 endif()
 
 if(FLYRAT_BUILD_TESTS)
@@ -312,7 +365,6 @@ if(FLYRAT_BUILD_TESTS)
   add_executable(test_transport tests/test_transport.cpp)
   target_link_libraries(test_transport PRIVATE flyrat_hardware)
   target_compile_options(test_transport PRIVATE -Wall -Wextra)
-  # openpty() lives in libutil on glibc < 2.34.
   find_library(FLYRAT_UTIL_LIBRARY util)
   if(FLYRAT_UTIL_LIBRARY)
     target_link_libraries(test_transport PRIVATE ${FLYRAT_UTIL_LIBRARY})
@@ -344,11 +396,6 @@ if(FLYRAT_BUILD_TESTS)
   target_compile_options(test_tof_height PRIVATE -Wall -Wextra)
   add_test(NAME test_tof_height COMMAND test_tof_height)
 
-  add_executable(test_vertical_corrector tests/test_vertical_corrector.cpp)
-  target_link_libraries(test_vertical_corrector PRIVATE flyrat_estimation)
-  target_compile_options(test_vertical_corrector PRIVATE -Wall -Wextra)
-  add_test(NAME test_vertical_corrector COMMAND test_vertical_corrector)
-
   add_executable(test_vertical_kalman tests/test_vertical_kalman.cpp)
   target_link_libraries(test_vertical_kalman PRIVATE flyrat_estimation)
   target_compile_options(test_vertical_kalman PRIVATE -Wall -Wextra)
@@ -358,19 +405,27 @@ if(FLYRAT_BUILD_TESTS)
   target_link_libraries(test_odometry_api PRIVATE flyrat_odometry)
   target_compile_options(test_odometry_api PRIVATE -Wall -Wextra)
   target_compile_definitions(test_odometry_api PRIVATE
-    FLYRAT_TEST_CAMERA_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/configs/camera/uvc_640x480.yaml")
-  if(FLYRAT_WITH_SCHURVINS)
-    target_compile_definitions(test_odometry_api PRIVATE FLYRAT_TEST_SCHURVINS=1)
+    FLYRAT_TEST_CAMERA_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/configs/camera/ov9281_640x400.yaml")
+  if(FLYRAT_WITH_OPENVINS)
+    target_compile_definitions(test_odometry_api PRIVATE FLYRAT_TEST_OPENVINS=1)
   endif()
   add_test(NAME test_odometry_api COMMAND test_odometry_api)
 
-  if(FLYRAT_WITH_SCHURVINS)
-    add_executable(test_schurvins_integration tests/test_schurvins_integration.cpp)
-    target_link_libraries(test_schurvins_integration PRIVATE flyrat_odometry)
-    target_include_directories(test_schurvins_integration PRIVATE ${OpenCV_INCLUDE_DIRS})
-    target_compile_options(test_schurvins_integration PRIVATE -Wall -Wextra)
-    target_compile_definitions(test_schurvins_integration PRIVATE
-      FLYRAT_TEST_CAMERA_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/configs/camera/uvc_640x480.yaml")
-    add_test(NAME test_schurvins_integration COMMAND test_schurvins_integration)
+  if(FLYRAT_WITH_OPENVINS)
+    add_executable(test_openvins_integration tests/test_openvins_integration.cpp)
+    target_link_libraries(test_openvins_integration PRIVATE flyrat_odometry ${OpenCV_LIBS})
+    target_include_directories(test_openvins_integration PRIVATE ${OpenCV_INCLUDE_DIRS})
+    target_compile_options(test_openvins_integration PRIVATE -Wall -Wextra)
+    target_compile_definitions(test_openvins_integration PRIVATE
+      FLYRAT_TEST_CAMERA_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/configs/camera/ov9281_640x400.yaml")
+    add_test(NAME test_openvins_integration COMMAND test_openvins_integration)
+  endif()
+
+  if(FLYRAT_WITH_MAPPING)
+    add_executable(test_loop_mapper tests/test_loop_mapper.cpp)
+    target_link_libraries(test_loop_mapper PRIVATE flyrat_mapping ${OpenCV_LIBS})
+    target_include_directories(test_loop_mapper PRIVATE ${OpenCV_INCLUDE_DIRS})
+    target_compile_options(test_loop_mapper PRIVATE -Wall -Wextra)
+    add_test(NAME test_loop_mapper COMMAND test_loop_mapper)
   endif()
 endif()

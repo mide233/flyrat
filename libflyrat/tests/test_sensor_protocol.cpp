@@ -30,7 +30,7 @@ int main()
     check(kMaxPayload == 8U * 1024U * 1024U, "max payload");
 
     Header header;
-    header.type = MessageType::kStereoJpeg;
+    header.type = MessageType::kMonoJpeg;
     header.payload_size = 1234;
     header.sequence = 0x1122334455667788ULL;
     header.device_time_ns = -123456789;
@@ -40,7 +40,7 @@ int main()
     Header decoded;
     check(decode_header(header_bytes.data(), header_bytes.size(), decoded),
         "decode valid header");
-    check(decoded.type == MessageType::kStereoJpeg, "header type");
+    check(decoded.type == MessageType::kMonoJpeg, "header type");
     check(decoded.payload_size == 1234, "header payload size");
     check(decoded.sequence == 0x1122334455667788ULL, "header sequence");
     check(decoded.device_time_ns == -123456789, "header signed time");
@@ -107,17 +107,17 @@ int main()
         "reject short ToF");
 
     const std::uint8_t jpeg[] = { 0xFF, 0xD8, 0x00, 0x11, 0xFF, 0xD9 };
-    const std::vector<std::uint8_t> stereo_payload = encode_stereo_jpeg(
-        1280, 480, jpeg, sizeof(jpeg));
-    check(stereo_payload.size() == 8 + sizeof(jpeg), "stereo payload size");
-    StereoJpegView view;
-    check(decode_stereo_jpeg(stereo_payload.data(), stereo_payload.size(), view),
-        "decode stereo header");
-    check(view.width == 1280 && view.height == 480, "stereo dimensions");
+    const std::vector<std::uint8_t> mono_payload = encode_mono_jpeg(
+        640, 400, jpeg, sizeof(jpeg));
+    check(mono_payload.size() == 8 + sizeof(jpeg), "mono payload size");
+    MonoJpegView view;
+    check(decode_mono_jpeg(mono_payload.data(), mono_payload.size(), view),
+        "decode mono header");
+    check(view.width == 640 && view.height == 400, "mono dimensions");
     check(view.size == sizeof(jpeg) && view.jpeg[0] == 0xFF && view.jpeg[1] == 0xD8,
-        "stereo JPEG bytes");
-    check(!decode_stereo_jpeg(stereo_payload.data(), 7, view),
-        "reject short stereo header");
+        "mono JPEG bytes");
+    check(!decode_mono_jpeg(mono_payload.data(), 7, view),
+        "reject short mono header");
 
     PosePayload pose;
     pose.position = { 1.25, -2.5, 0.75 };
@@ -182,6 +182,44 @@ int main()
     check(decode_imu(frame.data() + kHeaderSize,
               frame.size() - kHeaderSize, frame_imu),
         "decode frame payload");
+
+    MapTransformPayload tf;
+    tf.position = { 0.5, -0.25, 0.1 };
+    tf.orientation = { 0.0, 0.0, 0.70710678, 0.70710678 };
+    tf.loop_count = 3;
+    tf.keyframe_count = 42;
+    const auto tf_bytes = encode_map_transform(tf);
+    MapTransformPayload tf_dec;
+    check(decode_map_transform(tf_bytes.data(), tf_bytes.size(), tf_dec), "decode map tf");
+    check(tf_dec.loop_count == 3 && tf_dec.keyframe_count == 42 && tf_dec.position[0] == 0.5,
+        "map tf values");
+
+    std::vector<MapPointWire> pts = { { 1.0f, 2.0f, 3.0f, 0 }, { -1.0f, 0.5f, 0.2f, 1 } };
+    const auto pts_bytes = encode_map_points(pts);
+    std::vector<MapPointWire> pts_dec;
+    check(decode_map_points(pts_bytes.data(), pts_bytes.size(), pts_dec), "decode map points");
+    check(pts_dec.size() == 2 && pts_dec[1].source == 1 && pts_dec[0].z == 3.0f,
+        "map points values");
+
+    ElevationGridPayload grid;
+    grid.resolution_m = 0.05f;
+    grid.cells.push_back({ -2, 5, 0.12f, 0.25f, 7 });
+    const auto grid_bytes = encode_elevation_grid(grid);
+    ElevationGridPayload grid_dec;
+    check(decode_elevation_grid(grid_bytes.data(), grid_bytes.size(), grid_dec), "decode grid");
+    check(grid_dec.cells.size() == 1 && grid_dec.cells[0].gx == -2 && grid_dec.cells[0].count == 7,
+        "grid cell values");
+
+    LoopGraphPayload graph;
+    graph.keyframes.push_back({ 1, 0.0f, 0.0f, 1.0f });
+    graph.keyframes.push_back({ 10, 0.1f, -0.1f, 1.0f });
+    graph.edges.push_back({ 10, 1 });
+    const auto graph_bytes = encode_loop_graph(graph);
+    LoopGraphPayload graph_dec;
+    check(decode_loop_graph(graph_bytes.data(), graph_bytes.size(), graph_dec), "decode loop graph");
+    check(graph_dec.keyframes.size() == 2 && graph_dec.edges.size() == 1
+            && graph_dec.edges[0].from_id == 10 && graph_dec.edges[0].to_id == 1,
+        "loop graph values");
 
     if (g_failures != 0) {
         std::printf("%d sensor protocol check(s) failed\n", g_failures);

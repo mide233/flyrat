@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 //
-// Stereo / stereo-inertial odometry interface.
+// Monocular visual-inertial + downward ToF odometry interface.
 //
-// The current backend is SchurVINS (stereo-inertial). A build without
-// FLYRAT_WITH_SCHURVINS keeps a stub that validates the calibration and
-// reports NOT_INITIALIZED so the ROS node, TF tree and sensor pipeline can
-// still be exercised. The interface below is what the rest of the flight
-// stack consumes.
+// The default backend is OpenVINS (MSCKF + SLAM features) extended with a
+// tightly-coupled 1-DoF downward ToF height EKF update (chi-squared gated).
+// A build with FLYRAT_WITH_OPENVINS=OFF keeps a stub that validates the
+// calibration and reports kNotInitialized so the sensor pipeline can still be
+// built and tested without OpenCV/Ceres.
 #pragma once
 
 #include <cstddef>
@@ -27,8 +27,7 @@ public:
 };
 
 enum class Mode {
-    kStereo,
-    kImuStereo,
+    kImuMono,
 };
 
 enum class State {
@@ -69,9 +68,24 @@ struct ImuSample {
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 };
 
-// Pose of the left camera in the world frame (T_world_camera). The world frame
-// is defined by the estimator; the ROS node rebases it to the initial body
-// frame when it needs a FLU map.
+// Optional downward ToF body height observation (metres above floor, already
+// tilt- and lever-arm-compensated via flyrat::estimation::extract_downward_height).
+struct TofDepthHint {
+    double height_m = 0.0;
+    double sigma_m = 0.03;
+    double timestamp = 0.0;
+    bool valid = false;
+};
+
+// 3D landmark in the odometry world frame (for downstream mapping/visualization).
+struct MapPoint3d {
+    std::uint64_t id = 0;
+    Eigen::Vector3d position = Eigen::Vector3d::Zero();
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+};
+
+// Pose of the vehicle body (IMU frame, FLU) in the gravity-aligned odometry
+// world frame (T_odom_body).
 struct Pose {
     Eigen::Vector3d position = Eigen::Vector3d::Zero();
     Eigen::Quaterniond orientation = Eigen::Quaterniond::Identity();
@@ -79,8 +93,8 @@ struct Pose {
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 };
 
-// World-frame and body-frame velocity from the estimator. The world frame is
-// gravity-aligned with an arbitrary yaw; body is FLU.
+// World-frame and body-frame velocity from the estimator. World is gravity-
+// aligned with arbitrary yaw; body is FLU.
 struct Velocity {
     Eigen::Vector3d world = Eigen::Vector3d::Zero();
     Eigen::Vector3d body = Eigen::Vector3d::Zero();
@@ -93,82 +107,75 @@ struct Result {
     Pose pose;
     Velocity velocity;
     double timestamp = 0.0;
+    // Online-estimated camera-to-IMU time offset (seconds).
+    double time_offset_s = 0.0;
+    // True when the estimator recommends promoting this frame to a mapping /
+    // loop-closure keyframe.
+    bool is_keyframe = false;
+    // True when the downward ToF EKF height update was accepted on this frame.
+    bool tof_update_accepted = false;
+    // Active 3D landmarks (SLAM + triangulated MSCKF) in the odometry frame.
+    std::vector<MapPoint3d> map_points;
 };
 
-// Runtime tuning of the estimator. The defaults match the calibrated flight
-// configuration except for acc_walk_scale and acc_noise_scale, which are
-// raised so the accelerometer bias stays observable under the
-// throttle-dependent vibration of this airframe (see the comments below).
-// Every other field is a knob for offline experiments and field diagnostics,
-// not something the flight stack normally changes.
+// Runtime tuning knobs for the OpenVINS mono-inertial + ToF estimator.
+// Defaults are sized for RK3566 (4x Cortex-A55) with downward OV9281 640x400.
 struct Tuning {
-    // Applied to every IMU sample before it reaches the estimator:
-    // accel = accel * acc_scale + acc_bias, same for the gyro.
+    // Optional pre-filter IMU adjustments.
     double acc_scale = 1.0;
     Eigen::Vector3d acc_bias = Eigen::Vector3d::Zero();
     double gyro_scale = 1.0;
     Eigen::Vector3d gyro_bias = Eigen::Vector3d::Zero();
-    // Additional camera-to-IMU time shift, in seconds. Positive values move
-    // the camera timestamp back in time (same convention as
-    // ImuCalibration::delay_imu_cam).
     double imu_delay_s = 0.0;
-    // Visual observation standard deviation in pixels (SVO obs_dev_).
-    double obs_stddev = 2.0;
-    // How many tracked features a frame may lose relative to the previous one
-    // before SVO declares tracking insufficient and the pose is dropped
-    // (BaseOptions::quality_max_fts_drop). The frame still tracks when this
-    // fires, so a value that is too small throws away usable visual updates.
-    //
-    // On the 2026-11-22 flight the SVO default of 60 rejected 8% of frames in
-    // replay and 27% on the board, and every rejected frame still tracked
-    // ~240 features (median) - only ~70 had drifted, ~25% of them. The 30
-    // feature floor never fired. Frames rejected here are exactly the blurry,
-    // high-vibration ones, so the extra visual update is slightly biased:
-    // relaxing 60 -> 100 cut invalid 554 -> 125 (flight phase 31% -> 8%) and
-    // improved horizontal residual 0.29 -> 0.28 m, at the cost of ~5 cm more
-    // vertical error after landing. 120/150 keep shrinking invalid but lose
-    // another 5-9 cm vertically, and the 504 s flight is unchanged either way
-    // (xy_max 8.19 -> 8.35 m at 100), so 100 is the knee of the curve.
-    int quality_max_fts_drop = 100;
-    // Multipliers for the IMU noise densities given to the estimator. Values
-    // above 1 make the filter trust the IMU less and the vision more.
-    //
-    // The calibrated accel noise density (2.99e-3 m/s^2/sqrt(Hz)) describes a
-    // quiet sensor, but prop-wash vibration adds ~1.4 m/s^2 RMS of broadband
-    // acceleration, so the effective noise is much larger for whole intervals
-    // of a flight. Default 10 is the middle of the plateau that keeps height
-    // during motor-on hover on the 2026-11-22 repro bag (5, 10 and 20 behave
-    // identically) and is equal or better on every other recording: 504 s
-    // flight 10.4 -> 8.2 m horizontal, 76 s flight zmax 2.52 -> 1.04 m.
-    // 5 is too close to the unstable edge when combined with the calibrated
-    // bias walk, hence 10.
-    double acc_noise_scale = 10.0;
+
+    // Noise multipliers on top of the calibration YAML values.
+    double acc_noise_scale = 1.0;
     double gyro_noise_scale = 1.0;
-    // Multipliers for the IMU bias random-walk sigmas. The accelerometer bias
-    // is not constant in flight: prop wash rectifies into a magnitude offset
-    // that changes with throttle (measured -3.0% shortly after spin-up on the
-    // 2026-11-21 hover test, -1.0% at rest). The calibrated 1.54e-4 m/s^2/sqrt(s)
-    // walk is far too slow to follow that step, so the default raises it 100x;
-    // without it every recorded flight drifts out of bounds (see
-    // docs/agent/odometry/imu_vio_input_eval.md and the divergence report).
-    double acc_walk_scale = 100.0;
+    double acc_walk_scale = 1.0;
     double gyro_walk_scale = 1.0;
-    // Zero-velocity pseudo-measurement sigma in m/s; <= 0 disables the update.
-    double zupt_sigma = 0.0;
-    // Stationarity thresholds for the zero-velocity update: maximum per-axis
-    // accelerometer standard deviation (m/s^2) and maximum mean gyro rate
-    // (deg/s) over the ZUPT window.
-    double zupt_accel_std = 0.3;
-    double zupt_gyro_max_dps = 5.0;
+
+    // Frontend & MSCKF budgets (tuned for Cortex-A55 @ 816 MHz).
+    int num_pts = 180;
+    int max_clones = 11;
+    int max_slam_features = 30;
+    int max_msckf_in_update = 40;
+    int fast_threshold = 20;
+    int grid_x = 5;
+    int grid_y = 4;
+    int min_px_dist = 12;
+    int num_opencv_threads = 2;
+
+    // Online calibration & robustness.
+    bool calib_cam_timeoffset = true;
+    bool calib_cam_extrinsics = false;
+    bool calib_cam_intrinsics = false;
+    bool use_zupt = true;
+    double zupt_max_velocity = 0.25;
+    double zupt_noise_multiplier = 1.0;
+    double zupt_max_disparity = 0.8;
+
+    // Initialization.
+    double init_window_time = 0.75;
+    double init_imu_thresh = 0.5;
+    double init_max_disparity = 10.0;
+    bool init_dyn_use = true;
+
+    // Downward ToF height EKF update.
+    bool enable_tof_fusion = true;
+    double tof_sigma_m = 0.03;
+    // Chi-squared gate (1 DoF: 6.635 = 99%, 3.841 = 95%). Rejects step jumps
+    // over tables/chairs without corrupting the filter.
+    double tof_chi2_threshold = 6.635;
+
+    // Keyframe recommendation thresholds for downstream loop closure & mapping.
+    double kf_min_translation_m = 0.15;
+    double kf_min_rotation_deg = 12.0;
+    double kf_min_interval_s = 0.35;
 };
 
 struct Options {
-    Mode mode = Mode::kImuStereo;
-    // Camera/IMU calibration in the neutral YAML schema stored under
-    // libflyrat/configs/camera/.
+    Mode mode = Mode::kImuMono;
     std::string camera_config_path;
-    // When non-empty, the backend writes per-stage timings to
-    // <trace_dir>/trace_frontend.csv. Leaving it empty disables tracing.
     std::string trace_dir;
     Tuning tuning;
 };
@@ -181,15 +188,14 @@ public:
     Odometry(const Odometry&) = delete;
     Odometry& operator=(const Odometry&) = delete;
 
-    Result track(const ImageView& left, const ImageView& right, double timestamp);
-    Result track(const ImageView& left, const ImageView& right, double timestamp,
-        const std::vector<ImuSample>& imu);
+    Result track(ImageView image, double timestamp,
+        const std::vector<ImuSample>& imu,
+        const TofDepthHint* tof = nullptr);
 
     void reset();
     void shutdown();
 
-    // Writes a TUM trajectory (one pose per tracked frame). With SchurVINS
-    // disabled this throws OdometryError.
+    // Writes a TUM trajectory (timestamp tx ty tz qx qy qz qw) in T_odom_body.
     void saveTrajectory(const std::string& path) const;
 
 private:

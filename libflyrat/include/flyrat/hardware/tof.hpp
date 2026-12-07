@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: MIT
 //
-// Four VL53L5CX time-of-flight sensors sharing one I2C bus.
+// Single downward VL53L5CX (or up to 4 sharing one I2C bus).
 //
-// The array is initialised in the only order that works when every sensor
-// powers up at 0x52: hold all LPn low, release one sensor, initialise it,
-// assign a unique address, then release the next one. The reader thread then
-// polls data-ready and copies the trimmed result blocks into TofFrame
-// snapshots. Interrupt lines are optional; polling is the default because it
-// is robust and the trimmed 4x4@60 Hz traffic still uses less than half of a
-// 750 kHz bus.
+// Each sensor boots at 0x52. We hold LPn low before probing so any retained
+// address is safely recovered and pinned to its fixed slot (0x60 for the
+// downward sensor). The reader thread polls data-ready and delivers TofFrame
+// snapshots (4x4 @ up to 60 Hz or 8x8 @ up to 15 Hz).
 #pragma once
 
 #include <array>
@@ -19,6 +16,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace flyrat::hardware {
 
@@ -52,7 +50,7 @@ struct TofFrame {
 
 struct TofConfig {
     std::string i2c_device = "/dev/i2c-2";
-    int sensor_count = 4;
+    int sensor_count = 1;
     std::array<int, kTofMaxSensors> lpn_gpio { 108, 114, 101, 98 };
     // Optional interrupt lines. Set use_interrupts=false (default) to poll.
     std::array<int, kTofMaxSensors> int_gpio { 107, 104, 100, 97 };
@@ -61,6 +59,21 @@ struct TofConfig {
     int poll_interval_ms = 2;
     bool use_interrupts = false;
 };
+
+// 3D point back-projected into the ToF optical frame (x right, y down, z forward
+// along the optical axis) from a valid VL53L5CX zone.
+struct TofPoint3f {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+// Back-projects valid zones of a VL53L5CX frame (4x4 or 8x8) into the ToF
+// optical frame using a square rectilinear pinhole FoV (default 45 deg x 45 deg).
+// Zones outside [min_range_m, max_range_m] or with invalid target_status are
+// skipped.
+std::vector<TofPoint3f> project_tof_points(const TofFrame& frame,
+    double fov_deg = 45.0, double min_range_m = 0.03, double max_range_m = 3.5);
 
 struct TofStats {
     std::array<std::uint64_t, kTofMaxSensors> frames {};

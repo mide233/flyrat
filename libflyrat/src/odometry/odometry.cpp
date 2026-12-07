@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: MIT
 //
-// Stereo / stereo-inertial odometry backend.
-//
-// When built with FLYRAT_WITH_SCHURVINS this forwards to the vendored
-// SchurVINS frontend (see schurvins_backend.cpp). Otherwise it keeps the
-// original scaffold behaviour: validate the calibration, report
-// NOT_INITIALIZED and reject trajectory output.
+// Monocular visual-inertial + downward ToF odometry facade.
 #include "flyrat/odometry/odometry.hpp"
 
 #include <fstream>
 #include <utility>
 
-#ifdef FLYRAT_ODOMETRY_WITH_SCHURVINS
-#include "schurvins_backend.hpp"
+#ifdef FLYRAT_ODOMETRY_WITH_OPENVINS
+#include "openvins_backend.hpp"
 #endif
 
 namespace flyrat::odometry {
@@ -25,8 +20,8 @@ struct Odometry::Impl {
 
     Options options;
     bool shutdown = false;
-#ifdef FLYRAT_ODOMETRY_WITH_SCHURVINS
-    std::unique_ptr<SchurvinsBackend> backend;
+#ifdef FLYRAT_ODOMETRY_WITH_OPENVINS
+    std::unique_ptr<OpenvinsBackend> backend;
 #endif
 };
 
@@ -42,11 +37,11 @@ Odometry::Odometry(Options options)
             "cannot open camera configuration: " + impl_->options.camera_config_path);
     }
 
-#ifdef FLYRAT_ODOMETRY_WITH_SCHURVINS
-    if (impl_->options.mode != Mode::kImuStereo) {
-        throw OdometryError("SchurVINS requires IMU-stereo mode");
+#ifdef FLYRAT_ODOMETRY_WITH_OPENVINS
+    if (impl_->options.mode != Mode::kImuMono) {
+        throw OdometryError("OpenVINS backend requires Mode::kImuMono");
     }
-    impl_->backend = std::make_unique<SchurvinsBackend>(
+    impl_->backend = std::make_unique<OpenvinsBackend>(
         impl_->options.camera_config_path, impl_->options.trace_dir,
         impl_->options.tuning);
 #endif
@@ -54,31 +49,21 @@ Odometry::Odometry(Options options)
 
 Odometry::~Odometry() = default;
 
-Result Odometry::track(
-    const ImageView& left, const ImageView& right, double timestamp)
-{
-    return track(left, right, timestamp, {});
-}
-
-Result Odometry::track(const ImageView& left, const ImageView& right,
-    double timestamp, const std::vector<ImuSample>& imu)
+Result Odometry::track(ImageView image, double timestamp,
+    const std::vector<ImuSample>& imu, const TofDepthHint* tof)
 {
     if (impl_->shutdown) {
         throw OdometryError("odometry has been shut down");
     }
-    if (left.empty() || right.empty()) {
-        throw OdometryError("left/right image is empty");
-    }
-    if (left.width != right.width || left.height != right.height) {
-        throw OdometryError("left/right image size mismatch");
+    if (image.empty()) {
+        throw OdometryError("image is empty");
     }
 
-#ifdef FLYRAT_ODOMETRY_WITH_SCHURVINS
-    return impl_->backend->track(left, right, timestamp, imu);
+#ifdef FLYRAT_ODOMETRY_WITH_OPENVINS
+    return impl_->backend->track(image, timestamp, imu, tof);
 #else
     (void)imu;
-    // Without a backend there is nothing to initialise, so the ROS node
-    // publishes NOT_INITIALIZED diagnostics instead of a bogus pose.
+    (void)tof;
     Result result;
     result.state = State::kNotInitialized;
     result.timestamp = timestamp;
@@ -88,8 +73,10 @@ Result Odometry::track(const ImageView& left, const ImageView& right,
 
 void Odometry::reset()
 {
-#ifdef FLYRAT_ODOMETRY_WITH_SCHURVINS
-    impl_->backend->reset();
+#ifdef FLYRAT_ODOMETRY_WITH_OPENVINS
+    if (impl_->backend) {
+        impl_->backend->reset();
+    }
 #endif
 }
 
@@ -100,12 +87,14 @@ void Odometry::shutdown()
 
 void Odometry::saveTrajectory(const std::string& path) const
 {
-#ifdef FLYRAT_ODOMETRY_WITH_SCHURVINS
-    impl_->backend->saveTrajectory(path);
-#else
+#ifdef FLYRAT_ODOMETRY_WITH_OPENVINS
+    if (impl_->backend) {
+        impl_->backend->saveTrajectory(path);
+        return;
+    }
+#endif
     (void)path;
     throw OdometryError("trajectory output requires a built odometry backend");
-#endif
 }
 
 } // namespace flyrat::odometry

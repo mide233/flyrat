@@ -1,0 +1,72 @@
+%YAML:1.0
+#
+# Monocular downward camera (OV9281 640x400 global shutter) + BETAFPV CUBE G4
+# (STM32G474 / ICM42605 200 Hz) + downward VL53L5CX ToF calibration file.
+#
+# NOTE: Intrinsics and extrinsics below are NOMINAL placeholders for bring-up
+# until Kalibr calibration is completed with the vehicle raised off the bench.
+# Once calibrated, replace the values below and set `calibrated: true`.
+#
+# Conventions:
+#   body frame   : ROS FLU (x forward, y left, z up), aligned with FC IMU
+#   camera frame : optical (x image right, y image down, z optical axis)
+#   imu.T_body_camera : p_body = T_body_camera * p_camera
+#   tof.T_body_tof    : p_body = T_body_tof * p_tof (ToF z along optical axis)
+
+calibrated: false
+
+camera:
+  width: 640
+  height: 400
+  fps: 30
+  # Supported distortion models: "radtan" (plumb-bob) or "equidistant" (fisheye)
+  distortion_model: radtan
+  fx: 320.0
+  fy: 320.0
+  cx: 320.0
+  cy: 200.0
+  k1: 0.0
+  k2: 0.0
+  p1: 0.0
+  p2: 0.0
+  # Camera-to-IMU time offset (seconds): t_imu = t_cam + time_offset
+  time_offset: 0.0
+
+imu:
+  frequency: 200.0
+  # ICM42605 conservative flight-grade noise densities (tuned for prop vibration)
+  noise_gyro: 1.5e-3
+  noise_acc: 2.0e-2
+  gyro_walk: 2.0e-5
+  acc_walk: 3.0e-3
+
+  # Nominal downward mount:
+  #   cam +x (image right) -> body -y (right)
+  #   cam +y (image down)  -> body -x (backward)
+  #   cam +z (optical)     -> body -z (downward)
+  T_body_camera: !!opencv-matrix
+    rows: 4
+    cols: 4
+    dt: d
+    data: [ 0.0, -1.0,  0.0,  0.0,
+           -1.0,  0.0,  0.0,  0.0,
+            0.0,  0.0, -1.0, -0.02,
+            0.0,  0.0,  0.0,  1.0]
+
+tof:
+  # VL53L5CX downward multizone ToF mounted right next to the downward camera.
+  # 4x4 supports up to 60 Hz; 8x8 supports up to 15 Hz (better for 2.5D mapping).
+  resolution: 4
+  ranging_hz: 60
+  fov_deg: 45.0
+  min_range_m: 0.03
+  max_range_m: 3.5
+  sigma_m: 0.025
+  T_body_tof: !!opencv-matrix
+    rows: 4
+    cols: 4
+    dt: d
+    data: [ 0.0, -1.0,  0.0,  0.0,
+           -1.0,  0.0,  0.0,  0.015,
+            0.0,  0.0, -1.0, -0.02,
+            0.0,  0.0,  0.0,  1.0]

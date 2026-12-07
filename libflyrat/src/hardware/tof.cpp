@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -566,6 +567,47 @@ void TofArray::set_callback(std::function<void(const TofFrame&)> callback)
 {
     std::lock_guard<std::mutex> lock(impl_->callback_mutex);
     impl_->callback_ = std::move(callback);
+}
+
+std::vector<TofPoint3f> project_tof_points(const TofFrame& frame,
+    double fov_deg, double min_range_m, double max_range_m)
+{
+    std::vector<TofPoint3f> points;
+    const int n = frame.resolution;
+    if ((n != 4 && n != 8) || fov_deg <= 0.0 || fov_deg >= 170.0) {
+        return points;
+    }
+    constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+    const double half_tan = std::tan(0.5 * fov_deg * kDegToRad);
+    points.reserve(static_cast<std::size_t>(n * n));
+
+    for (int row = 0; row < n; ++row) {
+        const double ny = ((static_cast<double>(row) + 0.5) / static_cast<double>(n) - 0.5) * 2.0;
+        const double ty = ny * half_tan;
+        for (int col = 0; col < n; ++col) {
+            const int idx = row * n + col;
+            const auto& zone = frame.zones[static_cast<std::size_t>(idx)];
+            if (!zone.valid() || zone.nb_target == 0) {
+                continue;
+            }
+            const double depth_m = static_cast<double>(zone.distance_mm) * 1e-3;
+            if (depth_m < min_range_m || depth_m > max_range_m) {
+                continue;
+            }
+            const double nx = ((static_cast<double>(col) + 0.5) / static_cast<double>(n) - 0.5) * 2.0;
+            const double tx = nx * half_tan;
+            // VL53L5CX reports radial/planar distance along the zone; project
+            // along the unit ray direction so z stays consistent with depth_m
+            // near the optical axis and accounts for off-axis angle cleanly.
+            const double inv_norm = 1.0 / std::sqrt(1.0 + tx * tx + ty * ty);
+            TofPoint3f pt;
+            pt.x = static_cast<float>(depth_m * tx * inv_norm);
+            pt.y = static_cast<float>(depth_m * ty * inv_norm);
+            pt.z = static_cast<float>(depth_m * inv_norm);
+            points.push_back(pt);
+        }
+    }
+    return points;
 }
 
 } // namespace flyrat::hardware

@@ -40,11 +40,23 @@ int main()
         "frame fields");
 
     flyrat::hardware::TofConfig config;
-    check(config.sensor_count == 4, "four sensors by default");
+    check(config.sensor_count == 1, "one downward sensor by default");
     check(flyrat::hardware::kTofAddresses[0] == 0x60 &&
               flyrat::hardware::kTofAddresses[3] == 0x66,
         "hardcoded ToF addresses");
     check(flyrat::hardware::kTofDefaultAddress == 0x52, "ToF default address");
+
+    flyrat::hardware::TofFrame proj_frame;
+    proj_frame.resolution = 4;
+    for (int i = 0; i < 16; ++i) {
+        proj_frame.zones[static_cast<std::size_t>(i)].distance_mm = 1000;
+        proj_frame.zones[static_cast<std::size_t>(i)].target_status = 5;
+        proj_frame.zones[static_cast<std::size_t>(i)].nb_target = 1;
+    }
+    const auto pts = flyrat::hardware::project_tof_points(proj_frame, 45.0, 0.03, 3.5);
+    check(pts.size() == 16, "project_tof_points returns all 16 valid zones");
+    check(pts[0].x < 0.0f && pts[0].y < 0.0f && pts[0].z > 0.8f && pts[0].z < 1.0f,
+        "top-left ToF zone ray direction");
 
     if (g_failures != 0) {
         std::printf("%d hardware header check(s) failed\n", g_failures);
