@@ -1,0 +1,150 @@
+diff --git a/src/main/msp/msp.c b/src/main/msp/msp.c
+index c890a0a92..62ada06af 100644
+--- a/src/main/msp/msp.c
++++ b/src/main/msp/msp.c
+@@ -138,6 +138,9 @@
+ #include "rx/rx.h"
+ #include "rx/rx_bind.h"
+ #include "rx/msp.h"
++#if defined(USE_RX_MSP_OVERRIDE)
++#include "rx/msp_override.h"
++#endif
+ 
+ #include "scheduler/scheduler.h"
+ 
+@@ -1320,6 +1323,35 @@ case MSP_NAME:
+         }
+         break;
+ 
++#if defined(USE_RX_MSP_OVERRIDE)
++    case MSP_RAW_RC_ORIGINAL: {
++        rxMspOverrideRawRc_t snapshot;
++        rxMspOverrideGetRawRc(&snapshot);
++
++        uint8_t flags = 0;
++        if (snapshot.active) {
++            flags |= 0x01;
++        }
++        if (snapshot.valid) {
++            flags |= 0x02;
++        }
++
++        sbufWriteU8(dst, 1); // version
++        sbufWriteU8(dst, RX_MSP_OVERRIDE_RAW_CHANNEL_COUNT);
++        sbufWriteU8(dst, flags);
++        sbufWriteU8(dst, 0); // reserved
++        sbufWriteU16(dst, snapshot.mask);
++        sbufWriteU16(dst, snapshot.ageMs);
++        for (int i = 0; i < RX_MSP_OVERRIDE_RAW_CHANNEL_COUNT; i++) {
++            sbufWriteU16(dst, snapshot.raw[i]);
++        }
++        for (int i = 0; i < RX_MSP_OVERRIDE_RAW_CHANNEL_COUNT; i++) {
++            sbufWriteU16(dst, snapshot.actual[i]);
++        }
++        break;
++    }
++#endif
++
+     case MSP_ATTITUDE:
+         sbufWriteU16(dst, attitude.values.roll);
+         sbufWriteU16(dst, attitude.values.pitch);
+diff --git a/src/main/msp/msp_protocol.h b/src/main/msp/msp_protocol.h
+index da4027a3c..ba2446b1b 100644
+--- a/src/main/msp/msp_protocol.h
++++ b/src/main/msp/msp_protocol.h
+@@ -265,6 +265,7 @@
+ #define MSP_ACC_TRIM                    240  // out message: Get acc angle trim values
+ #define MSP_SERVO_MIX_RULES             241  // out message: Get servo mixer configuration
+ #define MSP_SET_SERVO_MIX_RULE          242  // in message:  Set servo mixer configuration
++#define MSP_RAW_RC_ORIGINAL             243  // out message: RC channels before MSP override
+ #define MSP_SET_PASSTHROUGH             245  // in message:  Set passthrough to peripherals
+ #define MSP_SET_RTC                     246  // in message:  Set the RTC clock
+ #define MSP_RTC                         247  // out message: Get the RTC clock
+diff --git a/src/main/rx/msp_override.c b/src/main/rx/msp_override.c
+index 825588ff2..63ea15fac 100644
+--- a/src/main/rx/msp_override.c
++++ b/src/main/rx/msp_override.c
+@@ -26,6 +26,12 @@
+ #include "rx/msp.h"
+ #include "fc/rc_modes.h"
+ #include "common/maths.h"
++#include "drivers/time.h"
++
++static uint16_t rawRcOriginal[RX_MSP_OVERRIDE_RAW_CHANNEL_COUNT];
++static uint16_t rawRcActual[RX_MSP_OVERRIDE_RAW_CHANNEL_COUNT];
++static timeMs_t rawRcStampMs;
++static bool rawRcCaptured;
+ 
+ uint16_t rxMspOverrideReadRawRc(const rxRuntimeState_t *rxRuntimeState, const rxConfig_t *rxConfig, uint8_t chan)
+ {
+@@ -34,11 +40,41 @@ uint16_t rxMspOverrideReadRawRc(const rxRuntimeState_t *rxRuntimeState, const rx
+     uint16_t overrideSample = constrainf(rxMspReadRawRC(rxRuntimeState, chan), rxConfig->rx_min_usec, rxConfig->rx_max_usec);
+ 
+     bool override = (1 << chan) & rxConfig->msp_override_channels_mask;
++    bool overrideActive = IS_RC_MODE_ACTIVE(BOXMSPOVERRIDE);
+ 
+-    if (IS_RC_MODE_ACTIVE(BOXMSPOVERRIDE) && override && rxMspIsRcChannelFresh(chan)) {
+-        return overrideSample;
++    uint16_t result;
++    if (overrideActive && override && rxMspIsRcChannelFresh(chan)) {
++        result = overrideSample;
+     } else {
+-        return rxSample;
++        result = rxSample;
++    }
++
++    if (overrideActive && chan < RX_MSP_OVERRIDE_RAW_CHANNEL_COUNT) {
++        rawRcOriginal[chan] = rxSample;
++        rawRcActual[chan] = result;
++        rawRcStampMs = millis();
++        rawRcCaptured = true;
++    }
++
++    return result;
++}
++
++void rxMspOverrideGetRawRc(rxMspOverrideRawRc_t *snapshot)
++{
++    if (snapshot == NULL) {
++        return;
++    }
++
++    const timeMs_t age = rawRcCaptured ? (millis() - rawRcStampMs) : (timeMs_t)UINT16_MAX;
++
++    snapshot->mask = rxConfig()->msp_override_channels_mask;
++    snapshot->ageMs = age > (timeMs_t)UINT16_MAX ? UINT16_MAX : (uint16_t)age;
++    snapshot->active = IS_RC_MODE_ACTIVE(BOXMSPOVERRIDE);
++    snapshot->valid = rawRcCaptured && age <= RX_MSP_OVERRIDE_RAW_VALID_MS;
++
++    for (int i = 0; i < RX_MSP_OVERRIDE_RAW_CHANNEL_COUNT; i++) {
++        snapshot->raw[i] = rawRcOriginal[i];
++        snapshot->actual[i] = rawRcActual[i];
+     }
+ }
+ #endif
+diff --git a/src/main/rx/msp_override.h b/src/main/rx/msp_override.h
+index 56cec29a9..6d106ab8f 100644
+--- a/src/main/rx/msp_override.h
++++ b/src/main/rx/msp_override.h
+@@ -23,5 +23,21 @@
+ #include "rx/rx.h"
+ #include "pg/rx.h"
+ 
++#define RX_MSP_OVERRIDE_RAW_CHANNEL_COUNT 16
++#define RX_MSP_OVERRIDE_RAW_VALID_MS 500
++
++typedef struct rxMspOverrideRawRc_s {
++    uint16_t raw[RX_MSP_OVERRIDE_RAW_CHANNEL_COUNT];
++    uint16_t actual[RX_MSP_OVERRIDE_RAW_CHANNEL_COUNT];
++    uint32_t mask;
++    uint16_t ageMs;
++    bool active;
++    bool valid;
++} rxMspOverrideRawRc_t;
++
+ uint16_t rxMspOverrideReadRawRc(const rxRuntimeState_t *rxRuntimeState, const rxConfig_t *rxConfig, uint8_t chan);
+ 
++// Snapshot of the RC channels as seen before MSP override was applied. The
++// snapshot is only refreshed while BOXMSPOVERRIDE is active.
++void rxMspOverrideGetRawRc(rxMspOverrideRawRc_t *snapshot);
++
