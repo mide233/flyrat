@@ -13,6 +13,8 @@
 # Removed by default:
 #   build/host/                                            host CMake build trees
 #   build/arm/                                             cross CMake/build outputs
+#   build/firmware/                                        custom G473 Betaflight build
+#   (build/vocab/ is preserved so brief_k10L6.bin is not deleted)
 #   flyrat_play/ros2_ws/{build,install,log}/               colcon outputs
 #   flyrat_play/gazebo/third_party/betaflight/obj/         SITL ELF + objects
 #   flyrat_play/gazebo/third_party/aeroloop_gazebo/plugins/build/
@@ -53,6 +55,7 @@ done
 targets=(
     "build/host"
     "build/arm"
+    "build/firmware"
     "flyrat_play/ros2_ws/build"
     "flyrat_play/ros2_ws/install"
     "flyrat_play/ros2_ws/log"

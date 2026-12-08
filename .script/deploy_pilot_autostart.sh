@@ -164,7 +164,7 @@ while [ "\$attempt" -le 3 ]; do
         --imu-config "\$BASE/config/imu.yaml" \\
         --msp-device "\$MSP" \\
         --camera-device "\$CAM" \\
-        --fps 25 --decode mpp --tof \\
+        --width 640 --height 400 --fps 25 --decode mpp --tof \\
         --control --control-stage "\$STAGE" \\
         --hover-throttle "\$HOVER" \\
         --control-rate "\$RATE" \\
@@ -245,7 +245,7 @@ echo "record: bag dir \$dir, telemetry \$POSE_ADDRESS:\$POSE_PORT"
     --imu-config "\$BASE/config/imu.yaml" \\
     --msp-device "\$MSP" \\
     --camera-device "\$CAM" \\
-    --fps 25 --decode mpp --tof \\
+    --width 640 --height 400 --fps 25 --decode mpp --tof \\
     --pose-address "\$POSE_ADDRESS" --pose-port "\$POSE_PORT" \\
     --record "\$dir" \\
     --trajectory "\$BASE/data/traj/traj_\${stamp}.tum" \\
@@ -335,6 +335,11 @@ echo "==> installing to /userdata/flyrat"
 "${ADB[@]}" push "${IMU_CONFIG}" /userdata/flyrat/config/imu.yaml >/dev/null
 if [ -f "${BRIEF_PATTERN}" ]; then
     "${ADB[@]}" push "${BRIEF_PATTERN}" /userdata/flyrat/vocab/brief_pattern.yml >/dev/null
+fi
+VOCAB_BIN="${VOCAB_BIN:-${REPO_ROOT}/build/vocab/brief_k10L6.bin}"
+if [ -f "${VOCAB_BIN}" ] && ! "${ADB[@]}" shell 'test -s /userdata/flyrat/vocab/brief_k10L6.bin' 2>/dev/null; then
+    echo "==> pushing DBoW2 vocabulary (${VOCAB_BIN})"
+    "${ADB[@]}" push "${VOCAB_BIN}" /userdata/flyrat/vocab/brief_k10L6.bin >/dev/null
 fi
 "${ADB[@]}" push "${TMP}/pilot.sh" /userdata/flyrat/run/pilot.sh >/dev/null
 "${ADB[@]}" push "${TMP}/record.sh" /userdata/flyrat/run/record.sh >/dev/null

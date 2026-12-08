@@ -86,12 +86,14 @@ ctest --test-dir build/host/libflyrat --output-on-failure
 ### 4.1 主机构建与配置自检
 
 ```sh
-cmake -S flyrat_pilot -B build/host/flyrat_pilot -DCMAKE_BUILD_TYPE=Release
-cmake --build build/host/flyrat_pilot -j$(nproc)
-ctest --test-dir build/host/flyrat_pilot --output-on-failure
+.script/build_all.sh --pilot
+# 等价于：
+# cmake -S flyrat_pilot -B build/host/pilot -DCMAKE_BUILD_TYPE=Release
+# cmake --build build/host/pilot -j$(nproc)
+# ctest --test-dir build/host/pilot --output-on-failure
 
 # 校验标定、外参与词典路径（不打开硬件）
-./build/host/flyrat_pilot/flyrat_pilot --check-config
+./build/host/pilot/flyrat_pilot --check-config
 ```
 
 产物：`flyrat_pilot`、`flyrat_sensor_forwarder`、`flyrat_raw_recorder`、`decode_bench`、`test_velocity_controller`。
@@ -154,8 +156,8 @@ FLYRAT_AUTOSTART=0 .script/deploy_pilot_autostart.sh --no-start
 脱离 USB 线后通过 WiFi 直连主机 ROS 2 + Foxglove：
 
 ```sh
-.script/monitor_wifi.sh                      # 自动拉起 pilot_bridge_node + Foxglove (ws://localhost:8765)
-.script/monitor_wifi.sh 192.168.1.201 --port 5001
+.script/bringup.sh wifi                              # 自动拉起 pilot_bridge_node + Foxglove (ws://localhost:8765)
+.script/bringup.sh wifi 192.168.1.201 port:=5001
 ```
 
 ### 4.5 速度保持控制（可选）
@@ -210,8 +212,7 @@ bash -lc 'source /opt/ros/jazzy/setup.bash && cd flyrat_play/ros2_ws && \
 
 ```sh
 git submodule update --init --recursive
-.script/build_betaflight.sh
-.script/build_plugin.sh
+.script/build_all.sh --sim
 flyrat_play/gazebo/scripts/launch_sim.sh
 ```
 

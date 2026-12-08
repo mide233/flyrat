@@ -100,7 +100,7 @@ kalibr_calibrate_imu_camera \
 1. **内参与畸变**：更新 `camera.{fx, fy, cx, cy, k1, k2, p1, p2}` 和 `camera.distortion_model`（支持 `radtan` 或 `equidistant`），图像分辨率须保持 `640×400`。
 2. **外参方向**：`imu.T_body_camera` 定义为 **相机 → 机体（`p_body = T_body_camera * p_camera`）**，即 Kalibr 输出的 `T_cam_imu` **求逆**（`T_imu_cam`）。坐标系核对见 [`../odometry/coordinates.md`](../odometry/coordinates.md)。
 3. **时间偏移**：可将 Kalibr 得到的 `timeshift_cam_imu` 填入 `imu.time_offset_s`（OpenVINS 亦默认开启 `calib_cam_timeoffset=true` 在线微调）。
-4. **启用标志**：确认全部数值无误后，将文件顶部的 `calibrated: false` 改为 **`calibrated: true`**，再执行 `./build/host/flyrat_pilot/flyrat_pilot --check-config` 校验无告警且 `calibrated=1`。
+4. **启用标志**：确认全部数值无误后，将文件顶部的 `calibrated: false` 改为 **`calibrated: true`**，再执行 `./build/host/pilot/flyrat_pilot --check-config` 校验无告警且 `calibrated=1`。
 5. 若同步做了 IMU 尺度/失准标定，更新 [`flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml`](../../../flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml) 并将 `imu_intrinsics_enable` 设为 `true`。
 
 ## 5. 常见问题

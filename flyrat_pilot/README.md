@@ -22,13 +22,13 @@
 宿主机构建：
 
 ```bash
-cmake -S flyrat_pilot -B build/host/flyrat_pilot && cmake --build build/host/flyrat_pilot -j$(nproc)
+.script/build_all.sh --pilot
 ```
 
 配置自检（不打开相机和串口）：
 
 ```bash
-./build/host/flyrat_pilot/flyrat_pilot --check-config \
+./build/host/pilot/flyrat_pilot --check-config \
   --camera-config libflyrat/configs/camera/ov9281_640x400.yaml \
   --imu-config flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml
 ```

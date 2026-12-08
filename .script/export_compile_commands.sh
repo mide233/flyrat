@@ -57,6 +57,7 @@ databases = [
     root / "flyrat_play/ros2_ws/build/flyrat_msp/compile_commands.json",
     root / "flyrat_play/ros2_ws/build/flyrat_control/compile_commands.json",
     root / "flyrat_play/ros2_ws/build/flyrat_odometry/compile_commands.json",
+    root / "flyrat_play/ros2_ws/build/flyrat_pilot_bridge/compile_commands.json",
     root / "build/host/pilot/compile_commands.json",
     root / "build/host/libflyrat/compile_commands.json",
 ]

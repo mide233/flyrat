@@ -113,16 +113,15 @@ def main():
         print(f"  interval jitter    std={statistics.pstdev(intervals):8.3f} "
               f"max_gap={max(intervals):8.3f} ms")
 
-    if "valid" in pilot:
+    if pilot and "valid" in pilot[0]:
         valid = sum(1 for row in pilot if row.get("valid") == "1")
         print(f"  valid poses        {valid}/{len(pilot)}")
     for name in ("tof_valid", "vertical_valid"):
-        if name in pilot:
+        if pilot and name in pilot[0]:
             count = sum(1 for row in pilot if row.get(name) == "1")
             print(f"  {name:<18} {count}/{len(pilot)}")
 
     if not frontend_path.exists():
-        print(f"missing {frontend_path}", file=sys.stderr)
         return 0
 
     frontend = load(frontend_path)

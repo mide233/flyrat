@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 #
-# Unified entry point for the operational bring-up flows. Each mode is
-# implemented in this file so there is a single place to discover and maintain
-# the supported modes.
+# Unified entry point for all real-vehicle operational flows on the
+# BETAFPV CUBE G4 + downward OV9281 + downward VL53L5CX + RK3566 platform.
 #
 # Usage:
-#   .script/bringup.sh sensors|real [launch arguments...]
 #   .script/bringup.sh slam|pilot    [start_foxglove:=true] [fps:=25] [decode:=mpp] ...
-#   .script/bringup.sh raw|calib     [output:=DIR] [duration:=10m] [fps:=20] ...
+#   .script/bringup.sh wifi          [host:=192.168.1.201] [port:=5001] [foxglove:=true]
+#   .script/bringup.sh sensors|real  [launch arguments...]
+#   .script/bringup.sh raw|calib     [output:=DIR] [duration:=90s] [fps:=20] [preview:=true] ...
 #
-# sensors/real forwards every argument to ros2 launch; slam and raw also accept
-# -h/--help for their mode-specific option list.
+# Run `.script/bringup.sh <mode> --help` for mode-specific options.
 #
 set -euo pipefail
 
@@ -25,25 +24,22 @@ WS_SETUP="${ROS_WS}/install/setup.bash"
 usage() {
     cat <<'EOF'
 Usage:
-  .script/bringup.sh sensors|real [launch arguments...]
   .script/bringup.sh slam|pilot    [start_foxglove:=true] [fps:=25] [decode:=mpp] ...
-  .script/bringup.sh raw|calib     [output:=DIR] [duration:=10m] [fps:=20] ...
+  .script/bringup.sh wifi          [HOST|host:=IP] [port:=5001] [foxglove:=true|false]
+  .script/bringup.sh sensors|real  [launch arguments...]
+  .script/bringup.sh raw|calib     [output:=DIR] [duration:=90s] [fps:=20] [preview:=true] ...
 
-Run `.script/bringup.sh slam --help` or `.script/bringup.sh raw --help` for the
-mode-specific options. sensors|real passes all arguments to ros2 launch.
+Run `.script/bringup.sh <mode> --help` for mode-specific options.
 EOF
 }
 
 slam_usage() {
     cat <<'EOF'
 
-One-command onboard SLAM bring-up:
+One-command onboard SLAM + loop closure + 2.5D mapping bring-up:
 
-  adb push -> adb forward 5001 -> device flyrat_pilot (SchurVINS)
+  adb push -> adb forward 5001 -> device flyrat_pilot (OpenVINS + ToF + LoopMapper)
            -> host flyrat_pilot_bridge -> ROS 2 topics/TF -> Foxglove
-
-The RK3566 runs the whole SchurVINS frontend locally. Only 88-byte body poses
-cross the USB link, so the camera and IMU streams stay on the device.
 
 Usage:
   .script/bringup.sh slam [start_foxglove:=true] [fps:=25] [decode:=mpp] ...
@@ -56,31 +52,56 @@ Environment:
   ADB_SERIAL          Device serial when several devices are connected
 
 Options:
-  fps:=N              Delivered camera/SLAM rate (default: 25); capture
-                      always runs at the sensor maximum (60 for 1280x480)
-  decode:=mpp|cpu     MJPEG decoder (default: mpp, falls back to cpu if MPP fails)
-  trace:=DIR          Enable per-stage CSV tracing on the device. On exit the
-                      directory is pulled to <repo>/trace/<name>.
-  record:=DIR         Record camera JPEG + IMU + ToF + poses to
-                      <DIR>/sensor_bag.bin.
-  replay:=DIR         Replay a recorded bag; skips camera and MSP.
-  tof:=true           Start the four ToF sensors and record them (owns i2c-2).
-  tof_lever_z:=M      ToF z offset from IMU, down negative (default: 0).
-  tof_delay_ms:=MS    ToF timestamp delay compensation (default: 0).
-  velocity_log:=PATH  Write the per-frame VIO/ToF velocity CSV on the device.
-  control:=true       Enable VIO/ToF velocity hold (default: off).
-  control_stage:=MODE alt, forward, or full (default: alt).
-  hover_throttle:=X   Hover throttle 0..1 (default: 0.5).
-  max_speed:=MPS      Horizontal speed limit (default: 1.0).
-  max_climb:=MPS      Vertical speed limit (default: 0.8).
-  max_tilt:=DEG       Tilt limit (default: 20).
-  min_height:=M       Minimum ToF height (default: 0.2).
-  pitch_sign:=S       Pitch output sign, +1 or -1 (default: +1).
-  roll_sign:=S        Roll output sign, +1 or -1 (default: +1).
-  control_log:=PATH   Write the control CSV on the device and pull it back.
-  control_rate:=HZ    Control loop rate (default: 50).
-  control_dry_run:=true  Compute control but do not send MSP RC.
-  control_ignore_armed:=true  Bench only: ignore the MSP armed flag.
+  fps:=N                  Delivered camera/SLAM rate (default: 25; OV9281 captures at 210 fps)
+  width:=N / height:=N    Mono image size (default: 640 x 400)
+  decode:=mpp|cpu         MJPEG decoder (default: mpp, falls back to cpu on error)
+  tof:=true|false         Enable downward VL53L5CX ToF (default: true, owns i2c-2)
+  tof_resolution:=4|8     ToF zone grid: 4 (4x4, default) or 8 (8x8)
+  tof_hz:=N               ToF ranging rate (default: 60 for 4x4, max 15 for 8x8)
+  tof_lever_z:=M          Override ToF z offset from IMU (default: read from camera YAML)
+  tof_delay_ms:=MS        ToF timestamp delay compensation (default: 0)
+  mapping:=true|false     Enable async DBoW2 LoopMapper & 2.5D elevation grid (default: true)
+  vocab:=PATH             Device path to DBoW2 brief_k10L6.bin (default: auto-detect)
+  brief_pattern:=PATH     Device path to brief_pattern.yml (default: auto-detect)
+  trajectory:=PATH        Device TUM odom trajectory (default: /tmp/flyrat_pilot.tum)
+  map_trajectory:=PATH    Device TUM loop-closed map trajectory (optional)
+  trace:=DIR              Enable per-stage CSV tracing on the device; pulled to <repo>/trace/
+  record:=DIR             Record mono JPEG + IMU + ToF + poses to <DIR>/sensor_bag.bin
+  replay:=DIR             Replay a recorded bag; skips camera and MSP
+  velocity_log:=PATH      Write per-frame VIO/ToF velocity CSV on the device
+  max_frames:=N           Stop after N processed frames (0 = run until Ctrl-C)
+  start_foxglove:=true    Also start foxglove_bridge on ws://0.0.0.0:8765
+  camera_config:=PATH     Host mono+IMU+ToF YAML pushed to device
+  imu_config:=PATH        Host IMU intrinsics YAML pushed to device
+  local_port:=PORT        TCP port forwarded over adb (default: 5001)
+  map_frame:=... / world_frame:=... / body_frame:=... / publish_tf:=...
+                          Forwarded to pilot_bridge.launch.py
+  control:=true           Enable VIO/ToF velocity hold (default: off)
+  control_stage:=MODE     alt, forward, or full (default: alt)
+  hover_throttle:=X       Hover throttle 0..1 (default: 0.5)
+  max_speed:=MPS / max_climb:=MPS / max_tilt:=DEG / min_height:=M
+  pitch_sign:=S / roll_sign:=S / control_rate:=HZ / control_log:=PATH
+  control_dry_run:=true / control_ignore_armed:=true
+
+EOF
+}
+
+wifi_usage() {
+    cat <<'EOF'
+
+Monitor a flying vehicle over WiFi without USB/adb:
+
+  vehicle flyrat_pilot (0.0.0.0:5001) -> host flyrat_pilot_bridge -> ROS 2 / Foxglove
+
+Usage:
+  .script/bringup.sh wifi [HOST|host:=IP] [port:=5001] [foxglove:=true|false]
+                          [foxglove_port:=8765] [camera_config:=PATH]
+
+Defaults:
+  HOST            192.168.1.201
+  port            5001
+  foxglove        true
+  foxglove_port   8765
 
 EOF
 }
@@ -88,25 +109,26 @@ EOF
 raw_usage() {
     cat <<'EOF'
 
-Record raw IMU counts and native stereo MJPEG on the vehicle, then pull the
-result to the host. This bypasses flyrat_sensor_forwarder and the calibrated
-pilot bag on purpose: re-calibration needs data before intrinsics, axis
-mapping and time offsets are applied.
+Record raw BETAFPV G4 IMU counts and native downward mono OV9281 MJPEG on the
+vehicle for Kalibr calibration, then pull to the host.
 
 Usage:
-  .script/bringup.sh raw [output:=DIR] [duration:=10m] [fps:=20]
-      [capture_fps:=60] [imu_hz:=200] [local:=DIR] [check:=true]
-      [export:=true] [require_capture:=true] [push:=0]
-      [preview:=true] [preview_port:=5000] [foxglove:=true]
-      [foxglove_port:=8765] [imu_corrections:=true]
+  .script/bringup.sh raw [output:=DIR] [duration:=90s] [fps:=20]
+      [capture_fps:=0] [camera_width:=640] [camera_height:=400]
+      [imu_hz:=200] [local:=DIR] [check:=true] [export:=true]
+      [require_capture:=true] [push:=0] [preview:=true]
+      [preview_port:=5000] [foxglove:=true] [foxglove_port:=8765]
+      [imu_corrections:=false]
 
-preview:=true also streams the same raw IMU and stereo frames to the host.
-The sensor receiver and Foxglove bridge are started automatically; the IMU
-preview uses raw scale/axis values unless imu_corrections:=true is given.
+Notes:
+  capture_fps:=0 requests the sensor maximum (210 fps at 640x400 on OV9281)
+  while delivering at fps:=20 to keep exposure short for Kalibr.
+  preview:=true streams the exact raw IMU and mono frames to the host ROS 2
+  receiver and Foxglove bridge (imu_corrections defaults to false).
 
 Environment:
   ADB_SERIAL       adb device serial when several devices are attached
-  BUILD_DIR        host build directory (default <repo>/build/arm)
+  BUILD_DIR        host cross-build directory (default <repo>/build/arm)
   FLYRAT_PUSH_RAW  0 skips pushing the binary
   ROS_DISTRO       ROS 2 distribution (default jazzy)
   FLYRAT_ROS_WS    ROS 2 workspace (default <repo>/flyrat_play/ros2_ws)
@@ -114,7 +136,6 @@ Environment:
 EOF
 }
 
-# Shared adb setup: honour ADB_SERIAL so every mode targets the same device.
 init_adb() {
     ADB=(adb)
     if [ -n "${ADB_SERIAL:-}" ]; then
@@ -129,8 +150,6 @@ require_adb_device() {
     fi
 }
 
-# ROS setup scripts reference unset variables, so nounset must be off while
-# sourcing them.
 source_ros_workspace() {
     local ros_setup="${1:-${ROS_SETUP}}"
     local ws_setup="${2:-${WS_SETUP}}"
@@ -151,54 +170,40 @@ parse_duration() {
     esac
 }
 
-# Stop device processes by their anchored command line. pkill -x cannot match
-# names longer than the 15-character comm limit, so match the full command line
-# starting at the executable path. TERM is pkill's default signal and every
-# caller wants a graceful stop.
 stop_device_processes() {
     local pattern
     for pattern in "$@"; do
-        "${ADB[@]}" shell "pkill -TERM -f '^${pattern}' 2>/dev/null || true" \
+        "${ADB[@]}" shell "pkill -INT -f '^${pattern}' 2>/dev/null || true" \
             >/dev/null 2>&1 || true
     done
 }
 
-# Install the per-mode cleanup function for the same signals as before.
 install_cleanup_trap() {
     # shellcheck disable=SC2064
     trap "$1" EXIT INT TERM
 }
 
+has_arg() {
+    local prefix="$1"
+    local arg
+    for arg in "${LAUNCH_ARGS[@]}"; do
+        [[ "${arg}" == "${prefix}"* ]] && return 0
+    done
+    return 1
+}
+
 # ---------------------------------------------------------------------------
-# sensors|real: one-command bring-up for the real-vehicle sensor + odometry
-# stack:
-#
-#   adb push -> adb forward -> device forwarder
-#            -> sensor_receiver_node -> odometry_node
-#
-# Examples:
-#   .script/bringup.sh sensors
-#   .script/bringup.sh sensors start_foxglove:=true
-#   .script/bringup.sh sensors start_odometry:=false
-#   .script/bringup.sh sensors record:=true record_imu_only:=true record_duration:=3h
-#   .script/bringup.sh sensors record:=true record_duration:=10m camera_fps:=30
-#   .script/bringup.sh sensors camera_config_path:=/path/to/calibration.yaml
-#
-# Recording defaults to the combined stereo JPEG topic plus IMU and drops the
-# camera to 30 fps unless camera_fps:= is given explicitly. Replay the bag and
-# run stereo_splitter_node to recover the left/right raw image topics.
-#
-# Environment:
-#   ROS_DISTRO                ROS 2 distribution (default: jazzy)
-#   FLYRAT_ROS_WS             ROS 2 workspace (default: <repo>/flyrat_play/ros2_ws)
-#   ADB_SERIAL                Device serial when several devices are connected
-#   FLYRAT_SENSOR_FORWARDER   Host aarch64 binary (default: <repo>/build/arm/...)
-#   FLYRAT_DEVICE_BINARY      Device path (default: /tmp/flyrat_sensor_forwarder)
-#   FLYRAT_PUSH_FORWARDER     Set to 0 to skip the push step
-#
-# All arguments are forwarded to ros2 launch unchanged.
+# sensors|real: raw sensor forwarding + optional host odometry_node
 # ---------------------------------------------------------------------------
 run_sensors() {
+    for arg in "$@"; do
+        case "${arg}" in
+            -h|--help)
+                echo "Usage: .script/bringup.sh sensors [start_odometry:=true|false] [start_foxglove:=true] [camera_fps:=30] [record:=true ...]"
+                exit 0 ;;
+        esac
+    done
+
     HOST_BINARY="${FLYRAT_SENSOR_FORWARDER:-${REPO_ROOT}/build/arm/flyrat_sensor_forwarder}"
     DEVICE_BINARY="${FLYRAT_DEVICE_BINARY:-/tmp/flyrat_sensor_forwarder}"
 
@@ -213,10 +218,8 @@ run_sensors() {
     fi
 
     init_adb
-
     echo "[bringup] adb devices:"
     "${ADB[@]}" devices
-
     require_adb_device "no adb device. Connect the RK3566 or set ADB_SERIAL."
 
     LAUNCH_ARGS=()
@@ -229,9 +232,10 @@ run_sensors() {
     RECORD_IMU_ONLY=0
     RECORD_STORAGE=mcap
     RECORD_DURATION=0
-    RECORD_WARMUP=8
+    RECORD_WARMUP=5
     RECORD_PID=""
     WATCHDOG_PID=""
+
     for arg in "$@"; do
         case "${arg}" in
             device_binary:=*) DEVICE_BINARY="${arg#device_binary:=}"; LAUNCH_ARGS+=("${arg}") ;;
@@ -247,6 +251,9 @@ run_sensors() {
             record_storage:=*) RECORD_STORAGE="${arg#record_storage:=}" ;;
             record_duration:=*) RECORD_DURATION="${arg#record_duration:=}" ;;
             record_warmup:=*) RECORD_WARMUP="${arg#record_warmup:=}" ;;
+            -h|--help)
+                echo "Usage: .script/bringup.sh sensors [start_odometry:=true|false] [start_foxglove:=true] [camera_fps:=30] [record:=true ...]"
+                exit 0 ;;
             *) LAUNCH_ARGS+=("${arg}") ;;
         esac
     done
@@ -261,16 +268,16 @@ run_sensors() {
         exit 1
     fi
 
-    # /tmp is cleared on reboot, so refresh the device binary whenever the host
-    # cross-compiled one exists.
+    # Stop any running onboard pilot that owns /dev/video10, /dev/i2c-2, /dev/ttyS3.
+    stop_device_processes /tmp/flyrat_pilot /userdata/flyrat/bin/flyrat_pilot
+
     if [ "${FLYRAT_PUSH_FORWARDER:-1}" != "0" ] && [ -f "${HOST_BINARY}" ]; then
         echo "[bringup] pushing ${HOST_BINARY} -> ${DEVICE_BINARY}"
         "${ADB[@]}" push "${HOST_BINARY}" "${DEVICE_BINARY}" >/dev/null
         "${ADB[@]}" shell "chmod +x ${DEVICE_BINARY}"
     elif ! "${ADB[@]}" shell "test -x ${DEVICE_BINARY}" 2>/dev/null; then
         echo "error: ${DEVICE_BINARY} is missing on the device." >&2
-        echo "Build and push it first:" >&2
-        echo "  .script/build_pilot_arm.sh --static-forwarder" >&2
+        echo "Build it first: .script/build_pilot_arm.sh" >&2
         exit 1
     fi
 
@@ -291,9 +298,6 @@ run_sensors() {
             exit 1
         fi
         echo "[bringup] recording ${RECORD_TOPIC_ARRAY[*]} -> ${RECORD_PATH}"
-        # Keep the recorder outside ros2 launch: launch does not reliably forward
-        # Ctrl-C to rosbag2 when stdin is not a tty, so this process is stopped
-        # with SIGTERM from cleanup() and flushes the bag.
         ros2 bag record -s "${RECORD_STORAGE}" -o "${RECORD_PATH}" \
             --topics "${RECORD_TOPIC_ARRAY[@]}" \
             --max-cache-size 268435456 \
@@ -323,12 +327,7 @@ run_sensors() {
         fi
     fi
 
-    # Recording at 60 fps makes downstream consumers decode roughly 74 MB/s of
-    # raw stereo images and can make rosbag2 fall behind. Default the delivered
-    # camera rate to 30 fps while recording; capture still runs at the sensor
-    # maximum, so the exposure limit stays short.
-    if [ "${RECORD}" -eq 1 ] && [ "${RECORD_IMU_ONLY}" -eq 0 ] &&
-        ! has_arg 'camera_fps:='; then
+    if [ "${RECORD}" -eq 1 ] && [ "${RECORD_IMU_ONLY}" -eq 0 ] && ! has_arg 'camera_fps:='; then
         LAUNCH_ARGS+=("camera_fps:=30")
     fi
 
@@ -359,7 +358,7 @@ run_sensors() {
 }
 
 # ---------------------------------------------------------------------------
-# slam|pilot: adb push -> adb forward 5001 -> device flyrat_pilot -> host bridge
+# slam|pilot: adb push -> adb forward 5001 -> device flyrat_pilot -> bridge
 # ---------------------------------------------------------------------------
 run_slam() {
     HOST_BINARY="${FLYRAT_PILOT_BIN:-${REPO_ROOT}/build/arm/flyrat_pilot}"
@@ -368,6 +367,8 @@ run_slam() {
     LOCAL_PORT=5001
     CAMERA_CONFIG="${REPO_ROOT}/libflyrat/configs/camera/ov9281_640x400.yaml"
     IMU_CONFIG="${REPO_ROOT}/flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml"
+    WIDTH=640
+    HEIGHT=400
     FPS=25
     MAX_FRAMES=0
     DECODE=mpp
@@ -375,8 +376,13 @@ run_slam() {
     RECORD=""
     REPLAY=""
     TOF=1
-    TOF_LEVER_Z=0.0
+    TOF_RESOLUTION=4
+    TOF_HZ=60
+    TOF_LEVER_Z=""
     TOF_DELAY_MS=0.0
+    MAPPING=1
+    VOCAB=""
+    BRIEF_PATTERN=""
     VELOCITY_LOG=""
     CONTROL=0
     CONTROL_STAGE=alt
@@ -394,6 +400,7 @@ run_slam() {
     STAMP_SOURCE=device
     TIME_OFFSET=0.0
     TRAJECTORY="/tmp/flyrat_pilot.tum"
+    MAP_TRAJECTORY=""
     START_FOXGLOVE=0
     LAUNCH_ARGS=()
     FOXGLOVE_PID=""
@@ -402,6 +409,8 @@ run_slam() {
         case "${arg}" in
             start_foxglove:=true|start_foxglove:=1) START_FOXGLOVE=1 ;;
             start_foxglove:=*) START_FOXGLOVE=0 ;;
+            width:=*) WIDTH="${arg#width:=}" ;;
+            height:=*) HEIGHT="${arg#height:=}" ;;
             fps:=*) FPS="${arg#fps:=}" ;;
             max_frames:=*) MAX_FRAMES="${arg#max_frames:=}" ;;
             decode:=*) DECODE="${arg#decode:=}" ;;
@@ -411,8 +420,14 @@ run_slam() {
             replay:=*) REPLAY="${arg#replay:=}" ;;
             tof:=true|tof:=1) TOF=1 ;;
             tof:=*) TOF=0 ;;
+            tof_resolution:=*) TOF_RESOLUTION="${arg#tof_resolution:=}" ;;
+            tof_hz:=*) TOF_HZ="${arg#tof_hz:=}" ;;
             tof_lever_z:=*) TOF_LEVER_Z="${arg#tof_lever_z:=}" ;;
             tof_delay_ms:=*) TOF_DELAY_MS="${arg#tof_delay_ms:=}" ;;
+            mapping:=true|mapping:=1) MAPPING=1 ;;
+            mapping:=*) MAPPING=0 ;;
+            vocab:=*) VOCAB="${arg#vocab:=}" ;;
+            brief_pattern:=*) BRIEF_PATTERN="${arg#brief_pattern:=}" ;;
             velocity_log:=*) VELOCITY_LOG="${arg#velocity_log:=}" ;;
             control:=true|control:=1) CONTROL=1 ;;
             control:=*) CONTROL=0 ;;
@@ -433,10 +448,11 @@ run_slam() {
             stamp_source:=*) STAMP_SOURCE="${arg#stamp_source:=}" ;;
             time_offset:=*) TIME_OFFSET="${arg#time_offset:=}" ;;
             trajectory:=*) TRAJECTORY="${arg#trajectory:=}" ;;
+            map_trajectory:=*) MAP_TRAJECTORY="${arg#map_trajectory:=}" ;;
             local_port:=*) LOCAL_PORT="${arg#local_port:=}" ;;
             camera_config:=*) CAMERA_CONFIG="${arg#camera_config:=}" ;;
             imu_config:=*) IMU_CONFIG="${arg#imu_config:=}" ;;
-            world_frame:=*|body_frame:=*|publish_tf:=*) LAUNCH_ARGS+=("${arg}") ;;
+            map_frame:=*|world_frame:=*|body_frame:=*|publish_tf:=*) LAUNCH_ARGS+=("${arg}") ;;
             -h|--help) slam_usage; exit 0 ;;
             *) echo "error: unknown argument: ${arg}" >&2; slam_usage >&2; exit 2 ;;
         esac
@@ -450,21 +466,25 @@ run_slam() {
         echo "error: control:=true is only supported with live camera/MSP" >&2
         exit 2
     fi
-
     case "${DECODE}" in
         cpu|mpp) ;;
         *) echo "error: decode must be 'cpu' or 'mpp'" >&2; exit 2 ;;
     esac
-
-    case "${TOF_LEVER_Z}" in
-        ""|*[!0-9eE+.-]*)
-            echo "error: tof_lever_z/tof_delay_ms must be numbers" >&2; exit 2 ;;
+    case "${TOF_RESOLUTION}" in
+        4|8) ;;
+        *) echo "error: tof_resolution must be 4 or 8" >&2; exit 2 ;;
     esac
+    if [ "${TOF_RESOLUTION}" -eq 8 ] && [ "${TOF_HZ}" -gt 15 ]; then
+        TOF_HZ=15
+    fi
+    if [ -n "${TOF_LEVER_Z}" ]; then
+        case "${TOF_LEVER_Z}" in
+            *[!0-9eE+.-]*) echo "error: tof_lever_z must be a number" >&2; exit 2 ;;
+        esac
+    fi
     case "${TOF_DELAY_MS}" in
-        ""|*[!0-9eE+.-]*)
-            echo "error: tof_lever_z/tof_delay_ms must be numbers" >&2; exit 2 ;;
+        ""|*[!0-9eE+.-]*) echo "error: tof_delay_ms must be a number" >&2; exit 2 ;;
     esac
-
     case "${CONTROL_STAGE}" in
         alt|forward|full) ;;
         *) echo "error: control_stage must be alt, forward, or full" >&2; exit 2 ;;
@@ -498,10 +518,12 @@ run_slam() {
     fi
 
     init_adb
-
     echo "[bringup] adb devices:"
     "${ADB[@]}" devices
     require_adb_device "no adb device. Connect the RK3566 or set ADB_SERIAL."
+
+    # Stop any existing process holding /dev/video10, /dev/i2c-2, or /dev/ttyS3.
+    stop_device_processes "${DEVICE_BINARY}" /userdata/flyrat/bin/flyrat_pilot /tmp/flyrat_sensor_forwarder
 
     if [ "${FLYRAT_PUSH_PILOT:-1}" != "0" ]; then
         if [ ! -f "${HOST_BINARY}" ]; then
@@ -531,6 +553,8 @@ run_slam() {
             wait "${FOXGLOVE_PID}" 2>/dev/null || true
         fi
         stop_device_processes "${DEVICE_BINARY}"
+        # Allow flyrat_pilot to flush trajectories / bag footer before pulling logs.
+        sleep 1
         if [ -n "${TRACE}" ] \
             && "${ADB[@]}" shell "test -d ${TRACE}" >/dev/null 2>&1; then
             mkdir -p "${REPO_ROOT}/trace"
@@ -560,25 +584,41 @@ run_slam() {
         echo "[bringup] foxglove bridge started (log: /tmp/flyrat_foxglove.log)"
     fi
 
-    # Restart a stale device process. The binary path is longer than the 15-char
-    # comm limit, so match the anchored command line instead of using pkill -x.
-    SOURCE="camera"
+    SOURCE="camera ${WIDTH}x${HEIGHT}@${FPS}"
     if [ -n "${REPLAY}" ]; then
         SOURCE="replay ${REPLAY}"
     fi
-    echo "[bringup] starting onboard SchurVINS (${FPS} fps, decode ${DECODE}, ${SOURCE}${TRACE:+, trace ${TRACE}})"
+    echo "[bringup] starting onboard OpenVINS+ToF+LoopMapper (decode ${DECODE}, ${SOURCE}${TRACE:+, trace ${TRACE}})"
     DEVICE_ARGS=(
         --camera-config "${DEVICE_DIR}/camera.yaml"
         --imu-config "${DEVICE_DIR}/imu.yaml"
         --msp-device /dev/ttyS3
         --camera-device /dev/video10
+        --width "${WIDTH}"
+        --height "${HEIGHT}"
         --fps "${FPS}"
         --max-frames "${MAX_FRAMES}"
         --decode "${DECODE}"
+        --pose-port "${LOCAL_PORT}"
         --trajectory "${TRAJECTORY}"
     )
+    if [ -n "${MAP_TRAJECTORY}" ]; then
+        DEVICE_ARGS+=(--map-trajectory "${MAP_TRAJECTORY}")
+    fi
     if [ "${TOF}" -eq 1 ]; then
-        DEVICE_ARGS+=(--tof --tof-lever-z "${TOF_LEVER_Z}" --tof-delay-ms "${TOF_DELAY_MS}")
+        DEVICE_ARGS+=(--tof --tof-resolution "${TOF_RESOLUTION}" --tof-hz "${TOF_HZ}" --tof-delay-ms "${TOF_DELAY_MS}")
+        if [ -n "${TOF_LEVER_Z}" ]; then
+            DEVICE_ARGS+=(--tof-lever-z "${TOF_LEVER_Z}")
+        fi
+    fi
+    if [ "${MAPPING}" -eq 0 ]; then
+        DEVICE_ARGS+=(--no-mapping)
+    fi
+    if [ -n "${VOCAB}" ]; then
+        DEVICE_ARGS+=(--vocab "${VOCAB}")
+    fi
+    if [ -n "${BRIEF_PATTERN}" ]; then
+        DEVICE_ARGS+=(--brief-pattern "${BRIEF_PATTERN}")
     fi
     if [ -n "${VELOCITY_LOG}" ]; then
         DEVICE_ARGS+=(--velocity-log "${VELOCITY_LOG}")
@@ -615,8 +655,7 @@ run_slam() {
     if [ -n "${REPLAY}" ]; then
         DEVICE_ARGS+=(--replay "${REPLAY}")
     fi
-    "${ADB[@]}" shell "pkill -f '^${DEVICE_BINARY}' 2>/dev/null; \
-        exec ${DEVICE_BINARY} ${DEVICE_ARGS[*]}" &
+    "${ADB[@]}" shell "exec ${DEVICE_BINARY} ${DEVICE_ARGS[*]}" &
 
     echo "[bringup] host bridge on tcp:${LOCAL_PORT}"
     ros2 launch flyrat_pilot_bridge pilot_bridge.launch.py \
@@ -628,7 +667,90 @@ run_slam() {
 }
 
 # ---------------------------------------------------------------------------
-# raw|calib: record raw IMU counts + native stereo MJPEG, pull, optional export
+# wifi: monitor an onboard flyrat_pilot over WiFi (no USB/adb required)
+# ---------------------------------------------------------------------------
+run_wifi() {
+    local host="192.168.1.201"
+    local port="5001"
+    local foxglove_port="8765"
+    local start_foxglove=1
+    local camera_config="${REPO_ROOT}/libflyrat/configs/camera/ov9281_640x400.yaml"
+
+    for arg in "$@"; do
+        case "${arg}" in
+            host:=*) host="${arg#host:=}" ;;
+            port:=*) port="${arg#port:=}" ;;
+            foxglove:=true|foxglove:=1) start_foxglove=1 ;;
+            foxglove:=false|foxglove:=0|--no-foxglove) start_foxglove=0 ;;
+            foxglove_port:=*) foxglove_port="${arg#foxglove_port:=}" ;;
+            camera_config:=*) camera_config="${arg#camera_config:=}" ;;
+            -h|--help) wifi_usage; exit 0 ;;
+            -*) echo "error: unknown argument: ${arg}" >&2; wifi_usage >&2; exit 2 ;;
+            *) host="${arg}" ;;
+        esac
+    done
+
+    if [ ! -f "${ROS_SETUP}" ]; then
+        echo "error: ROS 2 ${ROS_DISTRO} not found: ${ROS_SETUP}" >&2
+        exit 1
+    fi
+    if [ ! -f "${WS_SETUP}" ]; then
+        echo "error: workspace not built: ${WS_SETUP}; run .script/build_ros2.sh" >&2
+        exit 1
+    fi
+
+    source_ros_workspace
+
+    if ! ping -c 1 -W 2 "${host}" >/dev/null 2>&1; then
+        echo "[wifi] warning: ${host} does not answer ping; continuing anyway" >&2
+    fi
+
+    local bridge_log="/tmp/flyrat_bridge.log"
+    local foxglove_log="/tmp/flyrat_foxglove.log"
+    BRIDGE_PID=""
+    FOXGLOVE_PID=""
+
+    cleanup_wifi() {
+        trap - INT TERM EXIT
+        if [ -n "${FOXGLOVE_PID}" ] && kill -0 "${FOXGLOVE_PID}" 2>/dev/null; then
+            kill -INT "${FOXGLOVE_PID}" 2>/dev/null || true
+        fi
+        if [ -n "${BRIDGE_PID}" ] && kill -0 "${BRIDGE_PID}" 2>/dev/null; then
+            kill -INT "${BRIDGE_PID}" 2>/dev/null || true
+        fi
+        wait 2>/dev/null || true
+    }
+    install_cleanup_trap cleanup_wifi
+
+    : >"${bridge_log}"
+    ros2 launch flyrat_pilot_bridge pilot_bridge.launch.py \
+        host:="${host}" port:="${port}" camera_config_path:="${camera_config}" \
+        >"${bridge_log}" 2>&1 &
+    BRIDGE_PID=$!
+
+    sleep 2
+    if ! kill -0 "${BRIDGE_PID}" 2>/dev/null; then
+        echo "[wifi] bridge failed to start; log follows:" >&2
+        tail -n 40 "${bridge_log}" >&2
+        exit 1
+    fi
+
+    echo "[wifi] telemetry: tcp ${host}:${port} -> /flyrat/odometry/*, /flyrat/map/*, /flyrat/sensors/{imu,tof_0}"
+    echo "[wifi] bridge log: ${bridge_log}"
+
+    if [ "${start_foxglove}" -eq 1 ]; then
+        : >"${foxglove_log}"
+        "${SCRIPT_DIR}/foxglove.sh" --port "${foxglove_port}" >"${foxglove_log}" 2>&1 &
+        FOXGLOVE_PID=$!
+        echo "[wifi] foxglove: ws://localhost:${foxglove_port} (log: ${foxglove_log})"
+    fi
+
+    echo "[wifi] press Ctrl-C to stop"
+    wait "${BRIDGE_PID}"
+}
+
+# ---------------------------------------------------------------------------
+# raw|calib: record raw IMU counts + native mono MJPEG, pull, optional export
 # ---------------------------------------------------------------------------
 run_raw() {
     BUILD_DIR="${BUILD_DIR:-${REPO_ROOT}/build/arm}"
@@ -637,13 +759,13 @@ run_raw() {
     REMOTE_DIR=""
     DURATION="0"
     FPS="20"
-    CAPTURE_FPS="60"
+    CAPTURE_FPS="0"
     IMU_HZ="200"
     MSP_DEVICE="/dev/ttyS3"
     MSP_BAUD="921600"
     CAMERA_DEVICE="/dev/video10"
-    CAMERA_WIDTH="1280"
-    CAMERA_HEIGHT="480"
+    CAMERA_WIDTH="640"
+    CAMERA_HEIGHT="400"
     CHECK=0
     EXPORT=0
     REQUIRE_CAPTURE=0
@@ -702,9 +824,7 @@ run_raw() {
         "${ADB[@]}" shell "chmod +x ${DEVICE_BINARY}"
     fi
 
-    # The serial port and camera are exclusive. Stop the live paths before opening
-    # them, otherwise the recorder gets EBUSY or mixed frames.
-    stop_device_processes /tmp/flyrat_sensor_forwarder /tmp/flyrat_pilot "${DEVICE_BINARY}"
+    stop_device_processes /tmp/flyrat_sensor_forwarder /tmp/flyrat_pilot /userdata/flyrat/bin/flyrat_pilot "${DEVICE_BINARY}"
 
     DEVICE_ARGS=(
         --msp-device "${MSP_DEVICE}"
@@ -740,24 +860,17 @@ run_raw() {
     RECORD_PID=""
 
     start_preview() {
-        local ros_setup="/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
-        local ros_ws="${FLYRAT_ROS_WS:-${REPO_ROOT}/flyrat_play/ros2_ws}"
-        local ws_setup="${ros_ws}/install/setup.bash"
-
-        if [ ! -f "${ros_setup}" ]; then
-            echo "error: ROS 2 setup not found: ${ros_setup}" >&2
+        if [ ! -f "${ROS_SETUP}" ]; then
+            echo "error: ROS 2 setup not found: ${ROS_SETUP}" >&2
             exit 1
         fi
-        if [ ! -f "${ws_setup}" ]; then
-            echo "error: ROS workspace not built: ${ws_setup}" >&2
-            echo "Build it first: .script/build_ros2.sh" >&2
+        if [ ! -f "${WS_SETUP}" ]; then
+            echo "error: ROS workspace not built: ${WS_SETUP}; run .script/build_ros2.sh" >&2
             exit 1
         fi
 
-        source_ros_workspace "${ros_setup}" "${ws_setup}"
+        source_ros_workspace
 
-        # The device listens on 127.0.0.1 inside its network namespace; adb forward
-        # makes that port reachable from the host receiver.
         "${ADB[@]}" forward --remove "tcp:${PREVIEW_PORT}" >/dev/null 2>&1 || true
         echo "[preview] adb forward tcp:${PREVIEW_PORT} -> tcp:${PREVIEW_PORT}"
         if ! "${ADB[@]}" forward "tcp:${PREVIEW_PORT}" "tcp:${PREVIEW_PORT}" >/dev/null; then
@@ -803,7 +916,6 @@ run_raw() {
         fi
         stop_device_processes "${DEVICE_BINARY}"
         if [ -n "${RECORD_PID}" ]; then
-            # Let the recorder drain its queue and write the footer before pull.
             sleep 1
         fi
     }
@@ -813,7 +925,7 @@ run_raw() {
         start_preview
     fi
 
-    echo "[raw] recording for ${DURATION} at ${FPS} fps (capture ${CAPTURE_FPS} fps) to ${REMOTE_DIR}"
+    echo "[raw] recording ${CAMERA_WIDTH}x${CAMERA_HEIGHT} for ${DURATION} at ${FPS} fps (capture ${CAPTURE_FPS:-max}) to ${REMOTE_DIR}"
     "${ADB[@]}" shell "exec ${DEVICE_BINARY} --output ${REMOTE_DIR} --duration ${DURATION} ${DEVICE_ARGS[*]}" &
     RECORD_PID=$!
 
@@ -842,15 +954,6 @@ run_raw() {
     fi
 }
 
-has_arg() {
-    local prefix="$1"
-    local arg
-    for arg in "${LAUNCH_ARGS[@]}"; do
-        [[ "${arg}" == "${prefix}"* ]] && return 0
-    done
-    return 1
-}
-
 if [ "$#" -eq 0 ]; then
     usage
     exit 1
@@ -865,6 +968,9 @@ case "${mode}" in
         ;;
     slam|pilot)
         run_slam "$@"
+        ;;
+    wifi|monitor)
+        run_wifi "$@"
         ;;
     raw|calib)
         run_raw "$@"

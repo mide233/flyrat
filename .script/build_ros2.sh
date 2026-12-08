@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Build the ROS 2 workspace: flyrat_msp (MSP + virtual RC bridge node) and
-# flyrat_control (autopilot demo node). Both link the shared libflyrat core.
+# Build the ROS 2 workspace (flyrat_sensors_interfaces, flyrat_sensors,
+# flyrat_odometry, flyrat_pilot_bridge, flyrat_msp, flyrat_control).
 #
 # Usage:
 #   .script/build_ros2.sh [--clean] [-- <extra colcon arguments>]

@@ -45,8 +45,7 @@ Gazebo Harmonic（`gz sim --version` 应显示 `8.x`）、`cppzmq-dev`
 只构建仿真相关产物：
 
 ```bash
-.script/build_betaflight.sh
-.script/build_plugin.sh
+.script/build_all.sh --sim
 ```
 
 构建仓库全部产物（算法库、实机程序、SITL、插件、ROS 2 包）：
@@ -55,13 +54,9 @@ Gazebo Harmonic（`gz sim --version` 应显示 `8.x`）、`cppzmq-dev`
 .script/build_all.sh
 ```
 
-- `build_betaflight.sh`：先串行 `git submodule update --init`（飞控 Makefile
-  会自行拉取固件子模块，并行时会争抢 git 锁），再 `make TARGET=SITL`。
-  产物：`third_party/betaflight/obj/main/betaflight_SITL.elf`。
-  可用环境变量：`BETAFLIGHT_TARGET`、`JOBS`、`CLEAN=1`。
-- `build_plugin.sh`：直接构建子模块里的桥接插件。插件所需的两处修复已经提交在
-  `mide233/aeroloop_gazebo` 的 `gz` 分支，由子模块指针固定（见下）。
-  产物：`third_party/aeroloop_gazebo/plugins/build/libBetaflightPlugin.so`。
+- `--sim` 会先串行 `git submodule update --init`（飞控 Makefile 会自行拉取固件子模块，并行时会争抢 git 锁），再 `make TARGET=SITL`，然后构建桥接插件。
+  产物：`third_party/betaflight/obj/main/betaflight_SITL.elf` 与 `third_party/aeroloop_gazebo/plugins/build/libBetaflightPlugin.so`。
+  可用参数/环境变量：`--clean`、`BETAFLIGHT_TARGET`、`JOBS`。
 
 清理构建产物（含 SITL ELF、插件、colcon 与 CMake 构建目录）：
 
@@ -81,7 +76,7 @@ Gazebo Harmonic（`gz sim --version` 应显示 `8.x`）、`cppzmq-dev`
 > - IMU 输出改为真正的**比力**（世界系加回 `+9.81 ẑ` 后旋到机体系 FLU），否则
 >   飞控的高度估计不可用。
 >
-> `build_plugin.sh` 不再打补丁，只检查 `waitMs = 2` 是否存在；子模块没更新时会
+> `.script/build_all.sh --sim` 不再打补丁，只检查 `waitMs = 2` 是否存在；子模块没更新时会
 > 直接报错并提示 `git submodule update --init --recursive`。
 
 ## 2. 配置飞控（一次性）
