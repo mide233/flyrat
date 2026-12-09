@@ -1,6 +1,6 @@
 # 实机传感器转发、线协议与机载 Sensor Bag
 
-最后更新：2026-12-07
+最后更新：2026-12-09
 
 本文说明新版硬件（**BETAFPV CUBE G4 + 单颗下视 OV9281 + 单颗下视 VL53L5CX + RK3566**）上的传感器采集、TCP 线协议、`flyrat_sensor_forwarder` 转发链路以及机载 `FLYRATB2` bag 格式。编译与启动命令见 [`../build_and_run.md`](../build_and_run.md)。
 
@@ -70,7 +70,7 @@
 - `acc_lsb_per_g=2048.0`、`gyro_lsb_per_dps=16.4`（ICM42605 16g / 2000 dps）；
 - `imu_accel_axis=none`、`imu_gyro_axis=none`（实测 BETAFPV CUBE G4 原始输出即为 ROS FLU）；
 - `tof_count=1`，仅发布 `/flyrat/sensors/tof_0`；
-- `imu_corrections=true` 时加载 [`imu_intrinsics.yaml`](../../../flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml)（当前为 BETAFPV G4 的中性占位配置，`imu_intrinsics_enable: false`，等待 Kalibr 标定后启用）。
+- `imu_corrections=true` 时加载 [`imu_intrinsics.yaml`](../../../flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml)（当前为 BETAFPV G4 的中性占位配置，`imu_intrinsics_enable: false`；相机-IMU 外参/内参已在 `ov9281_640x400.yaml` 完成 Kalibr 标定，若后续做六面加计内参标定再启用此处）。
 
 > 重新标定请勿录制 `/flyrat/sensors/imu`，统一使用独立的 `flyrat_raw_recorder`，详见 [`../calibration/raw_recording.md`](../calibration/raw_recording.md)。
 

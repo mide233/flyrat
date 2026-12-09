@@ -34,7 +34,7 @@
 | 坐标系约定、外参矩阵与 TF 校验 | [`odometry/coordinates.md`](odometry/coordinates.md) |
 | RK3566 性能基线、MPP 解码基准与算力预算 | [`odometry/performance.md`](odometry/performance.md) |
 | IMU 数据链路审计与离线评估工具 | [`odometry/imu_vio_input_eval.md`](odometry/imu_vio_input_eval.md) |
-| 下视 ToF 高度提取与 1-D 垂直卡尔曼滤波 | [`estimation/velocity.md`](estimation/velocity.md) |
+| 下视 ToF 高度提取与 6-DoF VIO 垂直状态估计 | [`estimation/velocity.md`](estimation/velocity.md) |
 | VIO + ToF 速度保持控制设计与测试计划 | [`control/velocity_hold.md`](control/velocity_hold.md) |
 | Betaflight SITL / Gazebo 仿真联调 | [`simulation/betaflight_sitl_gazebo.md`](simulation/betaflight_sitl_gazebo.md) |
 | 开发容器镜像与 GitHub Actions CI | [`development/docker_image.md`](development/docker_image.md) |

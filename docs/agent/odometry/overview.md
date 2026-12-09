@@ -1,6 +1,6 @@
 # 里程计、回环闭合与 2.5D 建图模块
 
-最后更新：2026-12-07
+最后更新：2026-12-09
 
 面向新版硬件（**BETAFPV CUBE G4 + 下视 OV9281 单目 + 下视单颗 VL53L5CX ToF + RK3566**），本项目以 **OpenVINS（单目惯性 + 紧耦合下视 ToF 高度 EKF 更新）+ 异步 `LoopMapper`（DBoW2 BRIEF 回环 + 4-DoF Ceres PGO + 2.5D 高程建图）** 全面替代旧的双目 `SchurVINS` 方案，在 4×Cortex-A55 算力约束下兼顾低延迟控制与全局一致建图。
 
@@ -16,7 +16,7 @@
 | `libflyrat/include/flyrat/mapping/loop_mapper.hpp` | 异步回环闭合、4-DoF Ceres PGO 与 2.5D 高程网格接口 |
 | `libflyrat/src/mapping/loop_mapper.cpp` | DBoW2 BRIEF（自动 ORB 回退）+ 下视 ToF 平面尺度 3D-2D PnP RANSAC + 4-DoF PGO + 高程网格 |
 | `libflyrat/third_party/dbow2_brief/` | 去 ROS 精简版 DBoW2 / DVision BRIEF 词典与描述子 |
-| `libflyrat/configs/camera/ov9281_640x400.yaml` | 下视单目内参、IMU 外参/噪声、ToF 外参/视场角（当前为名义占位，`calibrated: false`） |
+| `libflyrat/configs/camera/ov9281_640x400.yaml` | 下视单目内参、IMU 外参/噪声、ToF 外参/视场角（已完成 2026-12-09 Kalibr + Allan 标定，`calibrated: true`） |
 | `libflyrat/configs/vocab/brief_pattern.yml` | 256-bit BRIEF 采样模板（二进制词典 `brief_k10L6.bin` 位于板端 `/userdata/flyrat/vocab/`） |
 | `libflyrat/tests/test_openvins_integration.cpp` | OpenVINS 单目+IMU+ToF 端到端集成测试 |
 | `libflyrat/tests/test_loop_mapper.cpp` | ORB 与 DBoW2 BRIEF 闭环、4-DoF PGO 与 2.5D 高程表单元测试 |
@@ -40,7 +40,7 @@
               └─ 关键帧锚定 2.5D 高程网格（闭环后 < 1 ms 全局重建）
 ```
 
-- **`odom` 帧**：由 OpenVINS 直接输出重力对齐的 `T_odom_body`（机体 FLU），并由下视 ToF 做卡方门控（`chi2 <= 6.635`，99% 置信度）1-DoF EKF 更新，消除单目尺度漂移同时拒绝桌椅/障碍物台阶跳变。
+- **`odom` 帧**：由 OpenVINS 直接输出重力对齐的 `T_odom_body`（机体 FLU），以 6-DoF VIO 为 `Z / Vz` 主源，并由下视 ToF 做严格门控（`sigma = 0.10 m`、`chi2 <= 3.841`、步进差 `<= 0.08 m`、`|gyro| <= 1.5 rad/s`、倾角 `<= 25°`、平面 IQR `<= 0.12 m`）的 10 Hz 1-DoF EKF 温和辅助更新，锁定单目真实尺度的同时自动拒绝桌椅、手掌与 360° 翻滚干扰。
 - **`map` 帧**：`T_map_body = T_map_odom * T_odom_body`，全局一致，供规划与 Foxglove 可视化消费。
 
 坐标约定与外参校验详见 [`coordinates.md`](coordinates.md)。
@@ -64,11 +64,14 @@ auto res = odom.track(image_view, frame_stamp_s, imu_samples, &tof_hint);
 // res.tof_update_accepted : 本帧 ToF EKF 更新是否通过卡方门控
 ```
 
-关键实现细节（`openvins_backend.cpp`）：
-- OpenVINS 初始化前暂存晚于图像时间戳的 lookahead IMU，防止 `StaticInitializer` 时钟超前图像帧；
-- 显式将 IMU 内参（`vec_dw/da/tg`、`q_ACCtoIMU/q_GYROtoIMU`）初始化为单位阵；
-- `T_ItoC` 按 `R_body_cam^T` 与 `-R_body_cam^T * p_cam_in_body` 换算为 OpenVINS 约定的 JPL 四元数；
-- 支持关闭 `FLYRAT_WITH_OPENVINS=OFF` 编译桩版本用于纯传感器链路测试。
+关键实现细节（`openvins_backend.cpp`、`TrackKLT.cpp`、`UpdaterZeroVelocity.cpp`）：
+- **纯 IMU 静态初始化**：放宽视觉视差要求（`init_max_disparity = -1`、`init_window_time = 0.75 s`），平放桌面无特征时 `0.76 s` 即可完成初始化；初始化前暂存晚于图像时间戳的 lookahead IMU，防止 `StaticInitializer` 时钟超前图像帧；
+- **前后向 KLT 预滤波**：保持 `pyr_levels = 5`（240 px 捕获半径）同时在 `findFundamentalMat(..., FM_RANSAC, 0.99)` 前剔除前后向误差 `> 1.5 px` 的误跟踪点，彻底消除低空高速运动时的 RANSAC 卡顿；
+- **悬停 / 翻转 / 冲击抗发散**：
+  - `apply_visual_velocity_aiding()`：基于去旋转光流符号中值（`vec_med < 0.42 && derot_med < 0.55`）执行悬停 ZUPT（抗 180° 翻转看天花板条纹孔径噪声）、倾角 `< 25°` 时利用下视光流 + ToF 高度提供公制水平速度观测，以及低特征稳态 IMU 盲悬停阻尼；
+  - `UpdaterZeroVelocity.cpp` 阻止高卡方（`chi2 > 3×` 阈值）时的空中折返误触发 ZUPT；
+  - 冲击检测（`|a| > 28 m/s²` 或 `|Δa| > 20 m/s²`）仅膨胀 `P_vv`（`+(0.6 m/s)² I_3`，不引入 `P_pv` 位置拉扯），并配合 `0.12 s` 快速落地静止 ZUPT 防止跌落撞击后地下钻；
+- **外参与配置**：显式将 IMU 内参初始化为单位阵；`T_ItoC` 按 `R_body_cam^T` 与 `-R_body_cam^T * p_cam_in_body` 换算为 OpenVINS 约定的 JPL 四元数；支持 `FLYRAT_WITH_OPENVINS=OFF` 编译桩版本。
 
 ### 3.2 异步回环与建图 `flyrat::mapping::LoopMapper`
 
@@ -92,5 +95,6 @@ auto res = odom.track(image_view, frame_stamp_s, imu_samples, &tof_hint);
 
 ## 5. 标定与实测状态
 
-- **当前标定状态**：`ov9281_640x400.yaml` 标记为 `calibrated: false`（名义焦距 `fx=fy=320`，名义下视外参），实飞前须按 [`../calibration/raw_recording.md`](../calibration/raw_recording.md) 完成 Kalibr 联合标定。
-- **性能与算力基线**：详见 [`performance.md`](performance.md)（RK3566 实测 25.04 fps、`track_ms` 12.5 ms、CPU 105%/400%、RSS 353 MB）。
+- **当前标定状态**：[`ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml) 已完成 Kalibr（`pinhole-radtan` + `imu-cam`，重投影误差 `0.422 px`，`time_offset = -0.000387 s`）与 3.5h Allan 方差标定并置 `calibrated: true`，详见 [`../calibration/raw_recording.md`](../calibration/raw_recording.md)。
+- **三段真实难例离线回归**：低空快移 75 s（终点 `(+6, 0, -2) cm`）、90° 贴墙悬停 110 s（终点 `(+1, -4, -2) cm`）、180° 倒扣翻转 10 s（终点 `(+4, +9, +3) cm`），全部实现 `0` 次 `> 8 cm` 跳变。
+- **RK3566 实时性能与闭环实测**：详见 [`performance.md`](performance.md)（25.0 fps 稳态、0 相机丢帧、RSS 361 MB、室内绕圈实测 `kfs=88, loops=1, cells=91`）。
