@@ -380,11 +380,15 @@ int main(int argc, char** argv)
             control_config.pulse_tilt_deg = options.control_pulse_tilt;
             control_config.min_height_m = options.control_min_height;
             control_config.hover_throttle = options.hover_throttle;
+            control_config.kp_horizontal = options.control_kp_horizontal;
             control_config.ki_horizontal = options.control_ki_horizontal;
-            control_config.horizontal_incremental = options.control_incremental_pid;
+            control_config.kd_horizontal = options.control_kd_horizontal;
             control_config.kp_vertical = options.control_kp_vertical;
             control_config.ki_vertical = options.control_ki_vertical;
-            control_config.vertical_incremental = options.control_vertical_incremental;
+            control_config.kd_vertical = options.control_kd_vertical;
+            control_config.stick_deadband_us = options.control_stick_deadband_us;
+            control_config.stick_half_range_us = options.control_stick_half_range_us;
+            control_config.full_auto_alt_hold = options.control_full_auto_alt_hold;
             control_config.invert_pitch = options.control_pitch_sign < 0.0;
             control_config.invert_roll = options.control_roll_sign < 0.0;
             control_config.ignore_armed = options.control_ignore_armed;
@@ -403,7 +407,7 @@ int main(int argc, char** argv)
                                "vy_heading,vx_desired,vy_desired,vz_desired,"
                                "vz_measured,ax,ay,pitch_deg,roll_deg,throttle,"
                                "yaw_pulse,tof_valid,tof_height,hold_height,"
-                               "roll_pulse,pitch_pulse\n"
+                               "roll_pulse,pitch_pulse,throttle_pulse,z_odom,hold_z\n"
                             << std::flush;
             }
 

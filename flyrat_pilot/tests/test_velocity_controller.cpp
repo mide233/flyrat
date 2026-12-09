@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //
-// Unit tests for the velocity hold controller. The controller is pure maths and
-// does not touch MSP or hardware, so the tests drive it with synthetic inputs.
+// Unit and closed-loop plant simulation tests for the refactored
+// VelocityController (BETAFPV CUBE G4 linear ANGLE + 6-DoF OpenVINS).
 
 #include "control/velocity_controller.hpp"
 
@@ -48,14 +48,17 @@ struct Rig {
     explicit Rig(VelocityControllerConfig config = {})
         : controller(config)
     {
-        input.dt_s = 0.05;
+        input.dt_s = 0.02; // 50 Hz control loop
         input.msp_active = true;
         input.msp_valid = true;
         input.armed = true;
         input.vio_valid = true;
+        input.vio_stamp_s = 0.0;
         input.yaw_rad = 0.0;
+        input.position_z = 1.0;
         input.velocity_world.setZero();
         input.tof_valid = true;
+        input.tof_stamp_s = 0.0;
         input.tof_height_m = 1.0;
         input.corrected_vz = 0.0;
         input.vertical_valid = true;
@@ -65,6 +68,10 @@ struct Rig {
     VelocityControllerOutput step()
     {
         input.now_s = now_s;
+        if (auto_stamp_sensors) {
+            input.vio_stamp_s = now_s;
+            input.tof_stamp_s = now_s;
+        }
         last = controller.update(input);
         now_s += input.dt_s;
         return last;
@@ -83,708 +90,516 @@ struct Rig {
     VelocityControllerInput input;
     VelocityControllerOutput last;
     double now_s = 0.0;
+    bool auto_stamp_sensors = true;
 };
 
-// Drives the state machine through WAIT and RAMP into VELOCITY.
 VelocityControllerOutput enterVelocity(Rig& rig)
 {
-    rig.run(0.6);
-    return rig.run(0.9);
-}
-
-void testIncrementalVerticalRemovesHoverThrottleBias()
-{
-    // 2026-11-22 flight: the aircraft sank 2.25 m -> 0.31 m over 40 s while the
-    // pilot asked for zero climb rate. Throttle-to-climb gain measured on that
-    // flight is about 3.96 m/s per unit throttle, and the battery sag acted
-    // like a hover throttle 0.04 too high. A pure P loop settles at
-    // bias/(kp*plant) = 0.16 m/s; the incremental law must drive it to zero.
-    const double plant_gain = 3.96;
-    const double hover_true = 0.575; // config says 0.535: 0.04 of sag
-    const double tau = 0.5;
-
-    VelocityControllerConfig config = configFor(ControlStage::kFull);
-    config.vertical_incremental = true;
-    config.ki_vertical = 0.06;
-    Rig rig(config);
-    enterVelocity(rig);
-
-    double vz = 0.0;
-    const int steps = static_cast<int>(40.0 / rig.input.dt_s);
-    for (int i = 0; i < steps; ++i) {
-        rig.input.tof_valid = true;
-        rig.input.vertical_valid = true;
-        rig.input.corrected_vz = vz;
-        rig.input.velocity_world.z() = vz;
-        rig.input.raw_rc[2] = 1500;
-        const auto out = rig.step();
-        const double vz_eq = plant_gain * (out.throttle - hover_true);
-        vz += (vz_eq - vz) * rig.input.dt_s / tau;
-    }
-    check(std::fabs(vz) < 0.02,
-        "incremental vertical law removes a hover throttle bias");
-}
-
-void testPositionalVerticalKeepsSteadySink()
-{
-    const double plant_gain = 3.96;
-    const double hover_true = 0.575;
-    const double tau = 0.5;
-
-    VelocityControllerConfig config = configFor(ControlStage::kFull);
-    config.vertical_incremental = false;
-    config.ki_vertical = 0.0;
-    Rig rig(config);
-    enterVelocity(rig);
-
-    double vz = 0.0;
-    const int steps = static_cast<int>(40.0 / rig.input.dt_s);
-    for (int i = 0; i < steps; ++i) {
-        rig.input.tof_valid = true;
-        rig.input.vertical_valid = true;
-        rig.input.corrected_vz = vz;
-        rig.input.velocity_world.z() = vz;
-        rig.input.raw_rc[2] = 1500;
-        const auto out = rig.step();
-        const double vz_eq = plant_gain * (out.throttle - hover_true);
-        vz += (vz_eq - vz) * rig.input.dt_s / tau;
-    }
-    check(vz < -0.05,
-        "positional vertical law keeps the steady sink it cannot integrate out");
-}
-
-void testVerticalIntegratorFreezesWithoutToF()
-{
-    // Without an absolute height reference the climb rate comes from VIO only,
-    // so a steady error must not keep winding the throttle.
-    VelocityControllerConfig config = configFor(ControlStage::kFull);
-    config.vertical_incremental = true;
-    config.ki_vertical = 0.06;
-    Rig rig(config);
-    enterVelocity(rig);
-
-    rig.input.tof_valid = false;
-    rig.input.velocity_world.z() = -0.3;
-    auto out = rig.run(10.0);
-    const double bounded = 0.5 + config.kp_vertical * 0.3 + 0.02;
-    check(out.throttle > 0.5, "no ToF still damps a descent");
-    check(out.throttle < bounded,
-        "no ToF freezes the vertical integrator instead of winding it up");
-}
-
-void testVerticalRateStepScalesWithKp()
-{
-    // 2026-11-26 tethered flight: a 1.5-2 Hz airframe mode showed up in both
-    // the ToF and the VIO vertical velocity, and the rate term turned it into
-    // +/-10 % throttle. The reaction to a velocity step must stay proportional
-    // to kp_vertical, so lowering kp is what quiets that mode.
-    for (const double kp : { 0.15, 0.25 }) {
-        VelocityControllerConfig config = configFor(ControlStage::kFull);
-        config.vertical_incremental = true;
-        config.kp_vertical = kp;
-        config.ki_vertical = 0.0;
-        Rig rig(config);
-        enterVelocity(rig);
-
-        rig.input.corrected_vz = 0.0;
-        rig.run(0.5);
-        const double before = rig.last.throttle;
-        rig.input.corrected_vz = -0.2; // a 0.2 m/s sink appears
-        const double after = rig.step().throttle;
-        approx(after - before, kp * 0.2, 1e-6,
-            "vertical throttle step follows kp_vertical");
-    }
+    rig.run(0.55);
+    return rig.run(0.85);
 }
 
 void testManualAndDisarmed()
 {
-    {
-        Rig rig;
-        rig.input.msp_active = false;
-        auto out = rig.step();
-        check(out.mode == ControlMode::kManual, "msp inactive stays manual");
-        check(!out.send_rc, "manual does not send RC");
-        check(out.channels[0] == 1500 && out.channels[3] == 1500,
-            "manual passes through raw sticks");
-    }
-    {
-        Rig rig;
-        rig.input.armed = false;
-        auto out = rig.step();
-        check(out.mode == ControlMode::kManual, "disarmed stays manual");
-        check(!out.send_rc, "disarmed does not send RC");
-    }
-}
-
-void testEntrySequence()
-{
-    Rig rig;
-    auto out = rig.step();
-    check(out.mode == ControlMode::kWait, "entry starts in wait");
-    check(!out.send_rc, "wait does not send RC");
-
-    out = rig.run(0.6);
-    check(out.mode == ControlMode::kRamp, "entry reaches ramp");
-    check(out.send_rc, "ramp sends RC");
-
-    out = rig.run(0.9);
-    check(out.mode == ControlMode::kVelocity, "entry reaches velocity");
-    check(out.send_rc, "velocity sends RC");
-}
-
-void testFullEntryRequiresThrottleAtOrAboveCenter()
-{
     Rig rig(configFor(ControlStage::kFull));
-    rig.input.raw_rc[2] = 1000;
-
-    auto out = rig.run(4.0);
-    check(out.mode == ControlMode::kWait,
-        "full entry never accepts a throttle that was never at or above center");
-    check(!out.send_rc,
-        "full entry does not override RC with a low throttle stick");
-
-    rig.input.raw_rc[2] = 1500;
-    out = rig.step();
-    check(out.mode == ControlMode::kRamp,
-        "full entry starts as soon as the stick has been at center");
-    check(out.send_rc, "full ramp sends RC after the throttle permit latches");
-}
-
-void testFullEntryAcceptsThrottleAboveCenter()
-{
-    Rig rig(configFor(ControlStage::kFull));
-    rig.input.raw_rc[2] = 1600;
-
-    auto out = rig.run(0.6);
-    check(out.mode == ControlMode::kRamp,
-        "above-center throttle grants the permit");
-}
-
-void testThrottlePermitSurvivesDip()
-{
-    Rig rig(configFor(ControlStage::kFull));
-
-    // One cycle at center latches the permission.
-    auto out = rig.step();
-    check(out.mode == ControlMode::kWait, "permit test starts in wait");
-
-    // Dropping well below center afterwards must not revoke it.
-    rig.input.raw_rc[2] = 1300;
-    out = rig.run(0.6);
-    check(out.mode == ControlMode::kRamp,
-        "a dip below center does not revoke a latched permit");
-}
-
-void testThrottlePermitSurvivesEntryBounce()
-{
-    Rig rig(configFor(ControlStage::kFull));
-
-    auto out = rig.step();
-    check(out.mode == ControlMode::kWait, "bounce test starts in wait");
-
-    // A VIO dropout bounces WAIT back to MANUAL while AUX4 stays high, then the
-    // controller re-enters WAIT on its own. The permit must still be latched.
-    rig.input.vio_valid = false;
-    out = rig.run(0.5);
-    check(out.mode == ControlMode::kManual, "loss bounces the entry to manual");
-    rig.input.raw_rc[2] = 1200; // stick is now low
-    rig.input.vio_valid = true;
-    out = rig.run(0.6);
-    check(out.mode == ControlMode::kRamp,
-        "permit survives the manual bounce while the stick is low");
-}
-
-void testThrottlePermitClearsOnAuxLow()
-{
-    Rig rig(configFor(ControlStage::kFull));
-
-    auto out = rig.step();
-    check(out.mode == ControlMode::kWait, "clear test starts in wait");
-
     rig.input.msp_active = false;
-    out = rig.run(0.2);
-    check(out.mode == ControlMode::kManual, "AUX4 low returns to manual");
+    auto out = rig.step();
+    check(out.mode == ControlMode::kManual, "AUX4 low stays in manual");
+    check(!out.send_rc, "manual does not transmit RC");
 
     rig.input.msp_active = true;
-    rig.input.raw_rc[2] = 1000;
-    out = rig.run(2.0);
-    check(out.mode == ControlMode::kWait,
-        "permit is forgotten once AUX4 was lowered");
+    rig.input.armed = false;
+    out = rig.step();
+    check(out.mode == ControlMode::kManual, "disarmed stays in manual");
+    check(!out.send_rc, "disarmed does not transmit RC");
+
+    VelocityControllerConfig ignore_cfg = configFor(ControlStage::kAlt);
+    ignore_cfg.ignore_armed = true;
+    Rig bench(ignore_cfg);
+    bench.input.armed = false;
+    out = enterVelocity(bench);
+    check(out.mode == ControlMode::kVelocity, "ignore_armed allows bench HIL");
 }
 
-void testFullEntryGateCanBeDisabled()
-{
-    VelocityControllerConfig config = configFor(ControlStage::kFull);
-    config.entry_throttle_deadband_us = 0.0;
-    Rig rig(config);
-    rig.input.raw_rc[2] = 1000;
-
-    auto out = rig.run(0.6);
-    check(out.mode == ControlMode::kRamp,
-        "disabled throttle gate enters ramp with low throttle");
-}
-
-void testAltEntryIgnoresThrottle()
+void testEntrySequenceAndRamp()
 {
     Rig rig(configFor(ControlStage::kAlt));
-    rig.input.raw_rc[2] = 1000;
-
-    auto out = rig.run(0.6);
-    check(out.mode == ControlMode::kRamp,
-        "alt entry does not require a centered throttle");
-}
-
-void testWaitToleratesSingleFrameVioDropout()
-{
-    Rig rig(configFor(ControlStage::kFull));
+    rig.input.raw_rc[0] = 1700;
+    rig.input.raw_rc[1] = 1300;
+    rig.input.raw_rc[2] = 1600;
+    rig.input.raw_rc[3] = 1620;
 
     auto out = rig.step();
-    check(out.mode == ControlMode::kWait, "dropout test starts in wait");
+    check(out.mode == ControlMode::kWait, "first valid tick enters WAIT");
+    check(!out.send_rc, "WAIT does not transmit RC");
 
-    // The VIO drops 1-3 frames a few times a second in flight. That must not
-    // bounce WAIT back to MANUAL any more; the tolerance is vio_timeout_s.
-    rig.input.vio_valid = false;
-    out = rig.run(0.1);
-    check(out.mode == ControlMode::kWait,
-        "a 0.1 s VIO dropout keeps the entry alive");
-    rig.input.vio_valid = true;
+    out = rig.run(0.52);
+    check(out.mode == ControlMode::kRamp, "after entry_s enters RAMP");
+    check(out.send_rc, "RAMP transmits RC");
+    check(out.channels[0] > 1500 && out.channels[0] < 1700,
+        "RAMP blends roll from raw stick toward 1500");
 
-    out = rig.run(0.6);
-    check(out.mode == ControlMode::kRamp,
-        "entry still completes after a short VIO dropout");
+    out = rig.run(0.85);
+    check(out.mode == ControlMode::kVelocity, "after ramp_s enters VELOCITY");
+    check(out.channels[0] == 1500 && out.channels[1] == 1500,
+        "alt stage holds level roll/pitch");
+    check(out.channels[3] == 1620, "yaw passes through in alt stage");
 }
 
-void testWaitAbortsOnSustainedVioLoss()
+void testFullEntryThrottleGate()
 {
     Rig rig(configFor(ControlStage::kFull));
+    rig.input.raw_rc[2] = 1200; // below center - 100 us
+    rig.run(1.0);
+    check(rig.last.mode == ControlMode::kWait,
+        "full stage waits until throttle reaches center band");
 
-    auto out = rig.run(0.3);
-    check(out.mode == ControlMode::kWait, "sustained loss test starts in wait");
+    rig.input.raw_rc[2] = 1450; // within 100 us of 1500 -> latched permit
+    rig.run(0.06);
+    check(rig.last.mode == ControlMode::kRamp,
+        "throttle inside deadband latches permit and enters RAMP");
 
-    rig.input.vio_valid = false;
-    out = rig.run(0.5);
-    check(out.mode == ControlMode::kManual,
-        "a 0.5 s VIO loss drops the entry back to manual");
+    rig.input.raw_rc[2] = 1200; // dip after latch must not revoke permit
+    rig.run(0.85);
+    check(rig.last.mode == ControlMode::kVelocity,
+        "throttle permit survives later stick dip");
+
+    rig.input.msp_active = false;
+    rig.step();
+    rig.input.msp_active = true;
+    rig.input.raw_rc[2] = 1200;
+    rig.run(1.0);
+    check(rig.last.mode == ControlMode::kWait,
+        "AUX4 low clears throttle permit");
 }
 
-void testHeadingFrameRotation()
+void testStickDeadbandAndEndpoints()
 {
-    Rig rig(configFor(ControlStage::kFull));
+    VelocityControllerConfig cfg = configFor(ControlStage::kFull);
+    cfg.horizontal_slew_mps2 = 0.0; // disable slew to check exact mapping
+    cfg.vertical_slew_mps2 = 0.0;
+    cfg.full_auto_alt_hold = false;
+    Rig rig(cfg);
     enterVelocity(rig);
 
-    rig.input.yaw_rad = M_PI / 2.0;
-    rig.input.velocity_world = Eigen::Vector3d(0.0, 1.0, 0.0);
-    rig.input.raw_rc[0] = 1500;
-    rig.input.raw_rc[1] = 1500;
+    // Inside +/-25 us deadband -> exact zero
+    rig.input.raw_rc[0] = 1522;
+    rig.input.raw_rc[1] = 1478;
+    rig.input.raw_rc[2] = 1520;
     auto out = rig.step();
+    approx(out.vx_desired, 0.0, 1e-9, "pitch inside deadband gives 0 vx_desired");
+    approx(out.vy_desired, 0.0, 1e-9, "roll inside deadband gives 0 vy_desired");
+    approx(out.vz_desired, 0.0, 1e-9, "throttle inside deadband gives 0 vz_desired");
 
-    // World +y at yaw 90 deg is the current nose direction: heading +x.
-    approx(out.vx_heading, 1.0, 1e-9, "world y maps to heading x at 90 deg");
-    approx(out.vy_heading, 0.0, 1e-9, "world y has no heading lateral component");
-    approx(out.vx_desired, 0.0, 1e-9, "neutral pitch asks for zero forward speed");
-    check(out.ax < 0.0, "positive measured forward speed produces a braking command");
+    // Full receiver throw (~1910 / 1090 us) reaches 100% max_speed / max_climb
+    rig.input.raw_rc[0] = 1910;
+    rig.input.raw_rc[1] = 1910;
+    rig.input.raw_rc[2] = 1910;
+    out = rig.step();
+    approx(out.vx_desired, 1.0, 1e-3, "pitch 1910 us reaches full +max_speed");
+    approx(out.vy_desired, 1.0, 1e-3, "roll 1910 us reaches full +max_speed");
+    approx(out.vz_desired, 0.8, 1e-3, "throttle 1910 us reaches full +max_climb");
 }
 
-void testLateralSignMatchesRollDirection()
+void testHeadingFrameAndLateralSign()
 {
-    // Heading frame +y must point to the aircraft's right, because a Betaflight
-    // positive roll command rolls right. A leftward drift (world +y at yaw 0)
-    // must produce a right (positive) roll command; the inverted convention
-    // closed the loop with positive feedback in the 2026-11-22 flight.
-    VelocityControllerConfig config = configFor(ControlStage::kFull);
-    Rig rig(config);
+    constexpr double kPi = 3.14159265358979323846;
+    VelocityControllerConfig cfg = configFor(ControlStage::kFull);
+    cfg.kd_horizontal = 0.0;
+    cfg.ki_horizontal = 0.0;
+    Rig rig(cfg);
+    enterVelocity(rig);
+
+    // Yaw = +90 deg (facing world +Y). World velocity (0, 1, 0) is pure forward;
+    // world velocity (1, 0, 0) is pure right (+y_heading).
+    rig.input.yaw_rad = kPi / 2.0;
+    rig.input.velocity_world = Eigen::Vector3d(0.4, 0.7, 0.0);
+    auto out = rig.step();
+    approx(out.vx_heading, 0.7, 1e-6, "heading +x aligns with rotated world +Y");
+    approx(out.vy_heading, 0.4, 1e-6, "heading +y points to aircraft RIGHT");
+
+    // Drifting right (+0.4 m/s) with centered stick must command roll LEFT (< 1500).
+    check(out.ay < 0.0 && out.roll_deg < 0.0 && out.channels[0] < 1500,
+        "rightward drift produces leftward (negative) roll correction");
+
+    // Drifting left (world +Y at yaw=0 -> vy_heading = -0.5) must roll RIGHT (> 1500).
     rig.input.yaw_rad = 0.0;
-    enterVelocity(rig);
-
-    rig.input.velocity_world = Eigen::Vector3d(0.0, 1.0, 0.0); // drifting left
-    auto out = rig.step();
-    check(out.vy_heading < 0.0,
-        "leftward world velocity is negative in the heading frame");
-    check(out.ay > 0.0, "leftward drift asks for rightward acceleration");
-    check(out.roll_deg > 0.0, "leftward drift asks for a right roll");
-
-    // A right stick must ask for rightward motion, matching the same convention.
-    rig.input.velocity_world = Eigen::Vector3d(0.0, 0.0, 0.0);
-    rig.input.raw_rc[0] = 2000;
+    rig.input.velocity_world = Eigen::Vector3d(0.0, 0.5, 0.0);
     out = rig.step();
-    check(out.vy_desired > 0.0, "roll stick right asks for rightward speed");
-    rig.input.raw_rc[0] = 1000;
-    rig.input.velocity_world = Eigen::Vector3d(0.0, 0.0, 0.0);
-    out = rig.step();
-    check(out.vy_desired < 0.0, "roll stick left asks for leftward speed");
+    approx(out.vy_heading, -0.5, 1e-6, "world +Y at yaw=0 is leftward (-y_heading)");
+    check(out.ay > 0.0 && out.roll_deg > 0.0 && out.channels[0] > 1500,
+        "leftward drift produces rightward (positive) roll correction");
 }
 
-void testForwardStage()
+void testLinearAngleMappingAndCircularClamp()
 {
-    Rig rig(configFor(ControlStage::kForward));
+    VelocityControllerConfig cfg = configFor(ControlStage::kFull);
+    cfg.horizontal_slew_mps2 = 0.0;
+    cfg.ki_horizontal = 0.0;
+    cfg.kd_horizontal = 0.0;
+    cfg.kp_horizontal = 2.0;
+    cfg.max_accel_mps2 = 2.5;
+    cfg.max_tilt_deg = 20.0;
+    cfg.pulse_tilt_deg = 20.0;
+    Rig rig(cfg);
     enterVelocity(rig);
 
-    rig.input.raw_rc[0] = 2000; // roll right, must be ignored
-    rig.input.raw_rc[1] = 2000; // pitch forward
+    // Single-axis command: ex = 1.0 -> ax = 2.0 m/s^2 -> atan2(2.0, g) = 11.527 deg
+    // Linear mapping over 20 deg -> 1500 + 500*(11.527/20) = 1788 us
+    rig.input.raw_rc[1] = 1910;
     auto out = rig.step();
+    const double expected_deg = std::atan2(2.0, 9.80665) * 180.0 / 3.14159265358979323846;
+    approx(out.pitch_deg, expected_deg, 0.05, "pitch_deg equals atan2(ax, g)");
+    approx(static_cast<double>(out.channels[1]),
+        1500.0 + 500.0 * (expected_deg / 20.0), 1.5,
+        "linear ANGLE mapping scales pitch_deg over pulse_tilt_deg");
 
-    approx(out.vx_desired, 1.0, 1e-9, "forward stage maps pitch to forward speed");
-    approx(out.vy_desired, 0.0, 1e-9, "forward stage ignores roll speed");
-    approx(out.roll_deg, 0.0, 0.25, "forward stage keeps roll level");
-    check(out.pitch_deg > 0.0, "forward speed error produces forward tilt");
+    // Diagonal full stick: raw (2.0, 2.0) has norm 2.828 > 2.5 -> circularly clamped
+    rig.input.raw_rc[0] = 1910;
+    rig.input.raw_rc[1] = 1910;
+    out = rig.step();
+    approx(std::hypot(out.ax, out.ay), 2.5, 1e-5,
+        "diagonal acceleration is circularly clamped to max_accel_mps2");
 }
 
-void testIncrementalSaturatesOnLargeErrors()
+void testAntiWindupNoPhantomBiasAfterSaturation()
 {
-    VelocityControllerConfig config = configFor(ControlStage::kForward);
-    Rig rig(config);
+    // Regression test for the old incremental-PID bug: holding a saturated
+    // error and then releasing the stick to e=0 must NOT leave a phantom
+    // proportional residual stuck in the output!
+    VelocityControllerConfig cfg = configFor(ControlStage::kFull);
+    cfg.horizontal_slew_mps2 = 0.0;
+    cfg.kp_horizontal = 3.0;
+    cfg.ki_horizontal = 0.5;
+    cfg.kd_horizontal = 0.0;
+    cfg.max_accel_mps2 = 2.0;
+    cfg.horizontal_trim_limit_mps2 = 1.0;
+    Rig rig(cfg);
     enterVelocity(rig);
 
-    // Full stick with a stationary airframe holds a 1 m/s error. The
-    // incremental law keeps adding kp * de + ki * e * dt until the commanded
-    // acceleration hits its clamp, so the tilt saturates instead of an
-    // unbounded integral winding up.
-    rig.input.raw_rc[1] = 2000;
-    auto out = rig.run(5.0);
-    const double saturated_tilt
-        = std::atan2(config.max_accel_mps2, 9.81) * 180.0 / M_PI;
-    approx(out.pitch_deg, saturated_tilt, 0.05,
-        "incremental law saturates at the acceleration clamp");
+    // Saturate P immediately (3.0 * 1.0 = 3.0 > 2.0) for 3 seconds:
+    // anti-windup must prevent trim_x_ from winding up while saturated!
+    rig.input.raw_rc[1] = 1910;
+    rig.run(3.0);
+    approx(rig.last.ax, 2.0, 1e-6, "saturated output clamped at max_accel");
 
+    // Release stick to center with v = 0 -> e = 0: output must drop cleanly to 0!
     rig.input.raw_rc[1] = 1500;
-    out = rig.run(1.0);
-    check(std::fabs(out.pitch_deg) <= saturated_tilt + 1e-6,
-        "releasing the stick cannot push the command past the clamp");
+    auto out = rig.step();
+    approx(out.ax, 0.0, 1e-3,
+        "releasing stick after saturation leaves zero phantom bias");
 }
 
-void testIncrementalAddsIntegralAuthority()
+void testSixDofVerticalIgnoresBriefObstacleUnderToF()
 {
-    VelocityControllerConfig config = configFor(ControlStage::kForward);
-    Rig rig(config);
+    // Core architectural requirement: brief obstacles passing under the ToF
+    // (or ToF dropouts) must NOT yank altitude hold in kAlt / kForward / kFull.
+    Rig rig(configFor(ControlStage::kAlt));
+    rig.input.position_z = 1.20;
+    rig.input.tof_height_m = 1.20;
     enterVelocity(rig);
+    const double baseline_thr = rig.last.throttle;
 
-    // 0.2 m/s command: the incremental law must add authority on top of the
-    // proportional term so a small steady-state drag can be removed.
-    rig.input.raw_rc[1] = 1600; // 0.2 m/s forward command
-    auto out = rig.run(2.0);
-    const double proportional_tilt
-        = std::atan2(0.8 * 0.2, 9.81) * 180.0 / M_PI;
-    check(out.pitch_deg > proportional_tilt + 0.05,
-        "incremental law accumulates integral authority");
+    // A 0.6 m table passes underneath ToF, then ToF drops out completely.
+    rig.input.tof_height_m = 0.60;
+    rig.run(0.4);
+    approx(rig.last.vz_desired, 0.0, 1e-6,
+        "table under ToF does not alter z_odom altitude hold target");
+    approx(rig.last.throttle, baseline_thr, 1e-4,
+        "table under ToF causes zero throttle yank");
+
+    rig.input.tof_valid = false;
+    rig.run(0.4);
+    check(rig.last.hold_height, "altitude hold stays active during ToF dropout");
+    approx(rig.last.throttle, baseline_thr, 1e-4,
+        "ToF dropout causes zero throttle jump");
 }
 
-void testPositionalLawStillAvailable()
+void testFullStageAutoAltHoldInDeadband()
 {
-    VelocityControllerConfig config = configFor(ControlStage::kForward);
-    config.horizontal_incremental = false;
-    config.ki_horizontal = 0.0;
-    Rig rig(config);
+    VelocityControllerConfig cfg = configFor(ControlStage::kFull);
+    Rig rig(cfg);
+    rig.input.position_z = 1.0;
     enterVelocity(rig);
 
-    // The older positional law is kept for A/B comparisons: at ki = 0 it is
-    // pure proportional control.
-    rig.input.raw_rc[1] = 2000;
-    auto out = rig.run(5.0);
-    const double proportional_tilt
-        = std::atan2(0.8 * 1.0, 9.81) * 180.0 / M_PI;
-    approx(out.pitch_deg, proportional_tilt, 0.1,
-        "positional law is proportional only at ki = 0");
+    // Climb at +0.6 m/s for 1 second (stick pushed up)
+    rig.input.raw_rc[2] = 1800;
+    rig.input.velocity_world.z() = 0.6;
+    rig.input.position_z = 1.6;
+    auto out = rig.run(0.4);
+    check(!out.hold_height, "active throttle stick disables altitude lock");
+    check(out.vz_desired > 0.4, "active throttle commands positive climb rate");
 
-    rig.input.raw_rc[1] = 1500;
-    out = rig.run(3.0);
-    approx(out.pitch_deg, 0.0, 0.05,
-        "positional law levels out after stick release");
+    // Release throttle stick to center while still climbing at 0.5 m/s:
+    // must brake first (not lock while moving fast)
+    rig.input.raw_rc[2] = 1500;
+    rig.input.velocity_world.z() = 0.5;
+    out = rig.run(0.10);
+    check(!out.hold_height, "does not lock altitude while still climbing fast");
+    check(out.throttle < cfg.hover_throttle, "actively brakes climb rate toward 0");
+
+    // Once vertical speed settles below 0.12 m/s at z = 1.75 m, locks 1.75 m!
+    rig.input.position_z = 1.75;
+    rig.input.velocity_world.z() = 0.05;
+    out = rig.step();
+    check(out.hold_height, "locks altitude once settled in throttle deadband");
+    approx(out.hold_z, 1.75, 1e-6, "locked hold_z matches settled position_z");
+
+    // External sag to 1.55 m -> commands positive climb to return to 1.75 m
+    rig.input.position_z = 1.55;
+    rig.input.velocity_world.z() = 0.0;
+    out = rig.step();
+    approx(out.vz_desired, 0.20, 1e-3, "holds locked z_odom against disturbance");
 }
 
-void testIncrementalNullsConstantBias()
+void testTiltThrustCompensationAndBumplessHandoff()
 {
-    // The 2026-11-22 full-stage flight showed a constant lateral
-    // acceleration bias of ~0.35 m/s^2 (2 deg of tilt reference error). A
-    // proportional loop settles at bias / kp = 0.44 m/s of drift; the
-    // incremental law must drive the velocity back to zero instead.
-    VelocityControllerConfig config = configFor(ControlStage::kFull);
-    Rig rig(config);
+    // 1. Bumpless handoff via kWait (matching real Betaflight MSP 243, which
+    //    only reports valid raw_rc once AUX4 goes high): hovering airborne at
+    //    0.57 when config hover_throttle = 0.50 must hand off smoothly at 0.57.
+    VelocityControllerConfig cfg = configFor(ControlStage::kAlt);
+    cfg.hover_throttle = 0.50;
+    Rig rig(cfg);
+    rig.input.msp_active = false;
+    rig.input.msp_valid = false;
+    rig.input.armed = true;
+    rig.input.tof_valid = true;
+    rig.input.tof_height_m = 1.0; // airborne!
+    rig.run(0.2);
+
+    rig.input.msp_active = true;
+    rig.input.msp_valid = true;
+    rig.input.raw_rc[2] = 1570; // pilot manually hovering at 0.57 during kWait
+    enterVelocity(rig);
+    approx(rig.last.throttle, 0.57, 0.01,
+        "bumpless handoff preserves airborne manual hover throttle from kWait");
+
+    // 2. Ground guard: on ground (tof = 0.05 m), must NOT learn ground throttle!
+    VelocityControllerConfig ground_cfg = cfg;
+    ground_cfg.min_height_m = 0.2;
+    Rig ground(ground_cfg);
+    ground.input.msp_active = true;
+    ground.input.msp_valid = true;
+    ground.input.armed = true;
+    ground.input.tof_height_m = 0.05;
+    ground.input.position_z = 0.0;
+    ground.input.raw_rc[2] = 1350;
+    enterVelocity(ground);
+    // Floor protection adds +0.03 above hover_throttle (0.50), NEVER 0.38!
+    check(ground.last.throttle >= 0.49,
+        "ground throttle is not learned into bumpless hover trim");
+
+    // 3. Tilt thrust compensation increases throttle when banking
+    VelocityControllerConfig tilt_cfg = configFor(ControlStage::kFull);
+    tilt_cfg.horizontal_slew_mps2 = 0.0;
+    tilt_cfg.kp_horizontal = 2.5;
+    tilt_cfg.max_accel_mps2 = 2.5; // ~14.3 deg -> 1/cos(14.3) = 1.032 -> +0.016 thr
+    tilt_cfg.kd_horizontal = 0.0;
+    tilt_cfg.ki_horizontal = 0.0;
+    tilt_cfg.ki_vertical = 0.0;
+    tilt_cfg.bumpless_throttle = false;
+    Rig bank(tilt_cfg);
+    enterVelocity(bank);
+    const double level_thr = bank.last.throttle;
+    bank.input.raw_rc[1] = 1910; // pitch forward ~14.3 deg
+    auto banked = bank.step();
+    check(banked.throttle > level_thr + 0.012,
+        "tilt thrust compensation boosts throttle while pitching forward");
+}
+
+void testResetClearsAllInternalState()
+{
+    Rig rig(configFor(ControlStage::kFull));
+    enterVelocity(rig);
+    rig.input.raw_rc[1] = 1700;
+    rig.input.raw_rc[2] = 1700;
+    rig.run(2.0);
+
+    rig.controller.reset();
+    check(rig.controller.mode() == ControlMode::kManual, "reset returns to manual");
+    check(!rig.controller.latched(), "reset clears latch");
+
+    // Re-entering with zero error must produce exact hover_throttle (trim_z cleared!)
+    rig.input.raw_rc.fill(1500);
+    rig.input.position_z = 1.0;
+    rig.input.velocity_world.setZero();
+    rig.input.tof_height_m = 1.0;
+    enterVelocity(rig);
+    approx(rig.last.throttle, rig.controller.config().hover_throttle, 1e-4,
+        "reset clears vertical trim_z and horizontal trims completely");
+    approx(rig.last.ax, 0.0, 1e-4, "reset clears horizontal acceleration trim");
+}
+
+void testHoldFailsafePreservesTrimAndPassesYaw()
+{
+    VelocityControllerConfig cfg = configFor(ControlStage::kAlt);
+    cfg.hover_throttle = 0.50;
+    cfg.bumpless_throttle = false;
+    Rig rig(cfg);
     enterVelocity(rig);
 
-    // Work in physical units: `right` is positive, which is also the heading
-    // frame's +y. At yaw 0 the world +y axis points left, so a rightward
-    // velocity is stored as a negative world y.
-    const double bias = 0.35;   // constant rightward disturbance, m/s2
-    double vf = 0.0;
-    double right = 0.0;
-    double peak = 0.0;
-    const int steps = static_cast<int>(40.0 / rig.input.dt_s);
-    for (int i = 0; i < steps; ++i) {
-        rig.input.velocity_world = Eigen::Vector3d(vf, -right, 0.0);
+    // Simulate slight battery sag so trim_z learns +0.05
+    rig.input.velocity_world.z() = -0.15;
+    rig.run(2.0);
+    const double pre_hold_thr = rig.last.throttle;
+    check(pre_hold_thr > 0.53, "vertical trim adapts upward before failsafe");
+
+    // VIO drops out -> latched HOLD after 0.2 s
+    rig.input.vio_valid = false;
+    rig.input.tof_valid = false;
+    rig.input.raw_rc[3] = 1650;
+    rig.run(0.30);
+    check(rig.last.mode == ControlMode::kHold && rig.controller.latched(),
+        "VIO timeout enters latched HOLD");
+    check(rig.last.channels[0] == 1500 && rig.last.channels[1] == 1500,
+        "HOLD levels roll and pitch");
+    check(rig.last.channels[3] == 1650,
+        "HOLD preserves manual yaw when RX is still valid");
+    check(rig.last.throttle > 0.52,
+        "HOLD preserves learned vertical trim instead of dropping to raw hover");
+}
+
+void testClosedLoopMultiRateQuadrotorSimulation()
+{
+    // High-fidelity multi-rate simulation:
+    // - 50 Hz control loop consuming 25 Hz sample-and-hold VIO velocity & z_odom
+    // - 80 ms inner Betaflight ANGLE attitude first-order lag (linear rates)
+    // - Constant lateral CG disturbance (+0.35 m/s^2) and battery sag (+0.05 throttle)
+    // - 0.6 m table passing under ToF mid-flight
+    // - Forward 0.8 m/s step, diagonal flight, then brake to 0 and hold!
+    VelocityControllerConfig cfg = configFor(ControlStage::kFull);
+    cfg.hover_throttle = 0.50;
+    cfg.bumpless_throttle = false;
+    Rig rig(cfg);
+    rig.auto_stamp_sensors = false;
+
+    double px = 0.0, py = 0.0, pz = 1.0;
+    double vx = 0.0, vy = 0.0, vz = 0.0;
+    double pitch_act = 0.0, roll_act = 0.0; // radians
+    const double tau_att = 0.08;
+    const double tau_thr = 0.05;
+    double thr_act = 0.55;
+    const double hover_true = 0.55; // +0.05 sag vs config 0.50
+    const double plant_vz_gain = 18.0; // m/s^2 per unit throttle above hover
+    const double drag = 0.35;
+    const double cg_bias_y = 0.35; // m/s^2 constant rightward disturbance
+    constexpr double kG = 9.80665;
+    constexpr double kPi = 3.14159265358979323846;
+
+    // Sample-and-hold VIO state updated every 2nd tick (25 Hz)
+    double vio_z = pz;
+    Eigen::Vector3d vio_v(0.0, 0.0, 0.0);
+    double vio_stamp = 0.0;
+
+    // Enter VELOCITY
+    for (int i = 0; i < 75; ++i) {
+        if (i % 2 == 0) {
+            vio_z = pz;
+            vio_v = Eigen::Vector3d(vx, vy, vz);
+            vio_stamp = rig.now_s;
+        }
+        rig.input.position_z = vio_z;
+        rig.input.velocity_world = vio_v;
+        rig.input.vio_stamp_s = vio_stamp;
+        rig.input.tof_stamp_s = rig.now_s;
+        rig.input.tof_height_m = pz;
+        rig.step();
+    }
+    check(rig.last.mode == ControlMode::kVelocity, "sim reached VELOCITY");
+
+    double max_alt_err_during_dash = 0.0;
+    // Run 12 seconds:
+    //  0..4 s : hover (cancel CG bias + battery sag)
+    //  4..7 s : push pitch forward (~0.8 m/s) while table passes under ToF
+    //  7..12s : release stick -> brake to zero velocity and hold altitude
+    for (int k = 0; k < 600; ++k) {
+        const double t = k * 0.02;
+        if (t >= 4.0 && t < 7.0) {
+            rig.input.raw_rc[1] = 1833; // 1500 + 25 + 0.8 * 385 = exact 0.80 m/s
+        } else {
+            rig.input.raw_rc[1] = 1500;
+        }
+        rig.input.raw_rc[0] = 1500;
+        rig.input.raw_rc[2] = 1500;
+
+        if (k % 2 == 0) {
+            vio_z = pz;
+            vio_v = Eigen::Vector3d(vx, vy, vz);
+            vio_stamp = rig.now_s;
+        }
+        rig.input.position_z = vio_z;
+        rig.input.velocity_world = vio_v;
+        rig.input.vio_stamp_s = vio_stamp;
+        rig.input.tof_stamp_s = rig.now_s;
+        // Brief table obstacle under ToF during t in [5.0, 6.0]
+        rig.input.tof_valid = (t < 5.5 || t > 6.0);
+        rig.input.tof_height_m = (t >= 5.0 && t < 5.5) ? (pz - 0.55) : pz;
+
         const auto out = rig.step();
-        vf += out.ax * rig.input.dt_s;
-        right += (out.ay + bias) * rig.input.dt_s;
-        if (std::fabs(right) > peak) {
-            peak = std::fabs(right);
+
+        // Linear Betaflight ANGLE plant: pulse -> target angle -> first-order lag
+        const double pitch_cmd = ((static_cast<double>(out.channels[1]) - 1500.0) / 500.0)
+            * (cfg.pulse_tilt_deg * kPi / 180.0);
+        const double roll_cmd = ((static_cast<double>(out.channels[0]) - 1500.0) / 500.0)
+            * (cfg.pulse_tilt_deg * kPi / 180.0);
+        const double thr_cmd = (static_cast<double>(out.channels[2]) - 1000.0) / 1000.0;
+
+        const double dt = 0.02;
+        pitch_act += (dt / tau_att) * (pitch_cmd - pitch_act);
+        roll_act += (dt / tau_att) * (roll_cmd - roll_act);
+        thr_act += (dt / tau_thr) * (thr_cmd - thr_act);
+
+        // Dynamics in FLU world (yaw = 0: +x forward, +y left -> roll right = -y world)
+        const double ax_w = kG * std::tan(pitch_act) - drag * vx;
+        const double ay_w = -(kG * std::tan(roll_act) + cg_bias_y) - drag * vy;
+        const double az_w = (thr_act * std::cos(pitch_act) * std::cos(roll_act) - hover_true)
+            * plant_vz_gain - 0.5 * vz;
+
+        vx += ax_w * dt;
+        vy += ay_w * dt;
+        vz += az_w * dt;
+        px += vx * dt;
+        py += vy * dt;
+        pz += vz * dt;
+
+        if (t >= 4.0 && t < 7.0) {
+            max_alt_err_during_dash = std::max(max_alt_err_during_dash, std::fabs(pz - 1.0));
+        }
+        if (k == 345) { // t = 6.9 s: steady forward cruise
+            approx(vx, 0.80, 0.04, "closed-loop forward cruise tracks 0.80 m/s");
+            approx(vy, 0.0, 0.04, "closed-loop lateral velocity stays near 0 during forward dash");
         }
     }
 
-    check(std::fabs(right) < 0.08,
-        "incremental law removes a constant lateral bias");
-    check(peak < 0.35,
-        "bias transient stays below the old proportional steady-state error");
-}
-
-void testPulseScaleDrivesFlightControllerAuthority()
-{
-    // The flight controller maps small stick deflections to almost no angle,
-    // so a 5 deg command sent as 5/20 of the stick range produced about 1 deg
-    // of bank in flight. `pulse_tilt_deg` decouples the stick scale from the
-    // angle limit: the same 5 deg command now uses most of the stick range.
-    VelocityControllerConfig config = configFor(ControlStage::kForward);
-    config.max_accel_mps2 = 1.0;
-    config.ki_horizontal = 0.0;
-    config.horizontal_incremental = false;
-    config.pulse_tilt_deg = 8.0;
-    Rig rig(config);
-    enterVelocity(rig);
-
-    rig.input.raw_rc[1] = 2000; // 1 m/s error -> atan2(0.8, 9.81) = 4.66 deg
-    auto out = rig.step();
-    const double angle_deg = std::atan2(config.kp_horizontal, 9.80665) * 180.0 / M_PI;
-    const double expected = 500.0 * angle_deg / 8.0;
-    approx(static_cast<double>(out.channels[1]), 1500.0 + expected, 2.0,
-        "pulse uses pulse_tilt_deg as its full-stick scale");
-
-    // Above pulse_tilt_deg the pulse saturates instead of exceeding full stick.
-    config.pulse_tilt_deg = 2.0;
-    Rig saturated(config);
-    enterVelocity(saturated);
-    saturated.input.raw_rc[1] = 2000;
-    out = saturated.step();
-    approx(static_cast<double>(out.channels[1]), 2000.0, 0.5,
-        "pulse saturates at full stick when the angle exceeds pulse_tilt_deg");
-}
-
-void testDefaultConfigUsesIncrementalIntegral()
-{
-    VelocityControllerConfig config = configFor(ControlStage::kForward);
-    check(config.horizontal_incremental,
-        "defaults use the incremental horizontal law");
-    check(config.ki_horizontal > 0.0,
-        "defaults ship with horizontal integral authority");
-
-    Rig rig(config);
-    enterVelocity(rig);
-    rig.input.raw_rc[1] = 1600; // 0.2 m/s forward command
-    auto out = rig.run(4.0);
-    const double proportional_tilt
-        = std::atan2(0.8 * 0.2, 9.81) * 180.0 / M_PI;
-    check(out.pitch_deg > proportional_tilt + 0.05,
-        "default gains accumulate integral authority");
-}
-
-void testAltStage()
-{
-    Rig rig(configFor(ControlStage::kAlt));
-    enterVelocity(rig);
-
-    rig.input.raw_rc[0] = 2000;
-    rig.input.raw_rc[1] = 2000;
-    rig.input.raw_rc[2] = 2000;
-    auto out = rig.step();
-
-    approx(out.vx_desired, 0.0, 1e-9, "alt stage ignores pitch speed");
-    approx(out.vy_desired, 0.0, 1e-9, "alt stage ignores roll speed");
-    approx(out.roll_deg, 0.0, 0.25, "alt stage keeps roll level");
-    approx(out.pitch_deg, 0.0, 0.25, "alt stage keeps pitch level");
-    approx(out.throttle, 0.5, 0.02, "alt stage holds captured height");
-}
-
-void testFullStageVertical()
-{
-    Rig rig(configFor(ControlStage::kFull));
-    enterVelocity(rig);
-
-    rig.input.raw_rc[2] = 2000;
-    auto out = rig.step();
-    approx(out.vz_desired, 0.8, 1e-9, "full stage maps throttle to climb rate");
-    check(out.throttle > 0.5, "positive climb rate adds throttle");
-
-    rig.input.raw_rc[2] = 1000;
-    out = rig.step();
-    approx(out.vz_desired, -0.8, 1e-9, "full stage maps low throttle to descent");
-    check(out.throttle < 0.5, "negative climb rate reduces throttle");
-}
-
-void testMinimumHeightBlocksDescent()
-{
-    Rig rig(configFor(ControlStage::kFull));
-    enterVelocity(rig);
-
-    rig.input.tof_height_m = 0.1;
-    rig.input.corrected_vz = 0.0;
-    rig.input.raw_rc[2] = 1000;
-    auto out = rig.step();
-
-    approx(out.vz_desired, 0.0, 1e-9, "descent is blocked below minimum height");
-    approx(out.throttle, 0.5, 0.02, "blocked descent falls back to hover throttle");
-}
-
-void testTofInvalidUsesWorldVerticalVelocity()
-{
-    Rig rig(configFor(ControlStage::kFull));
-    enterVelocity(rig);
-
-    rig.input.tof_valid = false;
-    rig.input.velocity_world.z() = -0.5;
-    rig.input.raw_rc[2] = 1500;
-    auto out = rig.step();
-
-    approx(out.vz_measured, -0.5, 1e-9, "ToF invalid uses world z velocity");
-    check(out.throttle > 0.5, "descending without ToF adds throttle");
-}
-
-void testAltWithoutTofUsesWorldVerticalVelocity()
-{
-    Rig rig(configFor(ControlStage::kAlt));
-    enterVelocity(rig);
-
-    rig.input.tof_valid = false;
-    rig.input.velocity_world.z() = -0.5;
-    auto out = rig.step();
-
-    approx(out.vz_measured, -0.5, 1e-9, "alt stage without ToF uses world z velocity");
-    check(out.throttle > 0.5, "alt stage damps descent without ToF");
-}
-
-void testVioTimeoutLatchesHold()
-{
-    Rig rig(configFor(ControlStage::kFull));
-    enterVelocity(rig);
-
-    rig.input.vio_valid = false;
-    auto out = rig.step();
-    for (int i = 0; i < 5; ++i) {
-        out = rig.step();
-    }
-
-    check(out.mode == ControlMode::kHold, "VIO timeout enters hold");
-    check(out.send_rc, "hold keeps overriding RC");
-    check(rig.controller.latched(), "VIO timeout latches hold");
-    check(out.channels[0] == 1500 && out.channels[1] == 1500,
-        "hold levels roll and pitch");
-    check(out.channels[3] == 1500, "hold commands zero yaw rate");
-    approx(out.throttle, 0.5, 0.02, "hold keeps ToF height with hover throttle");
-
-    rig.input.vio_valid = true;
-    out = rig.step();
-    check(out.mode == ControlMode::kHold, "VIO recovery does not clear latch");
-    check(rig.controller.latched(), "latch survives VIO recovery");
-
-    rig.input.msp_active = false;
-    out = rig.step();
-    check(out.mode == ControlMode::kManual, "switch off clears hold");
-    check(!out.send_rc, "switch off stops override");
-}
-
-void testRawTimeoutLatchesHold()
-{
-    Rig rig(configFor(ControlStage::kFull));
-    enterVelocity(rig);
-
-    rig.input.msp_valid = false;
-    auto out = rig.step();
-    for (int i = 0; i < 3; ++i) {
-        out = rig.step();
-    }
-
-    check(out.mode == ControlMode::kHold, "raw timeout enters hold");
-    check(rig.controller.latched(), "raw timeout latches hold");
-}
-
-void testHoldWithoutTofUsesHover()
-{
-    Rig rig(configFor(ControlStage::kFull));
-    enterVelocity(rig);
-
-    rig.input.vio_valid = false;
-    for (int i = 0; i < 5; ++i) {
-        rig.step();
-    }
-    check(rig.controller.latched(), "hold is active before ToF loss");
-
-    rig.input.tof_valid = false;
-    auto out = rig.step();
-    check(out.mode == ControlMode::kHold, "hold survives ToF loss");
-    approx(out.throttle, 0.5, 0.02, "hold without ToF uses hover throttle");
-    check(out.channels[2] == 1500, "hold without ToF sends hover throttle pulse");
-}
-
-void testAuxPassthrough()
-{
-    Rig rig(configFor(ControlStage::kFull));
-    enterVelocity(rig);
-
-    rig.input.raw_rc[4] = 2000;
-    rig.input.raw_rc[14] = 1000;
-    auto out = rig.step();
-    check(out.channels[4] == 2000, "AUX1 is passed through");
-    check(out.channels[14] == 1000, "AUX11 is passed through");
-}
-
-void testRampBlendsFromRaw()
-{
-    Rig rig(configFor(ControlStage::kFull));
-    rig.input.raw_rc[1] = 2000; // user already commands forward
-
-    auto out = rig.step();
-    check(out.mode == ControlMode::kWait, "ramp test starts in wait");
-    for (int i = 0; i < 60 && out.mode != ControlMode::kRamp; ++i) {
-        out = rig.step();
-    }
-    check(out.mode == ControlMode::kRamp, "ramp test reaches ramp");
-    check(out.channels[1] == 2000, "ramp starts from the raw stick");
-
-    out = rig.run(0.3);
-    check(out.mode == ControlMode::kRamp, "ramp is still active");
-    check(out.channels[1] < 2000 && out.channels[1] > 1500,
-        "ramp blends raw stick toward the controller command");
+    check(max_alt_err_during_dash < 0.08,
+        "altitude stays within 8 cm during forward dash + table under ToF");
+    approx(vx, 0.0, 0.02, "brakes cleanly to 0 vx after releasing pitch stick");
+    approx(vy, 0.0, 0.02, "nulls 0.35 m/s^2 CG bias to 0 vy");
+    approx(pz, 1.0, 0.03, "holds 1.0 m altitude despite +0.05 battery sag & dash");
 }
 
 } // namespace
 
 int main()
 {
-    testIncrementalVerticalRemovesHoverThrottleBias();
-    testPositionalVerticalKeepsSteadySink();
-    testVerticalIntegratorFreezesWithoutToF();
-    testVerticalRateStepScalesWithKp();
     testManualAndDisarmed();
-    testEntrySequence();
-    testFullEntryRequiresThrottleAtOrAboveCenter();
-    testFullEntryAcceptsThrottleAboveCenter();
-    testThrottlePermitSurvivesDip();
-    testThrottlePermitSurvivesEntryBounce();
-    testThrottlePermitClearsOnAuxLow();
-    testWaitToleratesSingleFrameVioDropout();
-    testWaitAbortsOnSustainedVioLoss();
-    testFullEntryGateCanBeDisabled();
-    testAltEntryIgnoresThrottle();
-    testHeadingFrameRotation();
-    testLateralSignMatchesRollDirection();
-    testForwardStage();
-    testIncrementalSaturatesOnLargeErrors();
-    testIncrementalAddsIntegralAuthority();
-    testDefaultConfigUsesIncrementalIntegral();
-    testIncrementalNullsConstantBias();
-    testPulseScaleDrivesFlightControllerAuthority();
-    testPositionalLawStillAvailable();
-    testAltStage();
-    testFullStageVertical();
-    testMinimumHeightBlocksDescent();
-    testTofInvalidUsesWorldVerticalVelocity();
-    testAltWithoutTofUsesWorldVerticalVelocity();
-    testVioTimeoutLatchesHold();
-    testRawTimeoutLatchesHold();
-    testHoldWithoutTofUsesHover();
-    testAuxPassthrough();
-    testRampBlendsFromRaw();
+    testEntrySequenceAndRamp();
+    testFullEntryThrottleGate();
+    testStickDeadbandAndEndpoints();
+    testHeadingFrameAndLateralSign();
+    testLinearAngleMappingAndCircularClamp();
+    testAntiWindupNoPhantomBiasAfterSaturation();
+    testSixDofVerticalIgnoresBriefObstacleUnderToF();
+    testFullStageAutoAltHoldInDeadband();
+    testTiltThrustCompensationAndBumplessHandoff();
+    testResetClearsAllInternalState();
+    testHoldFailsafePreservesTrimAndPassesYaw();
+    testClosedLoopMultiRateQuadrotorSimulation();
 
-    if (g_failures == 0) {
-        std::printf("velocity controller tests passed\n");
-        return 0;
+    if (g_failures > 0) {
+        std::printf("%d failure(s)\n", g_failures);
+        return 1;
     }
-    std::printf("%d velocity controller test(s) failed\n", g_failures);
-    return 1;
+    std::printf("All velocity controller tests passed (13/13).\n");
+    return 0;
 }

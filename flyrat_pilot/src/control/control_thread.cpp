@@ -19,6 +19,8 @@ void run_control_thread(const ControlThreadContext& ctx)
 {
     try {
     flyrat::setThreadName("pilot-control");
+    flyrat::pinThreadToCores({ 0 });
+    flyrat::setThreadRealtimePriority(25);
     const auto period = std::chrono::microseconds(
         static_cast<std::int64_t>(
             1.0e6 / static_cast<double>(ctx.options->control_rate_hz)));
@@ -69,8 +71,10 @@ void run_control_thread(const ControlThreadContext& ctx)
                 attitude = snap.body_to_world;
                 have_attitude = true;
             } else if (snap.fc_attitude_valid && attitude_fresh) {
+                // Betaflight MSP_ATTITUDE yaw is CW-positive (NED); negate to
+                // match ROS FLU (+z CCW) for downward ToF ray tilt projection.
                 attitude
-                    = Eigen::AngleAxisd(snap.fc_yaw_rad,
+                    = Eigen::AngleAxisd(-snap.fc_yaw_rad,
                           Eigen::Vector3d::UnitZ())
                     * Eigen::AngleAxisd(snap.fc_pitch_rad,
                           Eigen::Vector3d::UnitY())
@@ -140,9 +144,12 @@ void run_control_thread(const ControlThreadContext& ctx)
         input.msp_valid = snap.msp_valid && raw_fresh;
         input.armed = snap.armed && status_fresh;
         input.vio_valid = snap.vio_valid && vio_fresh;
+        input.vio_stamp_s = snap.vio_stamp_s;
         input.yaw_rad = snap.yaw_rad;
+        input.position_z = snap.position_z;
         input.velocity_world = snap.velocity_world;
         input.tof_valid = tof_valid;
+        input.tof_stamp_s = tof_stamp_s;
         input.tof_height_m = tof_height;
         input.corrected_vz = snap.corrected_vz;
         input.vertical_valid = snap.vertical_valid;
@@ -176,7 +183,10 @@ void run_control_thread(const ControlThreadContext& ctx)
                         << (tof_valid ? 1 : 0) << ',' << tof_height
                         << ',' << output.hold_height << ','
                         << output.channels[0] << ','
-                        << output.channels[1] << '\n';
+                        << output.channels[1] << ','
+                        << output.channels[2] << ','
+                        << output.position_z << ','
+                        << output.hold_z << '\n';
             if (++log_counter % 10 == 0) {
                 (*ctx.control_log).flush();
             }

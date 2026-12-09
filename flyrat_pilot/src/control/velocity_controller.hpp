@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: MIT
 //
-// Companion velocity-hold controller.
+// Companion velocity-hold controller for BETAFPV CUBE G4 + 6-DoF OpenVINS.
 //
-// The sticks select a horizontal velocity in a heading frame: the world frame
-// rotated about z so that +x is the horizontal projection of the body +x axis.
-// The controller turns the velocity error into a desired acceleration, then a
-// desired tilt, and finally an ANGLE-mode roll/pitch stick. The vertical stick
-// selects a world-z climb rate and the controller outputs throttle. It does not
-// use body-frame velocity: body x/y are not horizontal while the vehicle is
-// tilted.
+// Design:
+// - The flight controller runs ANGLE mode with a linear rateprofile
+//   (rc_rate == srate, expo == 0), so roll/pitch RC pulse maps 1:1 linearly
+//   to target tilt angle up to `pulse_tilt_deg` (default 20 deg == angle_limit).
+// - Horizontal velocity is closed in the heading frame (+x forward, +y right,
+//   matching Betaflight pitch/roll signs) using a positional PI + filtered
+//   D-on-measurement law with circular acceleration clamping and anti-windup.
+// - Vertical state uses 6-DoF OpenVINS (z_odom, vz_world) as primary source so
+//   brief obstacles under the ToF or aggressive banks never yank vertical
+//   control. Downward ToF enforces minimum-height floor protection and serves
+//   as the backup altitude reference during latched HOLD failsafe.
+// - In kFull stage, returning the throttle stick to the center deadband brakes
+//   vertical speed to rest and automatically locks altitude hold on z_odom;
+//   moving the stick outside the deadband seamlessly resumes climb-rate control.
 #pragma once
 
 #include <array>
@@ -29,81 +36,77 @@ enum class ControlMode : int {
 const char* controlModeName(ControlMode mode);
 
 enum class ControlStage : int {
-    // Level the vehicle and hold the ToF height. Roll/pitch/throttle sticks
+    // Level the vehicle and hold z_odom altitude. Roll/pitch/throttle sticks
     // are ignored; yaw remains available.
     kAlt = 0,
-    // Forward velocity from the pitch stick, level roll, hold ToF height.
+    // Forward velocity from the pitch stick, zero lateral velocity, hold z_odom.
     kForward = 1,
-    // Full heading-frame horizontal velocity and world-z climb rate.
+    // Full heading-frame horizontal velocity + vertical climb rate with
+    // automatic altitude lock inside the throttle center deadband.
     kFull = 2,
 };
 
 struct VelocityControllerConfig {
     ControlStage stage = ControlStage::kAlt;
 
+    // Velocity & acceleration envelopes.
     double max_speed_mps = 1.0;
     double max_climb_mps = 0.8;
     double max_tilt_deg = 20.0;
-    double max_accel_mps2 = 2.0;
-    // Angle that maps to full RC stick. Decoupled from max_tilt_deg because
-    // the flight controller's stick->angle mapping is strongly compressed at
-    // small deflections: with max_tilt_deg = 20 a 5 deg command came out as a
-    // 29 % stick, which the FC turned into about 1 deg of bank. Sending the
-    // same 5 deg at a full stick gives about 8 deg of bank, so the pulse scale
-    // is deliberately smaller than the angle limit.
-    double pulse_tilt_deg = 8.0;
+    double max_accel_mps2 = 2.5;
+    // Angle corresponding to full RC stick deflection (1000 / 2000 us).
+    // With linear Betaflight rates (rc_rate == srate, expo == 0) this equals
+    // the FC `angle_limit` (default 20 deg).
+    double pulse_tilt_deg = 20.0;
     double min_height_m = 0.2;
     double hover_throttle = 0.5;
 
-    double kp_horizontal = 0.8;
-    // Horizontal law. `horizontal_incremental` selects the velocity-form
-    // (incremental) PID: the commanded acceleration is accumulated cycle by
-    // cycle as `a += kp * de + ki * e * dt` and clamped to max_accel_mps2.
-    // That removes the separate integral state and its windup/gate rules, and
-    // it can null a constant lateral bias instead of settling at bias / kp.
-    // Set it false for the older positional P(+I) law.
-    bool horizontal_incremental = true;
-    // ki_horizontal is an integral gain per second (m/s^2 per m/s per second).
-    // 0.3 removes a ~0.35 m/s^2 lateral bias in about 1 s once engaged.
-    double ki_horizontal = 0.3;
-    // 0.15 instead of 0.25: the tethered flight of 2026-11-26 showed a
-    // 1.5-2 Hz vertical mode (present in manual flight too, so it is the
-    // airframe/tether, not the loop) that the rate term chased into +/-10 %
-    // throttle. Scaling the rate gain down keeps the same low-frequency hold
-    // (the integral still dominates below 0.1 Hz) while cutting the throttle
-    // reaction at that frequency by 40 %.
-    double kp_vertical = 0.15;
-    // Vertical law. `vertical_incremental` accumulates a throttle offset with
-    // the same velocity-form rule as the horizontal axes:
-    //   t_cmd += kp*(e - e_prev) + ki*e*dt
-    // which removes the steady-state sink (battery sag, slightly low hover
-    // throttle) without a separate integrator state. Set it false for the
-    // older positional law, where ki_vertical integrates into iz_.
-    bool vertical_incremental = true;
-    double ki_vertical = 0.12;
-    double kp_height = 0.8;
+    // RC stick conditioning (SBUS receiver typical range ~1090..1910 us).
+    double stick_deadband_us = 25.0;
+    double stick_half_range_us = 410.0;
+    // Gentle setpoint slew limits to avoid exciting inner attitude overshoot.
+    double horizontal_slew_mps2 = 4.0;
+    double vertical_slew_mps2 = 3.0;
+
+    // Horizontal positional PI + filtered D-on-measurement gains.
+    double kp_horizontal = 1.8;
+    double ki_horizontal = 0.8;
+    double kd_horizontal = 0.12;
+    double horizontal_d_lpf_s = 0.06;
+    // Steady-state acceleration trim cap (m/s^2, ~4.7 deg) and per-step error
+    // clamp (prevents rapid windup during large stick steps without freezing
+    // steady-state bias rejection).
+    double horizontal_trim_limit_mps2 = 0.8;
+    double horizontal_int_error_clamp_mps = 0.30;
+
+    // Vertical altitude P -> velocity PI + filtered D-on-measurement gains.
+    double kp_height = 1.0;
+    double kp_vertical = 0.20;
+    double ki_vertical = 0.10;
+    double kd_vertical = 0.02;
+    double vertical_d_lpf_s = 0.06;
+    double vertical_trim_limit = 0.20;
+    double vertical_int_error_clamp_mps = 0.25;
     double height_vz_lpf_s = 0.12;
 
-    double horizontal_integral_limit = 0.5;
-    double vertical_integral_limit = 0.2;
-    // Conditional integration: the horizontal integral only accumulates while
-    // the velocity error is below this threshold. A full-stick step asks for
-    // 1 m/s, and integrating that error would drive the integral to its limit
-    // within a couple of seconds, leaving a `ki * limit` tilt that persists
-    // after the stick returns to center.
-    double horizontal_integral_error_mps = 0.25;
+    // Auto-altitude-hold lock thresholds in kFull throttle deadband.
+    bool full_auto_alt_hold = true;
+    double alt_lock_vz_mps = 0.12;
+    double alt_lock_timeout_s = 0.40;
+
+    // Tilt thrust compensation (1 / (cos(roll)*cos(pitch))) and bumpless entry.
+    bool tilt_thrust_comp = true;
+    bool bumpless_throttle = true;
+    double bumpless_trim_cap = 0.12;
+
     double throttle_min = 0.1;
     double throttle_max = 0.9;
 
     double ramp_s = 0.8;
     double entry_s = 0.5;
-    // Full-stage entry gate. The throttle stick is a climb-rate command in this
-    // stage, so entering with the stick below center would command a descent the
-    // instant hold engages. The aircraft may be overridden once the stick has
-    // been at or above center at any point since AUX4 went high (allowing this
-    // many microseconds of slack below 1500). The permission latches for as long
-    // as the takeover stays on: a later dip below center or a lost VIO frame does
-    // not take it back. 0 disables the gate.
+    // Full-stage entry gate: require throttle stick at/above center (within
+    // deadband slack below 1500 us) once after AUX4 goes high so takeover does
+    // not immediately command a rapid descent. 0 disables the gate.
     double entry_throttle_deadband_us = 100.0;
     double vio_timeout_s = 0.2;
     double raw_timeout_s = 0.1;
@@ -123,10 +126,13 @@ struct VelocityControllerInput {
     bool armed = false;
 
     bool vio_valid = false;
+    double vio_stamp_s = 0.0;
     double yaw_rad = 0.0;
+    double position_z = 0.0;
     Eigen::Vector3d velocity_world = Eigen::Vector3d::Zero();
 
     bool tof_valid = false;
+    double tof_stamp_s = 0.0;
     double tof_height_m = 0.0;
     double corrected_vz = 0.0;
     bool vertical_valid = false;
@@ -142,6 +148,8 @@ struct VelocityControllerOutput {
 
     // Diagnostics for the control CSV.
     double yaw_rad = 0.0;
+    double position_z = 0.0;
+    double hold_z = 0.0;
     double vx_world = 0.0;
     double vy_world = 0.0;
     double vx_heading = 0.0;
@@ -178,6 +186,8 @@ private:
         double pitch_pulse = 1500.0;
         double throttle_pulse = 1500.0;
         double yaw_pulse = 1500.0;
+        double position_z = 0.0;
+        double hold_z = 0.0;
         double vx_world = 0.0;
         double vy_world = 0.0;
         double vx_heading = 0.0;
@@ -195,17 +205,18 @@ private:
         bool hold_height = false;
     };
 
+    double conditionStick(std::uint16_t pulse) const;
+    double verticalThrottle(double ez, double dvz_filt, double cos_tilt,
+        bool integrate, double dt);
     Command normalCommand(const VelocityControllerInput& input, bool integrate);
-    // Shared vertical law: returns the throttle command for a climb-rate error.
-    // `frozen` keeps the accumulated offset without integrating (no absolute
-    // vertical reference available).
-    double verticalThrottle(double ez, bool integrate, bool frozen, double dt);
     Command holdCommand(const VelocityControllerInput& input, bool integrate);
     void enterHold(const VelocityControllerInput& input);
     void enterManual();
     void updateTofVelocity(const VelocityControllerInput& input);
-    void resetHorizontalIntegrators();
-    void resetVerticalIntegrator();
+    void updateMeasurementDerivatives(const VelocityControllerInput& input,
+        double vx_h, double vy_h, double vz_w);
+    void resetHorizontalState();
+    void resetVerticalState(bool keep_trim = false);
     std::array<std::uint16_t, 16> passthroughAux(
         const std::array<std::uint16_t, 16>& raw) const;
 
@@ -213,37 +224,51 @@ private:
     ControlMode mode_ = ControlMode::kManual;
     bool latched_ = false;
     bool have_entry_ = false;
-    // Latched once the throttle stick has been at/above center since AUX4 went
-    // high; cleared only when the takeover ends (AUX4 low or disarmed).
     bool throttle_permit_ = false;
     double entry_start_s_ = 0.0;
     double ramp_start_s_ = 0.0;
     double last_raw_valid_s_ = -1.0;
     double last_vio_valid_s_ = -1.0;
 
-    double ix_ = 0.0;
-    double iy_ = 0.0;
-    double iz_ = 0.0;
+    // Horizontal trim integrators (m/s^2) and slewed setpoints.
+    double trim_x_ = 0.0;
+    double trim_y_ = 0.0;
+    double vx_des_slew_ = 0.0;
+    double vy_des_slew_ = 0.0;
+    bool have_h_slew_ = false;
 
-    // Incremental (velocity-form) horizontal PID state: the last commanded
-    // acceleration and the last velocity error of each axis.
-    double a_cmd_x_ = 0.0;
-    double a_cmd_y_ = 0.0;
-    double e_prev_x_ = 0.0;
-    double e_prev_y_ = 0.0;
+    // Vertical trim integrator (throttle offset around hover_throttle) & slew.
+    double trim_z_ = 0.0;
+    double vz_des_slew_ = 0.0;
+    bool have_v_slew_ = false;
 
-    // Incremental vertical state: throttle offset around hover_throttle and the
-    // last climb-rate error.
-    double t_cmd_z_ = 0.0;
-    double e_prev_z_ = 0.0;
+    // Filtered measurement derivatives (updated only on fresh VIO frames).
+    bool have_prev_v_ = false;
+    double last_deriv_vio_stamp_s_ = -1.0;
+    double prev_vx_h_ = 0.0;
+    double prev_vy_h_ = 0.0;
+    double prev_vz_w_ = 0.0;
+    double dvx_filt_ = 0.0;
+    double dvy_filt_ = 0.0;
+    double dvz_filt_ = 0.0;
 
-    bool have_hold_height_ = false;
-    double hold_height_m_ = 0.0;
+    // Primary z_odom altitude hold state.
+    bool have_hold_z_ = false;
+    double hold_z_m_ = 0.0;
+    double vz_settle_s_ = 0.0;
 
+    // Backup ToF altitude hold state (used only in latched kHold failsafe).
+    bool have_hold_tof_ = false;
+    double hold_tof_m_ = 0.0;
     bool have_last_tof_ = false;
     double last_tof_height_m_ = 0.0;
+    double last_tof_stamp_s_ = -1.0;
     double tof_vz_ = 0.0;
     bool previous_tof_valid_ = false;
+
+    // Bumpless hover throttle tracker during steady manual flight.
+    bool learned_hover_valid_ = false;
+    double learned_hover_throttle_ = 0.5;
 
     bool have_last_raw_rc_ = false;
     std::array<std::uint16_t, 16> last_raw_rc_ { 1500, 1500, 1500, 1500,

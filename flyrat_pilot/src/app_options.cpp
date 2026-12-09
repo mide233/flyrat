@@ -37,12 +37,16 @@ void printUsage(const char* program)
         << "  --max-climb MPS        vertical speed limit (default 0.8)\n"
         << "  --max-tilt DEG         tilt limit (default 20)\n"
         << "  --max-accel MPS2       horizontal acceleration clamp (default 2.0)\n"
-        << "  --pulse-tilt DEG       angle that maps to full stick (default 8)\n"
-        << "  --ki-horizontal F      horizontal integral gain, 1/s (default 0.3)\n"
-        << "  --horizontal-pid MODE  incremental or positional (default incremental)\n"
-        << "  --kp-vertical F        vertical rate gain, throttle per m/s (default 0.15)\n"
-        << "  --ki-vertical F        vertical integral gain, 1/s (default 0.12)\n"
-        << "  --vertical-pid MODE    incremental or positional (default incremental)\n"
+        << "  --pulse-tilt DEG       angle that maps to full stick (default 20, linear FC rates)\n"
+        << "  --kp-horizontal F      horizontal velocity P gain, 1/s (default 1.8)\n"
+        << "  --ki-horizontal F      horizontal velocity I gain, 1/s^2 (default 0.8)\n"
+        << "  --kd-horizontal F      horizontal D-on-measurement gain (default 0.12)\n"
+        << "  --kp-vertical F        vertical rate P gain, throttle per m/s (default 0.20)\n"
+        << "  --ki-vertical F        vertical rate I gain (default 0.10)\n"
+        << "  --kd-vertical F        vertical D-on-measurement gain (default 0.02)\n"
+        << "  --stick-deadband US    center stick deadband in us (default 25)\n"
+        << "  --stick-range US       receiver half-range in us (default 410)\n"
+        << "  --no-full-alt-hold     disable auto altitude lock in full throttle deadband\n"
         << "  --min-height M         minimum ToF height (default 0.2)\n"
         << "  --pitch-sign S         pitch output sign, +1 or -1 (default +1)\n"
         << "  --roll-sign S          roll output sign, +1 or -1 (default +1)\n"
@@ -146,30 +150,27 @@ Options parseOptions(int argc, char** argv)
             options.control_max_accel = std::stod(value("--max-accel"));
         } else if (arg == "--pulse-tilt") {
             options.control_pulse_tilt = std::stod(value("--pulse-tilt"));
+        } else if (arg == "--kp-horizontal") {
+            options.control_kp_horizontal = std::stod(value("--kp-horizontal"));
         } else if (arg == "--ki-horizontal") {
             options.control_ki_horizontal = std::stod(value("--ki-horizontal"));
-        } else if (arg == "--horizontal-pid") {
-            const std::string mode = value("--horizontal-pid");
-            if (mode == "incremental") {
-                options.control_incremental_pid = true;
-            } else if (mode == "positional") {
-                options.control_incremental_pid = false;
-            } else {
-                throw std::runtime_error("--horizontal-pid must be incremental or positional");
-            }
+        } else if (arg == "--kd-horizontal") {
+            options.control_kd_horizontal = std::stod(value("--kd-horizontal"));
         } else if (arg == "--kp-vertical") {
             options.control_kp_vertical = std::stod(value("--kp-vertical"));
         } else if (arg == "--ki-vertical") {
             options.control_ki_vertical = std::stod(value("--ki-vertical"));
-        } else if (arg == "--vertical-pid") {
-            const std::string mode = value("--vertical-pid");
-            if (mode == "incremental") {
-                options.control_vertical_incremental = true;
-            } else if (mode == "positional") {
-                options.control_vertical_incremental = false;
-            } else {
-                throw std::runtime_error("--vertical-pid must be incremental or positional");
-            }
+        } else if (arg == "--kd-vertical") {
+            options.control_kd_vertical = std::stod(value("--kd-vertical"));
+        } else if (arg == "--stick-deadband") {
+            options.control_stick_deadband_us = std::stod(value("--stick-deadband"));
+        } else if (arg == "--stick-range") {
+            options.control_stick_half_range_us = std::stod(value("--stick-range"));
+        } else if (arg == "--no-full-alt-hold") {
+            options.control_full_auto_alt_hold = false;
+        } else if (arg == "--horizontal-pid" || arg == "--vertical-pid") {
+            // Deprecated legacy flags kept as no-op for script compatibility.
+            (void)value(arg.c_str());
         } else if (arg == "--min-height") {
             options.control_min_height = std::stod(value("--min-height"));
         } else if (arg == "--pitch-sign") {
@@ -319,9 +320,13 @@ Options parseOptions(int argc, char** argv)
     if (options.control_max_accel <= 0.0 || options.control_pulse_tilt <= 0.0) {
         throw std::runtime_error("--max-accel and --pulse-tilt must be positive");
     }
-    if (options.control_kp_vertical < 0.0 || options.control_ki_vertical < 0.0
-        || options.control_ki_horizontal < 0.0 || options.control_min_height < 0.0) {
-        throw std::runtime_error("control gains and min height must be non-negative");
+    if (options.control_kp_horizontal < 0.0 || options.control_ki_horizontal < 0.0
+        || options.control_kd_horizontal < 0.0 || options.control_kp_vertical < 0.0
+        || options.control_ki_vertical < 0.0 || options.control_kd_vertical < 0.0
+        || options.control_min_height < 0.0
+        || options.control_stick_deadband_us < 0.0
+        || options.control_stick_half_range_us <= options.control_stick_deadband_us) {
+        throw std::runtime_error("control gains, deadband and min height are invalid");
     }
     if ((options.control_pitch_sign != 1.0 && options.control_pitch_sign != -1.0)
         || (options.control_roll_sign != 1.0 && options.control_roll_sign != -1.0)) {

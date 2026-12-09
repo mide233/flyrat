@@ -34,6 +34,7 @@ struct ControlState {
     bool fc_attitude_valid = false;
     bool have_body_attitude = false;
     double yaw_rad = 0.0;
+    double position_z = 0.0;
     double corrected_vz = 0.0;
     bool vertical_valid = false;
     double fc_roll_rad = 0.0;

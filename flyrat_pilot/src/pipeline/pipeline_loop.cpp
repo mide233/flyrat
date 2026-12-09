@@ -301,6 +301,7 @@ PipelineResult run_pipeline(PipelineContext& context)
                 state.vio_valid = result.velocity.valid
                     && result.state == flyrat::odometry::State::kTracking;
                 state.yaw_rad = std::atan2(R_odom_body(1, 0), R_odom_body(0, 0));
+                state.position_z = fused_z;
                 state.velocity_world = world_velocity;
                 state.body_to_world = orientation;
                 state.have_body_attitude = true;
