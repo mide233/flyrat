@@ -139,7 +139,9 @@ protected:
   // Minimum pixel distance to be "far away enough" to be a different extracted feature
   int min_px_dist;
 
-  // How many pyramid levels to track
+  // How many pyramid levels to track (5 gives ~240 px capture radius for
+  // narrow-FOV downward cameras during fast low-altitude motion; levels 4-5
+  // are 40x25 and 20x12 and cost <0.1 ms on RK3566).
   int pyr_levels = 5;
   cv::Size win_size = cv::Size(15, 15);
 

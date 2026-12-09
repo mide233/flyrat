@@ -129,17 +129,17 @@ struct Tuning {
     double imu_delay_s = 0.0;
 
     // Noise multipliers on top of the calibration YAML values.
-    double acc_noise_scale = 1.0;
+    double acc_noise_scale = 1.5;
     double gyro_noise_scale = 1.0;
     double acc_walk_scale = 1.0;
     double gyro_walk_scale = 1.0;
 
-    // Frontend & MSCKF budgets (tuned for Cortex-A55 @ 816 MHz).
+    // Frontend & MSCKF budgets (tuned for Cortex-A55 @ 1.8 GHz performance).
     int num_pts = 180;
     int max_clones = 11;
-    int max_slam_features = 30;
-    int max_msckf_in_update = 40;
-    int fast_threshold = 20;
+    int max_slam_features = 15;
+    int max_msckf_in_update = 15;
+    int fast_threshold = 8;
     int grid_x = 5;
     int grid_y = 4;
     int min_px_dist = 12;
@@ -150,22 +150,32 @@ struct Tuning {
     bool calib_cam_extrinsics = false;
     bool calib_cam_intrinsics = false;
     bool use_zupt = true;
-    double zupt_max_velocity = 0.25;
+    double zupt_max_velocity = 0.50;
     double zupt_noise_multiplier = 1.0;
     double zupt_max_disparity = 0.8;
 
-    // Initialization.
+    // Initialization (pure-IMU static init: works on the ground even when the
+    // downward camera is 2 cm from the surface with zero visual features).
     double init_window_time = 0.75;
-    double init_imu_thresh = 0.5;
-    double init_max_disparity = 10.0;
-    bool init_dyn_use = true;
+    double init_imu_thresh = 1.0;
+    double init_max_disparity = -1.0;
+    bool init_dyn_use = false;
 
-    // Downward ToF height EKF update.
+    // Downward ToF height EKF update (gentle aiding sensor only: 6-DoF OpenVINS
+    // remains primary Z/Vz so brief objects underneath and 360-deg rolls never
+    // corrupt vertical state).
     bool enable_tof_fusion = true;
-    double tof_sigma_m = 0.03;
-    // Chi-squared gate (1 DoF: 6.635 = 99%, 3.841 = 95%). Rejects step jumps
-    // over tables/chairs without corrupting the filter.
-    double tof_chi2_threshold = 6.635;
+    double tof_sigma_m = 0.10;
+    // Chi-squared gate (1 DoF: 3.841 = 95%, 6.635 = 99%). Rejects step jumps
+    // over tables/chairs/hands without corrupting the filter.
+    double tof_chi2_threshold = 3.841;
+    // Maximum allowed |delta(h_tof) - delta(z_vio)| between consecutive ToF ticks.
+    double tof_max_step_diff_m = 0.08;
+    // Skip ToF aiding when body angular rate exceeds this threshold (rolls/flips).
+    double tof_max_gyro_rad_s = 1.5;
+    // Consecutive consistent (~10 Hz) samples over a new flat surface required
+    // before silently re-anchoring tof_ground_ref_z with zero step jump.
+    int tof_reanchor_confirm_count = 15;
 
     // Keyframe recommendation thresholds for downstream loop closure & mapping.
     double kf_min_translation_m = 0.15;

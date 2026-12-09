@@ -110,6 +110,11 @@ public:
   /// Accessor to get the current propagator
   std::shared_ptr<Propagator> get_propagator() { return propagator; }
 
+  /// Accessor to the active KLT feature database
+  std::shared_ptr<ov_core::FeatureDatabase> get_feature_database() const {
+    return trackFEATS ? trackFEATS->get_feature_database() : nullptr;
+  }
+
   /// Get a nice visualization image of what tracks we have
   cv::Mat get_historical_viz_image();
 

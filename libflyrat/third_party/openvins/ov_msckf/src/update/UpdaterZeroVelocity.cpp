@@ -228,7 +228,7 @@ bool UpdaterZeroVelocity::try_update(std::shared_ptr<State> state, double timest
     FeatureHelper::compute_disparity(_db, time0_cam, time1_cam, disp_avg, disp_var, num_features);
 
     // Check if this disparity is enough to be classified as moving
-    disparity_passed = (disp_avg < _zupt_max_disparity && num_features > 20);
+    disparity_passed = (disp_avg < _zupt_max_disparity && num_features > 10);
     if (disparity_passed) {
       PRINT_INFO(CYAN "[ZUPT]: passed disparity (%.3f < %.3f, %d features)\n" RESET, disp_avg, _zupt_max_disparity, (int)num_features);
     } else {
@@ -236,9 +236,12 @@ bool UpdaterZeroVelocity::try_update(std::shared_ptr<State> state, double timest
     }
   }
 
-  // Check if we are currently zero velocity
-  // We need to pass the chi2 and not be above our velocity threshold
-  if (!disparity_passed && (chi2 > _options.chi2_multipler * chi2_check || state->_imu->vel().norm() > _zupt_max_velocity)) {
+  // Check if we are currently zero velocity.
+  // Do not let a single turnaround frame with low visual disparity bypass
+  // a large IMU motion chi2 (which would fire mid-air ZUPT and yank position).
+  const bool imu_strongly_moving = (chi2 > 3.0 * _options.chi2_multipler * chi2_check);
+  if ((!disparity_passed || imu_strongly_moving) &&
+      (chi2 > _options.chi2_multipler * chi2_check || state->_imu->vel().norm() > _zupt_max_velocity)) {
     last_zupt_state_timestamp = 0.0;
     last_zupt_count = 0;
     PRINT_DEBUG(YELLOW "[ZUPT]: rejected |v_IinG| = %.3f (chi2 %.3f > %.3f)\n" RESET, state->_imu->vel().norm(), chi2,

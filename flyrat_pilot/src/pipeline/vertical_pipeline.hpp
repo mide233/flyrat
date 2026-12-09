@@ -53,6 +53,11 @@ public:
         return tof_config_;
     }
 
+    flyrat::estimation::TofHeightConfig& tof_config_mut()
+    {
+        return tof_config_;
+    }
+
 private:
     flyrat::estimation::TofHeightConfig tof_config_;
     flyrat::estimation::VerticalKalmanFilter filter_;

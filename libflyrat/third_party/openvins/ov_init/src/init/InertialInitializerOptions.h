@@ -162,8 +162,8 @@ struct InertialInitializerOptions {
       PRINT_ERROR(RED "  init_dyn_use = %d\n" RESET, init_dyn_use);
       std::exit(EXIT_FAILURE);
     }
-    if (init_max_disparity <= 0.0 && !init_dyn_use) {
-      PRINT_ERROR(RED "need to have an DISPARITY threshold for static initialization!\n" RESET);
+    if (init_max_disparity <= 0.0 && init_imu_thresh <= 0.0 && !init_dyn_use) {
+      PRINT_ERROR(RED "need to have an IMU or DISPARITY threshold for static initialization!\n" RESET);
       PRINT_ERROR(RED "  init_max_disparity = %.3f\n" RESET, init_max_disparity);
       PRINT_ERROR(RED "  init_dyn_use = %d\n" RESET, init_dyn_use);
       std::exit(EXIT_FAILURE);

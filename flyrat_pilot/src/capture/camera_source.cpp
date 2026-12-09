@@ -18,6 +18,7 @@ using Clock = std::chrono::steady_clock;
 void run_camera_loop(const CameraLoopContext& ctx)
 {
     flyrat::setThreadName("pilot-decode");
+    flyrat::pinThreadToCores({ 0, 1 });
     const auto warmup_end = Clock::now()
         + std::chrono::duration_cast<Clock::duration>(
               std::chrono::duration<double>(ctx.warmup_s));

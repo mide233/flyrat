@@ -589,6 +589,7 @@ run_slam() {
         SOURCE="replay ${REPLAY}"
     fi
     echo "[bringup] starting onboard OpenVINS+ToF+LoopMapper (decode ${DECODE}, ${SOURCE}${TRACE:+, trace ${TRACE}})"
+    "${ADB_CMD[@]}" shell 'for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -w "$g" ] && echo performance > "$g"; done' 2>/dev/null || true
     DEVICE_ARGS=(
         --camera-config "${DEVICE_DIR}/camera.yaml"
         --imu-config "${DEVICE_DIR}/imu.yaml"

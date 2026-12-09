@@ -22,6 +22,7 @@
 #include "flyrat/hardware/mono_jpeg_source.hpp"
 #include "flyrat/mapping/loop_mapper.hpp"
 #include "flyrat/odometry/odometry.hpp"
+#include "flyrat/thread_name.hpp"
 #include "pipeline/vertical_pipeline.hpp"
 #include "sensor_bag.hpp"
 #include "slam/pose_stream.hpp"
@@ -91,6 +92,13 @@ PipelineResult run_pipeline(PipelineContext& context)
     const bool replaying = context.replaying;
 
     double last_frame_s = -1.0;
+    // Align ToF height extractor with calibrated T_body_tof & FoV so per-zone
+    // tilt projection and planar flatness filtering match the physical rig.
+    vertical_pipeline.tof_config_mut().R_body_tof = T_body_tof.linear();
+    vertical_pipeline.tof_config_mut().fov_deg = tof_fov_deg;
+    // Dedicate cores 2-3 to OpenVINS + OpenCV worker threads (isolated from
+    // Core 0 MSP/USB IRQ and Core 1 async LoopMapper).
+    flyrat::pinThreadToCores({ 2, 3 });
     double last_pose_s = -1.0;
     Eigen::Quaterniond last_attitude = Eigen::Quaterniond::Identity();
     bool have_attitude = false;
@@ -190,8 +198,13 @@ PipelineResult run_pipeline(PipelineContext& context)
             tof_stamp_s = latest_down_tof_stamp_s;
         }
 
+        double max_gyro_rad_s = 0.0;
+        for (const auto& s : imu) {
+            max_gyro_rad_s = std::max(max_gyro_rad_s, s.gyro.norm());
+        }
+
         flyrat::odometry::TofDepthHint tof_hint;
-        if (tof_frame && options.odometry_tof_ekf) {
+        if (tof_frame && options.odometry_tof_ekf && max_gyro_rad_s <= 1.5) {
             const double tof_age = std::abs(frame->stamp_s - (tof_stamp_s - options.tof_delay_ms / 1000.0));
             if (tof_age <= 0.15) {
                 const auto pre_h = flyrat::estimation::extract_downward_height(
@@ -263,20 +276,24 @@ PipelineResult run_pipeline(PipelineContext& context)
             const double raw_z = p_odom_body.z();
             const Eigen::Vector3d world_velocity = result.velocity.world;
 
+            // Run downward ToF extraction for diagnostics & LoopMapper metadata,
+            // but keep OpenVINS 6-DoF (IMU + vision + strictly gated ToF EKF)
+            // as the primary Z / Vz source so brief objects underneath and
+            // 360-deg rolls/flips never yank the published vertical state.
             const VerticalSample vertical
                 = vertical_pipeline.update(result.timestamp, raw_z,
                     world_velocity, result.velocity.valid, tof_frame,
                     tof_stamp_s, options.tof_delay_ms / 1000.0, orientation);
-            const double corrected_z = vertical.z;
-            const double corrected_vz = vertical.vz;
+            const double fused_z = raw_z;
+            const double fused_vz = result.velocity.valid ? world_velocity.z() : 0.0;
             tof_ms = vertical.tof_ms;
             vertical_ms = vertical.vertical_ms;
-            report_vz = corrected_vz;
+            report_vz = fused_vz;
             report_tof_h = vertical.tof_height;
             report_tof_age
                 = std::isfinite(vertical.tof_age_s) ? vertical.tof_age_s : -1.0;
-            report_tof_valid = vertical.tof_valid;
-            report_vertical_valid = vertical.vertical_valid;
+            report_tof_valid = vertical.tof_valid && (max_gyro_rad_s <= 1.5);
+            report_vertical_valid = result.velocity.valid;
 
             {
                 std::lock_guard<std::mutex> lock(control_snapshot.mutex);
@@ -287,23 +304,23 @@ PipelineResult run_pipeline(PipelineContext& context)
                 state.velocity_world = world_velocity;
                 state.body_to_world = orientation;
                 state.have_body_attitude = true;
-                state.corrected_vz = corrected_vz;
-                state.vertical_valid = vertical.vertical_valid;
+                state.corrected_vz = fused_vz;
+                state.vertical_valid = result.velocity.valid;
                 state.vio_stamp_s
                     = std::chrono::duration<double>(
                           Clock::now().time_since_epoch())
                           .count();
             }
 
-            payload.position = { p_odom_body.x(), p_odom_body.y(), corrected_z };
+            payload.position = { p_odom_body.x(), p_odom_body.y(), fused_z };
             payload.orientation = { orientation.x(), orientation.y(),
                 orientation.z(), orientation.w() };
             if (result.velocity.valid) {
                 payload.velocity = { world_velocity.x(), world_velocity.y(),
-                    corrected_vz };
+                    fused_vz };
                 payload.velocity_valid = 1;
             }
-            payload.vertical_valid = vertical.vertical_valid ? 1 : 0;
+            payload.vertical_valid = result.velocity.valid ? 1 : 0;
             payload.valid = 1;
             last_pose_s = result.timestamp;
             ++published;
@@ -315,14 +332,14 @@ PipelineResult run_pipeline(PipelineContext& context)
                 kf.T_odom_body = Eigen::Isometry3d::Identity();
                 kf.T_odom_body.linear() = R_odom_body;
                 kf.T_odom_body.translation() = Eigen::Vector3d(
-                    p_odom_body.x(), p_odom_body.y(), corrected_z);
+                    p_odom_body.x(), p_odom_body.y(), fused_z);
                 kf.width = frame->image.cols;
                 kf.height = frame->image.rows;
                 kf.gray_image = copyContiguousGray(frame->image);
                 kf.tof_height_m = vertical.tof_height;
-                kf.tof_valid = vertical.tof_valid;
+                kf.tof_valid = report_tof_valid;
 
-                if (tof_frame) {
+                if (tof_frame && max_gyro_rad_s <= 2.5) {
                     const auto tof_pts_sensor = flyrat::hardware::project_tof_points(
                         *tof_frame, tof_fov_deg);
                     kf.tof_points_body.reserve(tof_pts_sensor.size());

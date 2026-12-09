@@ -3,17 +3,19 @@
 # Monocular downward camera (OV9281 640x400 global shutter) + BETAFPV CUBE G4
 # (STM32G474 / ICM42605 200 Hz) + downward VL53L5CX ToF calibration file.
 #
-# NOTE: Intrinsics and extrinsics below are NOMINAL placeholders for bring-up
-# until Kalibr calibration is completed with the vehicle raised off the bench.
-# Once calibrated, replace the values below and set `calibrated: true`.
+# Calibrated 2026-12-09 with Kalibr (pinhole-radtan + imu-cam) and 3.5h static
+# Allan variance on BETAFPV CUBE G4 (ICM42605, 200 Hz, Betaflight 2025.12.6).
+# Source: playground/kalibr_ws/g4_ov9281_20261209/calib-camchain-imucam.yaml
+#   Reprojection error: 0.422 px mean (0.275 px std), 1407/1774 frames.
+#   Gyro / accel residuals: 0.0080 rad/s / 0.0897 m/s^2 mean.
 #
 # Conventions:
 #   body frame   : ROS FLU (x forward, y left, z up), aligned with FC IMU
 #   camera frame : optical (x image right, y image down, z optical axis)
-#   imu.T_body_camera : p_body = T_body_camera * p_camera
+#   imu.T_body_camera : p_body = T_body_camera * p_camera (= inv(T_cam_imu))
 #   tof.T_body_tof    : p_body = T_body_tof * p_tof (ToF z along optical axis)
 
-calibrated: false
+calibrated: true
 
 camera:
   width: 640
@@ -21,37 +23,39 @@ camera:
   fps: 30
   # Supported distortion models: "radtan" (plumb-bob) or "equidistant" (fisheye)
   distortion_model: radtan
-  fx: 320.0
-  fy: 320.0
-  cx: 320.0
-  cy: 200.0
-  k1: 0.0
-  k2: 0.0
-  p1: 0.0
-  p2: 0.0
+  fx: 755.018648361
+  fy: 757.066492045
+  cx: 322.099653970
+  cy: 217.958263532
+  k1: 0.076894403
+  k2: -0.247988837
+  p1: 0.000963623
+  p2: 0.000424882
   # Camera-to-IMU time offset (seconds): t_imu = t_cam + time_offset
-  time_offset: 0.0
+  time_offset: -0.000387384
 
 imu:
   frequency: 200.0
-  # ICM42605 conservative flight-grade noise densities (tuned for prop vibration)
+  # ICM42605 conservative flight-grade noise densities (from 3.5h Allan variance
+  # with 5x gyro / 10x accel margin for prop vibration & Betaflight 25 Hz LPF)
   noise_gyro: 1.5e-3
   noise_acc: 2.0e-2
   gyro_walk: 2.0e-5
-  acc_walk: 3.0e-3
+  acc_walk: 2.0e-3
 
-  # Nominal downward mount:
-  #   cam +x (image right) -> body -y (right)
-  #   cam +y (image down)  -> body -x (backward)
+  # Calibrated downward mount (T_body_camera = inv(T_cam_imu)):
+  #   cam +x (image right) -> body +y (left)
+  #   cam +y (image down)  -> body +x (forward)
   #   cam +z (optical)     -> body -z (downward)
+  #   p_cam_in_body        = (+24.2, -6.6, -9.2) mm
   T_body_camera: !!opencv-matrix
     rows: 4
     cols: 4
     dt: d
-    data: [ 0.0, -1.0,  0.0,  0.0,
-           -1.0,  0.0,  0.0,  0.0,
-            0.0,  0.0, -1.0, -0.02,
-            0.0,  0.0,  0.0,  1.0]
+    data: [ 0.017850793,  0.999360915,  0.030969529,  0.024197753,
+            0.999798226, -0.017556097, -0.009761660, -0.006636015,
+           -0.009211717,  0.031137533, -0.999472660, -0.009166093,
+            0.0,          0.0,          0.0,          1.0]
 
 tof:
   # VL53L5CX downward multizone ToF mounted right next to the downward camera.
@@ -66,7 +70,7 @@ tof:
     rows: 4
     cols: 4
     dt: d
-    data: [ 0.0, -1.0,  0.0,  0.0,
-           -1.0,  0.0,  0.0,  0.015,
-            0.0,  0.0, -1.0, -0.02,
+    data: [ 0.0,  1.0,  0.0,  0.024,
+            1.0,  0.0,  0.0,  0.008,
+            0.0,  0.0, -1.0, -0.010,
             0.0,  0.0,  0.0,  1.0]

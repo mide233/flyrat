@@ -88,6 +88,11 @@ bool InertialInitializer::initialize(double &timestamp, Eigen::MatrixXd &covaria
       }
     }
   }
+  // In pure-IMU static init mode (init_max_disparity <= 0), allow initialization
+  // even when a downward camera resting on the ground sees zero visual features.
+  if (newest_cam_time < 0 && params.init_max_disparity <= 0 && !imu_data->empty()) {
+    newest_cam_time = imu_data->back().timestamp - params.calib_camimu_dt;
+  }
   double oldest_time = newest_cam_time - params.init_window_time - 0.10;
   if (newest_cam_time < 0 || oldest_time < 0) {
     return false;

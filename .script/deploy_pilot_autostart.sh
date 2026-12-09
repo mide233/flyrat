@@ -147,6 +147,9 @@ wait_for() {
 
 wait_for "\$CAM" 30 || { echo "camera not found: \$CAM"; exit 1; }
 wait_for "\$MSP" 10 || { echo "msp device not found: \$MSP"; exit 1; }
+for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+    [ -w "\$g" ] && echo performance > "\$g" 2>/dev/null || true
+done
 sleep 3
 
 stamp=\$(date +%Y%m%d_%H%M%S)
@@ -225,6 +228,9 @@ wait_for() {
 
 wait_for "\$CAM" 30 || { echo "camera not found: \$CAM"; exit 1; }
 wait_for "\$MSP" 10 || { echo "msp device not found: \$MSP"; exit 1; }
+for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+    [ -w "\$g" ] && echo performance > "\$g" 2>/dev/null || true
+done
 sleep 3
 
 year=\$(date +%Y)

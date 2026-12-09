@@ -184,7 +184,7 @@ if(FLYRAT_WITH_OPENVINS)
     $<BUILD_INTERFACE:${OPENVINS_DIR}/ov_msckf/src>
     $<BUILD_INTERFACE:${OpenCV_INCLUDE_DIRS}>
     $<BUILD_INTERFACE:${FLYRAT_BOOST_INCLUDE_DIRS}>)
-  target_compile_options(flyrat_openvins PRIVATE -w)
+  target_compile_options(flyrat_openvins PRIVATE -w -fno-math-errno -fno-trapping-math)
   target_link_libraries(flyrat_openvins PUBLIC
     ${OpenCV_LIBS}
     ${FLYRAT_CERES_TARGET}
@@ -199,7 +199,7 @@ target_include_directories(flyrat_odometry PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(flyrat_odometry PUBLIC Threads::Threads Eigen3::Eigen)
-target_compile_options(flyrat_odometry PRIVATE -Wall -Wextra)
+target_compile_options(flyrat_odometry PRIVATE -Wall -Wextra -fno-math-errno -fno-trapping-math)
 if(FLYRAT_WITH_OPENVINS)
   target_sources(flyrat_odometry PRIVATE src/odometry/openvins_backend.cpp)
   target_compile_definitions(flyrat_odometry PRIVATE FLYRAT_ODOMETRY_WITH_OPENVINS)

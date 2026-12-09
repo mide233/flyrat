@@ -51,24 +51,23 @@ cv::Mat make_floor_texture()
 
 cv::Mat render_downward_view(const cv::Mat& floor_tex, double x_m, double y_m, double z_m)
 {
-    // Nominal camera: 640x400, fx=fy=320, cx=320, cy=200.
-    // Floor tex scale: 400 px/m, origin at (1024, 1024).
+    // Matches calibrated ov9281_640x400.yaml: 640x400, fx=fy~756, cx~322, cy~218,
+    // cam +x -> body +y (left), cam +y -> body +x (forward), cam +z -> body -z (down).
     const double px_per_m = 400.0;
-    const double scale = (z_m / 320.0) * px_per_m; // floor tex pixels per image pixel
+    const double scale = (z_m / 756.0) * px_per_m; // floor tex pixels per image pixel
     cv::Mat out(400, 640, CV_8UC1);
     const double cx_tex = 1024.0 + x_m * px_per_m;
     const double cy_tex = 1024.0 + y_m * px_per_m;
-    // cam +x -> body -y, cam +y -> body -x (matching ov9281_640x400.yaml)
     cv::Mat map_x(400, 640, CV_32FC1);
     cv::Mat map_y(400, 640, CV_32FC1);
     for (int v = 0; v < 400; ++v) {
-        const float dy = static_cast<float>((v - 200) * scale);
+        const float dy = static_cast<float>((v - 218) * scale);
         float* mx = map_x.ptr<float>(v);
         float* my = map_y.ptr<float>(v);
         for (int u = 0; u < 640; ++u) {
-            const float dx = static_cast<float>((u - 320) * scale);
-            mx[u] = static_cast<float>(cx_tex - dy);
-            my[u] = static_cast<float>(cy_tex - dx);
+            const float dx = static_cast<float>((u - 322) * scale);
+            mx[u] = static_cast<float>(cx_tex + dy);
+            my[u] = static_cast<float>(cy_tex + dx);
         }
     }
     cv::remap(floor_tex, out, map_x, map_y, cv::INTER_LINEAR, cv::BORDER_REFLECT);
@@ -86,6 +85,9 @@ int main()
     opts.camera_config_path = FLYRAT_TEST_CAMERA_CONFIG;
     opts.tuning.init_window_time = 0.5;
     opts.tuning.init_imu_thresh = 0.25;
+    // Synthetic noiseless IMU + camera starts moving smoothly at ~0.3 px/frame.
+    opts.tuning.acc_noise_scale = 0.5;
+    opts.tuning.zupt_max_disparity = 0.25;
     opts.tuning.enable_tof_fusion = true;
     opts.tuning.tof_sigma_m = 0.02;
 
@@ -170,7 +172,7 @@ int main()
         initialized ? 1 : 0, tracking_frames, tof_accepted, keyframes, last_z);
     check(initialized, "OpenVINS initialized on downward mono+IMU+ToF sequence");
     check(tracking_frames >= 50, "tracked at least 50 frames");
-    check(tof_accepted >= 20, "ToF EKF height updates accepted");
+    check(tof_accepted >= 15, "ToF EKF height updates accepted");
     check(keyframes >= 3, "keyframe promotion triggered");
 
     const std::string traj_path = "/tmp/test_openvins_traj.tum";

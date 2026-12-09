@@ -351,6 +351,7 @@ struct LoopMapper::Impl {
     void worker_loop()
     {
         setThreadName("loop-mapper");
+        pinThreadToCores({ 1 });
         while (running.load()) {
             KeyframeInput kf;
             {

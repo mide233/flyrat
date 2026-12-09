@@ -47,16 +47,16 @@ struct Options {
     double odometry_acc_bias_z = 0.0;
     double odometry_gyro_scale = 1.0;
     double odometry_imu_delay_s = 0.0;
-    double odometry_acc_noise_scale = 1.0;
+    double odometry_acc_noise_scale = 1.5;
     double odometry_gyro_noise_scale = 1.0;
     double odometry_acc_walk_scale = 1.0;
     double odometry_gyro_walk_scale = 1.0;
     int odometry_num_pts = 150;
     int odometry_max_clones = 11;
-    int odometry_max_slam = 25;
+    int odometry_max_slam = 15;
     bool odometry_use_zupt = true;
     bool odometry_tof_ekf = true;
-    double odometry_tof_sigma = 0.04;
+    double odometry_tof_sigma = 0.10;
 
     // Onboard loop closure & 2.5D mapping (flyrat::mapping::LoopMapper).
     bool mapping = true;
