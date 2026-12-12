@@ -129,7 +129,7 @@ struct Tuning {
     double imu_delay_s = 0.0;
 
     // Noise multipliers on top of the calibration YAML values.
-    double acc_noise_scale = 1.5;
+    double acc_noise_scale = 3.5;
     double gyro_noise_scale = 1.0;
     double acc_walk_scale = 1.0;
     double gyro_walk_scale = 1.0;

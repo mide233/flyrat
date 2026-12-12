@@ -19,6 +19,7 @@
 #include <Eigen/Geometry>
 
 #include "app_options.hpp"
+#include "core/clock_mapper.hpp"
 #include "flyrat/estimation/tof_height.hpp"
 #include "flyrat/hardware/tof.hpp"
 #include "flyrat/msp_interact.hpp"
@@ -56,6 +57,7 @@ struct ControlSnapshot {
 
 struct ControlThreadContext {
     const Options* options = nullptr;
+    const ClockMapper* clock = nullptr;
     ControlSnapshot* snapshot = nullptr;
     std::mutex* tof_mutex = nullptr;
     std::optional<flyrat::hardware::TofFrame>* latest_down_tof = nullptr;

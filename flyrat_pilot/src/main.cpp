@@ -413,6 +413,7 @@ int main(int argc, char** argv)
 
             ControlThreadContext control_ctx;
             control_ctx.options = &options;
+            control_ctx.clock = &clock;
             control_ctx.snapshot = &control_snapshot;
             control_ctx.tof_mutex = &tof_state_mutex;
             control_ctx.latest_down_tof = &latest_down_tof;
@@ -431,6 +432,7 @@ int main(int argc, char** argv)
         if (replaying) {
             ReplayLoopContext replay_ctx;
             replay_ctx.directory = options.replay_dir;
+            replay_ctx.clock = &clock;
             replay_ctx.width = options.width;
             replay_ctx.height = options.height;
             replay_ctx.decoder = &decoder;
@@ -494,6 +496,7 @@ int main(int argc, char** argv)
 
         PipelineContext pipeline_context;
         pipeline_context.options = &options;
+        pipeline_context.clock = &clock;
         pipeline_context.odometry = &odometry;
         pipeline_context.mapper = mapper.get();
         pipeline_context.vertical = &vertical_pipeline;

@@ -14,6 +14,7 @@
 #include "app_options.hpp"
 #include "capture/frame_decoder.hpp"
 #include "control/control_thread.hpp"
+#include "core/clock_mapper.hpp"
 #include "core/frame_buffer.hpp"
 #include "core/imu_buffer.hpp"
 #include "core/odometry_state.hpp"
@@ -156,10 +157,12 @@ PipelineResult run_pipeline(PipelineContext& context)
         if (frame->stamp_s <= last_frame_s + 1e-6) {
             continue;
         }
-        const double now_s = std::chrono::duration<double>(
-            std::chrono::system_clock::now().time_since_epoch())
-                                 .count();
-        if (now_s - frame->stamp_s > 0.5) {
+        const double now_s = context.clock
+            ? context.clock->toEpoch(Clock::now())
+            : std::chrono::duration<double>(
+                  std::chrono::system_clock::now().time_since_epoch())
+                  .count();
+        if (!replaying && now_s - frame->stamp_s > 0.5) {
             ++skipped;
             continue;
         }
@@ -222,12 +225,12 @@ PipelineResult run_pipeline(PipelineContext& context)
         }
 
         const auto track_start = Clock::now();
-        const double track_age_ms
-            = (std::chrono::duration<double>(
-                   std::chrono::system_clock::now().time_since_epoch())
-                      .count()
-                  - frame->stamp_s)
-            * 1000.0;
+        const double track_now_s = context.clock
+            ? context.clock->toEpoch(track_start)
+            : std::chrono::duration<double>(
+                  std::chrono::system_clock::now().time_since_epoch())
+                  .count();
+        const double track_age_ms = (track_now_s - frame->stamp_s) * 1000.0;
         const auto result = odometry.track(
             flyrat::odometry::ImageView { frame->image.cols, frame->image.rows,
                 static_cast<int>(frame->image.step),
@@ -295,18 +298,21 @@ PipelineResult run_pipeline(PipelineContext& context)
             report_tof_valid = vertical.tof_valid && (max_gyro_rad_s <= 1.5);
             report_vertical_valid = result.velocity.valid;
 
+            const bool vio_healthy = result.velocity.valid
+                && result.state == flyrat::odometry::State::kTracking
+                && world_velocity.allFinite()
+                && world_velocity.norm() < 5.0;
             {
                 std::lock_guard<std::mutex> lock(control_snapshot.mutex);
                 auto& state = control_snapshot.state;
-                state.vio_valid = result.velocity.valid
-                    && result.state == flyrat::odometry::State::kTracking;
+                state.vio_valid = vio_healthy;
                 state.yaw_rad = std::atan2(R_odom_body(1, 0), R_odom_body(0, 0));
                 state.position_z = fused_z;
                 state.velocity_world = world_velocity;
                 state.body_to_world = orientation;
                 state.have_body_attitude = true;
                 state.corrected_vz = fused_vz;
-                state.vertical_valid = result.velocity.valid;
+                state.vertical_valid = vio_healthy;
                 state.vio_stamp_s
                     = std::chrono::duration<double>(
                           Clock::now().time_since_epoch())

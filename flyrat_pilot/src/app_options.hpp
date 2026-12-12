@@ -47,7 +47,7 @@ struct Options {
     double odometry_acc_bias_z = 0.0;
     double odometry_gyro_scale = 1.0;
     double odometry_imu_delay_s = 0.0;
-    double odometry_acc_noise_scale = 1.5;
+    double odometry_acc_noise_scale = 3.5;
     double odometry_gyro_noise_scale = 1.0;
     double odometry_acc_walk_scale = 1.0;
     double odometry_gyro_walk_scale = 1.0;
@@ -75,7 +75,7 @@ struct Options {
     bool control = false;
     bool control_dry_run = false;
     std::string control_stage = "alt";
-    double hover_throttle = 0.5;
+    double hover_throttle = 0.43;
     double control_max_speed = 1.0;
     double control_max_climb = 0.8;
     double control_max_tilt = 20.0;

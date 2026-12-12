@@ -85,12 +85,12 @@ void run_control_thread(const ControlThreadContext& ctx)
                 attitude = snap.body_to_world;
                 have_attitude = true;
             }
-            const double system_now_s
-                = std::chrono::duration<double>(
-                      std::chrono::system_clock::now()
-                          .time_since_epoch())
+            const double epoch_now_s = ctx.clock
+                ? ctx.clock->toEpoch(Clock::now())
+                : std::chrono::duration<double>(
+                      std::chrono::system_clock::now().time_since_epoch())
                       .count();
-            const double tof_age_s = system_now_s - tof_stamp_s;
+            const double tof_age_s = epoch_now_s - tof_stamp_s;
             if (have_attitude && tof_age_s >= 0.0
                 && tof_age_s < 0.2) {
                 const auto height

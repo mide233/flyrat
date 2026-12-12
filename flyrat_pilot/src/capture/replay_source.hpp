@@ -11,6 +11,7 @@
 #include <string>
 
 #include "capture/frame_decoder.hpp"
+#include "core/clock_mapper.hpp"
 #include "core/frame_buffer.hpp"
 #include "core/imu_buffer.hpp"
 #include "flyrat/hardware/tof.hpp"
@@ -19,6 +20,7 @@ namespace flyrat::pilot {
 
 struct ReplayLoopContext {
     std::string directory;
+    const ClockMapper* clock = nullptr;
     int width = 0;
     int height = 0;
     FrameDecoder* decoder = nullptr;

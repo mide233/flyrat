@@ -32,6 +32,7 @@ class LoopMapper;
 namespace flyrat::pilot {
 
 class BagWriter;
+class ClockMapper;
 class ControlSnapshot;
 class FrameBuffer;
 class FrameDecoder;
@@ -43,6 +44,7 @@ struct Options;
 
 struct PipelineContext {
     const Options* options = nullptr;
+    const ClockMapper* clock = nullptr;
     flyrat::odometry::Odometry* odometry = nullptr;
     flyrat::mapping::LoopMapper* mapper = nullptr;
     VerticalPipeline* vertical = nullptr;

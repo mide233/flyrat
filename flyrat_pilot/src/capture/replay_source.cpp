@@ -77,11 +77,12 @@ void run_replay_loop(const ReplayLoopContext& ctx)
     // lookahead and age metrics keep their usual meaning.
     const auto wall_start = Clock::now() + std::chrono::seconds(1);
     const double base_stamp = info.first_stamp_s;
-    const double base_epoch
-        = std::chrono::duration<double>(
+    const double base_epoch = ctx.clock
+        ? ctx.clock->toEpoch(wall_start)
+        : std::chrono::duration<double>(
               std::chrono::system_clock::now().time_since_epoch())
               .count()
-        + 1.0;
+            + 1.0;
 
     BagRecord record;
     while (!*ctx.stop && reader.next(record)) {

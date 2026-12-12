@@ -82,7 +82,7 @@ BIN="${BIN:-${REPO_ROOT}/build/arm/flyrat_pilot}"
 CAMERA_CONFIG="${CAMERA_CONFIG:-${REPO_ROOT}/libflyrat/configs/camera/ov9281_640x400.yaml}"
 BRIEF_PATTERN="${BRIEF_PATTERN:-${REPO_ROOT}/libflyrat/configs/vocab/brief_pattern.yml}"
 IMU_CONFIG="${IMU_CONFIG:-${REPO_ROOT}/flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml}"
-HOVER="${FLYRAT_HOVER_THROTTLE:-0.535}"
+HOVER="${FLYRAT_HOVER_THROTTLE:-0.43}"
 RATE="${FLYRAT_CONTROL_RATE:-50}"
 AUTOSTART="${FLYRAT_AUTOSTART:-1}"
 case "${AUTOSTART}" in
@@ -151,6 +151,16 @@ for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
     [ -w "\$g" ] && echo performance > "\$g" 2>/dev/null || true
 done
 sleep 3
+
+# Wait briefly for chrony to sync the clock so log filenames carry real dates;
+# monotonic ClockMapper protects SLAM even if the clock steps later.
+year=\$(date +%Y)
+i=0
+while [ "\$year" -lt 2020 ] && [ "\$i" -lt 10 ]; do
+    sleep 1
+    i=\$((i + 1))
+    year=\$(date +%Y)
+done
 
 stamp=\$(date +%Y%m%d_%H%M%S)
 attempt=1
@@ -232,6 +242,16 @@ for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
     [ -w "\$g" ] && echo performance > "\$g" 2>/dev/null || true
 done
 sleep 3
+
+# Wait briefly for chrony to sync the clock so log filenames carry real dates;
+# monotonic ClockMapper protects SLAM even if the clock steps later.
+year=\$(date +%Y)
+i=0
+while [ "\$year" -lt 2020 ] && [ "\$i" -lt 10 ]; do
+    sleep 1
+    i=\$((i + 1))
+    year=\$(date +%Y)
+done
 
 year=\$(date +%Y)
 i=0

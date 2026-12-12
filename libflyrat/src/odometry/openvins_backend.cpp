@@ -575,7 +575,6 @@ struct OpenvinsBackend::Impl {
             && tof != nullptr && tof->valid
             && std::isfinite(tof->height_m)
             && tof->height_m >= 0.10 && tof->height_m <= 3.0
-            && tof_consecutive_rejects == 0
             && omega_I.norm() <= tuning.tof_max_gyro_rad_s
             && R_ItoG1(2, 2) > 0.906; // body tilt < 25 deg
 
@@ -767,10 +766,15 @@ struct OpenvinsBackend::Impl {
         // so StaticInitializer's timestamp never jumps ahead of the image frame.
         const bool was_init = vio->initialized();
         bool shock_detected = false;
+        bool imu_gap_lost = false;
         std::vector<ov_core::ImuData> post_frame_imu;
         for (const auto& s : imu) {
             if (!std::isfinite(s.timestamp) || s.timestamp <= last_imu_ts) {
                 continue;
+            }
+            if (was_init && std::isfinite(last_imu_ts) && (s.timestamp - last_imu_ts) > 0.35) {
+                imu_gap_lost = true;
+                break;
             }
             if (s.accel.norm() > 28.0) {
                 shock_detected = true;
@@ -792,6 +796,17 @@ struct OpenvinsBackend::Impl {
             vio->feed_measurement_imu(msg);
             last_imu_ts = s.timestamp;
             recent_imu.push_back(s);
+        }
+        if (was_init && std::isfinite(last_imu_ts) && (timestamp - last_imu_ts) > 0.35) {
+            imu_gap_lost = true;
+        }
+        if (imu_gap_lost) {
+            // An MSP/IMU blackout > 0.35 s makes open-loop propagation diverge
+            // rapidly. Report kLost immediately (tripping flight controller HOLD)
+            // and reset the filter so it cleanly re-initializes once IMU resumes.
+            build();
+            out.state = State::kLost;
+            return out;
         }
         while (!recent_imu.empty() && recent_imu.back().timestamp - recent_imu.front().timestamp > 0.40) {
             recent_imu.pop_front();
@@ -874,7 +889,11 @@ struct OpenvinsBackend::Impl {
         const Eigen::Matrix3d R_ItoG = R_GtoI.transpose();
         const Eigen::Vector3d p_IinG = state->_imu->pos();
         const Eigen::Vector3d v_IinG = state->_imu->vel();
-        if (!R_ItoG.allFinite() || !p_IinG.allFinite() || !v_IinG.allFinite()) {
+        if (!R_ItoG.allFinite() || !p_IinG.allFinite() || !v_IinG.allFinite()
+            || v_IinG.norm() > 8.0) {
+            // Guard against catastrophic EKF divergence (e.g. post-impact gravity
+            // corruption): never publish runaway velocities as kTracking.
+            build();
             out.state = State::kLost;
             return out;
         }

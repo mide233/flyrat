@@ -69,7 +69,7 @@ void printUsage(const char* program)
         << "  --acc-bias X,Y,Z       accelerometer bias in m/s^2 (default 0,0,0)\n"
         << "  --gyro-scale F         scale gyroscope input (default 1.0)\n"
         << "  --imu-delay SEC        extra camera-IMU delay (default 0.0)\n"
-        << "  --acc-noise-scale F    IMU accel noise multiplier (default 1.5)\n"
+        << "  --acc-noise-scale F    IMU accel noise multiplier (default 3.5)\n"
         << "  --gyro-noise-scale F   IMU gyro noise multiplier (default 1.0)\n"
         << "  --acc-walk-scale F     accel bias random-walk multiplier (default 1.0)\n"
         << "  --gyro-walk-scale F    gyro bias random-walk multiplier (default 1.0)\n"
