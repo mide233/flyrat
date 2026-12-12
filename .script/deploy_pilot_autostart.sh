@@ -162,7 +162,15 @@ while [ "\$year" -lt 2020 ] && [ "\$i" -lt 10 ]; do
     year=\$(date +%Y)
 done
 
-stamp=\$(date +%Y%m%d_%H%M%S)
+# Persistent monotonic run counter prevents filename collisions when rebooting
+# on a board without RTC (where wall-clock defaults to 2017-08-04 09:00:xx).
+seq_file="\$BASE/data/run_seq"
+seq=0
+[ -f "\$seq_file" ] && seq=\$(cat "\$seq_file" 2>/dev/null || echo 0)
+seq=\$((seq + 1))
+echo "\$seq" > "\$seq_file"
+run_tag=\$(printf 'r%04d' "\$seq")
+stamp="\${run_tag}_\$(date +%Y%m%d_%H%M%S)"
 attempt=1
 while [ "\$attempt" -le 3 ]; do
     name="\${stamp}_try\${attempt}"
@@ -262,7 +270,15 @@ while [ "\$year" -lt 2020 ] && [ "\$i" -lt 25 ]; do
 done
 [ "\$year" -lt 2020 ] && echo "warning: clock still reads \$year"
 
-stamp=\$(date +%Y%m%d_%H%M%S)_\$\$
+# Persistent monotonic run counter prevents filename collisions when rebooting
+# on a board without RTC (where wall-clock defaults to 2017-08-04 09:00:xx).
+seq_file="\$BASE/data/run_seq"
+seq=0
+[ -f "\$seq_file" ] && seq=\$(cat "\$seq_file" 2>/dev/null || echo 0)
+seq=\$((seq + 1))
+echo "\$seq" > "\$seq_file"
+run_tag=\$(printf 'r%04d' "\$seq")
+stamp="\${run_tag}_\$(date +%Y%m%d_%H%M%S)"_\$\$
 dir="\$RAW/\$stamp"
 
 echo "record: bag dir \$dir, telemetry \$POSE_ADDRESS:\$POSE_PORT"
