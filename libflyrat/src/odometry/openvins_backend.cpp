@@ -908,6 +908,13 @@ struct OpenvinsBackend::Impl {
         out.velocity.world = v_IinG;
         out.velocity.body = R_GtoI * v_IinG;
         out.velocity.valid = true;
+        const Eigen::Vector3d ba = state->_imu->bias_a();
+        const Eigen::Vector3d bg = state->_imu->bias_g();
+        if (ba.allFinite() && bg.allFinite()) {
+            out.bias_accel = ba;
+            out.bias_gyro = bg;
+            out.bias_valid = true;
+        }
         if (state->_calib_dt_CAMtoIMU) {
             out.time_offset_s = state->_calib_dt_CAMtoIMU->value()(0);
         }

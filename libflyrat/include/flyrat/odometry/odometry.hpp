@@ -107,6 +107,11 @@ struct Result {
     Pose pose;
     Velocity velocity;
     double timestamp = 0.0;
+    // Online-estimated IMU biases in body FLU (accel m/s^2, gyro rad/s),
+    // used by high-rate IMU forward state propagation in the control loop.
+    Eigen::Vector3d bias_accel = Eigen::Vector3d::Zero();
+    Eigen::Vector3d bias_gyro = Eigen::Vector3d::Zero();
+    bool bias_valid = false;
     // Online-estimated camera-to-IMU time offset (seconds).
     double time_offset_s = 0.0;
     // True when the estimator recommends promoting this frame to a mapping /
@@ -116,6 +121,7 @@ struct Result {
     bool tof_update_accepted = false;
     // Active 3D landmarks (SLAM + triangulated MSCKF) in the odometry frame.
     std::vector<MapPoint3d> map_points;
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 };
 
 // Runtime tuning knobs for the OpenVINS mono-inertial + ToF estimator.

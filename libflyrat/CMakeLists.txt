@@ -245,6 +245,7 @@ endif()
 
 # Downward ToF height extraction and 1-D vertical Kalman filter.
 add_library(flyrat_estimation
+  src/estimation/imu_predictor.cpp
   src/estimation/tof_height.cpp
   src/estimation/vertical_kalman.cpp)
 add_library(flyrat::estimation ALIAS flyrat_estimation)
@@ -400,6 +401,11 @@ if(FLYRAT_BUILD_TESTS)
   target_link_libraries(test_vertical_kalman PRIVATE flyrat_estimation)
   target_compile_options(test_vertical_kalman PRIVATE -Wall -Wextra)
   add_test(NAME test_vertical_kalman COMMAND test_vertical_kalman)
+
+  add_executable(test_imu_predictor tests/test_imu_predictor.cpp)
+  target_link_libraries(test_imu_predictor PRIVATE flyrat_estimation)
+  target_compile_options(test_imu_predictor PRIVATE -Wall -Wextra)
+  add_test(NAME test_imu_predictor COMMAND test_imu_predictor)
 
   add_executable(test_odometry_api tests/test_odometry_api.cpp)
   target_link_libraries(test_odometry_api PRIVATE flyrat_odometry)
