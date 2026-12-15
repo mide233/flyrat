@@ -151,7 +151,12 @@ FLYRAT_AUTOSTART=0 .script/deploy_pilot_autostart.sh --no-start
 
 # 部署并立即启动（开启开机自启 /etc/init.d/S60flyrat-pilot）
 .script/deploy_pilot_autostart.sh --stage alt
+
+# 实飞配置：full 阶段 + 开机录包（FLYRAT_RECORD 在部署时写入 pilot.sh 的默认值）
+FLYRAT_RECORD=1 FLYRAT_HOVER_THROTTLE=0.43 .script/deploy_pilot_autostart.sh --stage full
 ```
+
+> 部署会重启 `S60flyrat-pilot` 并启动 `flyrat_pilot`；**先确认飞控已拆桨/断动力电**。开启录包时每次启动在 `/userdata/flyrat/raw/rNNNN_*` 新建 bag（仅保留最近 3 个）。
 
 脱离 USB 线后通过 WiFi 直连主机 ROS 2 + Foxglove：
 
@@ -170,7 +175,7 @@ FLYRAT_AUTOSTART=0 .script/deploy_pilot_autostart.sh --no-start
   control_dry_run:=true control_log:=/tmp/control_alt.csv
 
 # 定高模式（需真机解锁且 AUX4 拨高触发 BOXMSPOVERRIDE）
-.script/bringup.sh slam tof:=true control:=true control_stage:=alt hover_throttle:=0.535
+.script/bringup.sh slam tof:=true control:=true control_stage:=alt hover_throttle:=0.43
 ```
 
 ---
@@ -232,4 +237,6 @@ flyrat_play/gazebo/scripts/launch_sim.sh
 - **`/dev/video10` 或 `/dev/i2c-2` 忙 (`EBUSY`)**：先停掉板端正在运行的 `flyrat_pilot`、`flyrat_sensor_forwarder` 或 `/etc/init.d/S60flyrat-pilot stop`。
 - **桌面静置时 `state=not_initialized`**：单目 VIO 需视觉纹理与微小视差（抬离桌面并轻微移动）才能初始化；镜头紧贴桌面时画面过曝且 ToF 距地面 < 3 cm 属正常现象。
 - **`flyrat_pilot` 提示 `calibrated=false`**：表示正在使用名义参数，按 [`calibration/raw_recording.md`](calibration/raw_recording.md) 完成 Kalibr 标定后回填并改为 `calibrated: true`。
+- **改过飞控电机协议/刷过固件后**：必须按 [`hardware/safety_and_lessons.md`](hardware/safety_and_lessons.md) §3 逐项 `get` 核对（尤其 `dshot_bidir = ON`），并起飞前 `flash_erase` 清空黑匣子。
+- **RK3566 无 RTC**：日志/bag 文件名带持久自增 `rNNNN_` 前缀（`/userdata/flyrat/data/run_seq`），时间戳仅供参考；接 ADB 线可能导致整机重启，飞行前请拔线、用 WiFi（`ssh flyrat`）。
 - **多台 adb 设备**：在命令前指定 `ADB_SERIAL=<序列号>`（当前泰山派为 `4c24d56142f3d0e3`）。

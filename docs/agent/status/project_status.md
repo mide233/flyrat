@@ -1,6 +1,6 @@
 # 项目状态
 
-最后更新：2026-12-09
+最后更新：2026-12-15
 
 ## 1. 阶段目标与当前硬件平台
 
@@ -37,8 +37,16 @@
   - 实机室内手持绕圈成功触发 DBoW2 回环并生成 2.5D 高程地图（`kfs=88, loops=1, cells=91, tof_ekf=465`）。
 - **ROS 2 桥接（4 包全部编译通过）**：`flyrat_pilot_bridge` 已实机验证与 RK3566 TCP 5001 连通，发布 REP-105 TF（`map -> odom -> imu_link -> camera_optical_frame / tof_optical_frame`）及 `/flyrat/odometry/*`、`/flyrat/map/{path,cloud,elevation,loop_edges}`、`/flyrat/sensors/{imu,tof_0}`。
 
+### 2.3 实飞进展（截至 2026-12-15）
+
+- **一飞（`alt`，带桨）**：确认新机架真实悬停油门 `0.41–0.44`；发现 `acc_noise_scale = 1.5` 在激进动作下导致 ToF 门控锁死并发散，改为 `3.5` 并修复；已验收。
+- **二飞（`full`，约 80 s）**：25 fps、0 丢帧，约 35 s 免手控悬停（`1.63 ± 0.07 m`），触发 16 次回环、338 个 2.5D 栅格；速度环出现小幅等幅振荡。事后因无 RTC 的文件名碰撞，二飞完整 bag 丢失（已用 `run_seq` 修复）。
+- **二飞后一路电调损坏，根因未确认**；发现飞控 `dshot_bidir` 被静默关闭（RPM 滤波失效），与烧毁的因果关系**未证实**；飞控黑匣子此前已写满，无事故数据。详见 [`hardware/safety_and_lessons.md`](../hardware/safety_and_lessons.md)。
+- 已实现 200 Hz IMU 前向预测与 D 项重构（离线/仿真验证，**未实飞**），RK3566 ARM64 二进制已部署，待换件后复飞验证。
+
 ## 3. 已知限制与待办
 
-1. **新机架速度保持闭环重构与实飞验证（当前重点）**：旧平台遗留的 `VelocityController` 存在状态源切换、积分/降级策略与新机架参数适配问题，需结合新版 6-DoF OpenVINS 速度输出重构并完成台架 HIL、通电振动与系留实飞验证（详见 [`control/velocity_hold.md`](../control/velocity_hold.md)）。
+1. **更换损坏电调并复飞（当前阻塞项）**：按 [`hardware/safety_and_lessons.md`](../hardware/safety_and_lessons.md) §3 完成配置核验与黑匣子清空，短飞温升验证后，再验证 IMU 前向预测对速度环等幅振荡的抑制效果（见 [`control/velocity_hold.md`](../control/velocity_hold.md) §3.4）。
 2. **IMU 内参六面标定与时间抖动优化（可选提精）**：[`imu_intrinsics.yaml`](../../../flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml) 当前保持中性（`imu_intrinsics_enable: false`），`T_body_tof` 仍为尺量名义值；MSP IMU 时间戳抖动（`dt std = 1.58 ms`）可在采集侧进一步平滑。
-3. **大场景多回环评测与脱机运维**：待补充跨房间长航时多回环定量精度评测、地图持久化导出，以及电池上电自启（`FLYRAT_AUTOSTART=1`）+ WiFi 遥测全流程实测。
+3. **`loop_mapper` 的 ToF 无效回退高度**：旧关键帧无 ToF 时 PnP 地面高度写死 `1.0 m`，挑高 > 3.5 m 场地需改为 VIO 高度。
+4. **大场景多回环评测与脱机运维**：待补充跨房间长航时多回环定量精度评测、地图持久化导出，以及电池上电自启（`FLYRAT_AUTOSTART=1`）+ WiFi 遥测全流程实测。

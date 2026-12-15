@@ -9,6 +9,7 @@
 1. [`status/project_status.md`](status/project_status.md)：当前硬件平台、架构总览、已完成模块、实测指标与下一步计划。
 2. [`build_and_run.md`](build_and_run.md)：全栈编译、单测、固件刷写、RK3566 交叉编译、机载 SLAM/建图与 ROS 2 启动命令。
 3. 按任务选择专题文档：
+   - **改飞控配置/上电/飞行前必读**：硬件安全红线、事故复盘与核验清单 → [`hardware/safety_and_lessons.md`](hardware/safety_and_lessons.md)
    - BETAFPV CUBE G4 定制固件与串口配置 → [`hardware/betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md)
    - 实机传感器转发、线协议与机载 bag → [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md)
    - 单目相机/IMU 原始录制与 Kalibr 标定 → [`calibration/raw_recording.md`](calibration/raw_recording.md)
@@ -27,6 +28,7 @@
 |---|---|
 | 项目状态、硬件规格与实测里程碑 | [`status/project_status.md`](status/project_status.md) |
 | 编译、测试、交叉构建、部署与日常运行命令 | [`build_and_run.md`](build_and_run.md) |
+| 会损坏硬件的操作、事故复盘、配置核验清单、黑匣子导出与平台踩坑 | [`hardware/safety_and_lessons.md`](hardware/safety_and_lessons.md) |
 | BETAFPV CUBE G4 固件补丁、编译、DFU 刷写与 CLI 配置 | [`hardware/betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md) |
 | 单目 OV9281 / 单颗 ToF / IMU 转发、线协议与 `FLYRATB2` bag | [`hardware/sensor_forwarding.md`](hardware/sensor_forwarding.md) |
 | 原始传感器录制、导出与 Kalibr 单目+IMU 标定 | [`calibration/raw_recording.md`](calibration/raw_recording.md) |
@@ -53,7 +55,7 @@
 ## 目录总览
 
 - **`status/`**：[`project_status.md`](status/project_status.md)
-- **`hardware/`**：[`betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md)、[`sensor_forwarding.md`](hardware/sensor_forwarding.md)
+- **`hardware/`**：[`safety_and_lessons.md`](hardware/safety_and_lessons.md)、[`betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md)、[`sensor_forwarding.md`](hardware/sensor_forwarding.md)
 - **`calibration/`**：[`raw_recording.md`](calibration/raw_recording.md)
 - **`odometry/`**：[`overview.md`](odometry/overview.md)、[`coordinates.md`](odometry/coordinates.md)、[`performance.md`](odometry/performance.md)、[`imu_vio_input_eval.md`](odometry/imu_vio_input_eval.md)
 - **`estimation/`**：[`velocity.md`](estimation/velocity.md)

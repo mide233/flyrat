@@ -1,6 +1,6 @@
 # 下视 ToF + VIO 垂直状态与速度估计
 
-最后更新：2026-12-09
+最后更新：2026-12-15
 
 本文说明新版单目平台中**三维速度观测**与**垂直高度/爬升率估计**的融合架构。
 
@@ -44,6 +44,10 @@
   - 1-DoF 卡方门控：`chi2 <= 3.841`（95% 置信度），观测标准差默认 `tof_sigma_m = 0.10 m`（`--tof-ekf-sigma` 可调，可用 `--no-tof-ekf` 关闭）；
   - 静默重锚：若连续 `15` 次（约 1.5 s）稳定观测到新的平坦表面，自动无跳变地重锚 `tof_ground_ref_z`。
 - 障碍物高度仍通过 `project_tof_points()`（`|gyro| <= 2.5 rad/s`）忠实写入 2.5D 高程地图。
+
+## 3.1 控制侧 200 Hz IMU 前向预测
+
+VIO 输出（25 Hz，延迟约 40–70 ms）在送入速度控制器前，由 [`imu_predictor`](../../../libflyrat/src/estimation/imu_predictor.cpp) 以 VIO 状态与在线 IMU 零偏为锚点，用其后的 200 Hz IMU 外推到当前时刻，并导出平均世界加速度作为 D 项。`odometry::Result` 为此新增 `bias_accel / bias_gyro / bias_valid`。算法、参数与离线评估见 [`control/velocity_hold.md`](../control/velocity_hold.md) §3.4。该预测只用于控制，不改变发布给建图/Foxglove 的里程计输出。
 
 ## 4. `VerticalKalmanFilter` 诊断角色
 

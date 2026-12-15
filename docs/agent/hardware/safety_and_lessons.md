@@ -1,0 +1,143 @@
+# 硬件安全红线与实战经验
+
+最后更新：2026-12-15
+
+本文档沉淀**已经造成或可能造成硬件损坏的操作**，以及开发/飞行中踩过的坑。凡涉及 BETAFPV CUBE G4 飞控配置、RK3566 部署、动力电上电的改动，动手前先读第 1–3 节。
+
+> 置信度约定：**[已证实]** = 有源码/日志/实测直接证据；**[推断]** = 与证据相符但未被数据直接证明，不得当作定论。
+
+---
+
+## 1. 事故复盘：2026-12-12 二飞后一路电调损坏
+
+### 1.1 事实
+
+- 二飞（`full` 模式，连续约 80 s，室内悬停为主，末段下降速度约 −1 m/s）结束后，准备三飞时发现电调损坏（具体是哪一路、什么现象未记录）。
+- 飞控主控（STM32G474、ICM42605、DPS310、SPI Flash、USB）经 CLI `status` 复核均正常。
+- 实机飞控读出的 `dshot_bidir = OFF`，而仓库基准配置 [`betafpv_g473_flyrat.txt`](../../../firmware/configs/betafpv_g473_flyrat.txt) 与更早 `2025.12.2` 黑匣子头（`dshot_bidir:1`）里都是 **ON**。`diff` 输出里不出现 `dshot_bidir`，因为 OFF 是默认值，**`diff` 看不到“少了什么”**。
+
+### 1.2 已证实的机制
+
+- Betaflight 在 `validateAndFixConfig()` 中：只要电机协议不是 DShot，就静默把 `useDshotTelemetry`（即 `dshot_bidir`）置为 `false`（子模块 `src/main/config/config.c:515-516`）。
+- 我们在无桨 HIL 台架测试时使用 `set motor_pwm_protocol = DISABLED`（见 [`control/velocity_hold.md`](../control/velocity_hold.md) §4.2）。**[已证实]** 这一步会把 `dshot_bidir` 清零，之后改回 `DSHOT300` **不会**自动恢复。
+- 后果：双向 DShot 回传（eRPM）关闭 → **RPM 滤波整体失效**，仅剩 1 个动态陷波（`dyn_notch_count = 1`, `dyn_notch_q = 500`）与陀螺低通。
+
+### 1.3 未证实 / 不知道的
+
+- **[推断]** 一飞、二飞是否全程运行在 `dshot_bidir = OFF` 下：与证据相符（恢复协议时没有重设该项），但没有该时段的配置快照。
+- **[推断]** RPM 滤波失效 → D 项高频噪声增大 → 电调/电机发热，是否导致了烧毁：**没有数据支持或否定**。一飞悬停振动实测是干净的（`|a|_sd = 0.82–0.96 m/s²`），所以“噪声一定很大”并不成立。
+- **根因未确认。** 同样可能的因素还有：电调本身质量/散热、二飞末段较快落地时桨叶触地或堵转、80 s 连续室内悬停散热差、焊点/供电问题。
+- **没有黑匣子可查**：飞控 16 MB Flash 在 `2025.12.2` 旧固件阶段就已写满（见 §4），刷 `2025.12.6` 后的所有飞行均未被记录。RK3566 上二飞的 `sensor_bag.bin` 与 `control_*.csv` 又因无 RTC 文件名碰撞被截断（已用 `run_seq` 修复，见 §5.1），所以事故前后飞控侧的电流、电机输出、eRPM 均无记录。
+
+### 1.4 结论
+
+把 `dshot_bidir` 静默丢失当作**确定的配置缺陷**修复并防呆；但不要对外宣称它就是烧电调的原因。换件后首飞按 §3.3 做温升与黑匣子验证，用数据来判断。
+
+---
+
+## 2. 会损坏硬件或造成危险的操作清单
+
+| # | 禁止/必须 | 原因 | 证据 |
+|---|---|---|---|
+| 1 | 切换 `motor_pwm_protocol`（含 `DISABLED`）后，**必须重新检查 `dshot_bidir`**，恢复为 `ON` | 非 DShot 协议会静默清零 `dshot_bidir`，恢复协议不会还原 | **[已证实]** 子模块 `config.c:515` |
+| 2 | 改完任何飞控设置后，**用 `get` 逐项核对，不要只看 `diff`** | OFF 等默认值在 `diff` 中不可见 | §1.1 |
+| 3 | 台架通电调试一律**先拆桨**；HIL 用 `motor_pwm_protocol = DISABLED` 做电机物理锁死，并在恢复后走 §3 清单 | 误触发 `MSP OVERRIDE` + 解锁会让电机真转 | 控制器 HIL 验收 |
+| 4 | 动力电池**不要**在 DFU 刷写、`bl` 进入 bootloader、CLI `defaults`/`exit` 期间接入 | 飞控重启/复位期间电机输出状态不确定 | 通用规程 |
+| 5 | 首次给新电调/新板上电：**限流电源或烟雾阻断器**，无桨查 4 路电机方向与双向 DShot 错误率 | 短路/反接在第一次上电就会烧 | 通用规程 |
+| 6 | 新电调首飞只悬停 **20–30 s** 即落地，**手摸电机与电调温度** | 长时间悬停无前飞气流，散热最差 | §1 |
+| 7 | **起飞前清空黑匣子**（`flash_erase`），降落后立即检查是否写满 | Betaflight 黑匣子写满即停，不会覆盖；写满后所有飞行均无记录 | §4 |
+| 8 | 同一时刻只能有一个进程占用 `/dev/ttyS3`（MSP）、`/dev/video10`、`/dev/i2c-2` | 多进程抢占会导致 `EBUSY` 或 MSP 乱序；`flyrat_pilot` 运行中不要再启动 `sensor_forwarder`/`raw_recorder` | `build_and_run.md` §8 |
+| 9 | 不要在多个硬件 UART 上同时开 MSP | `validateAndFixSerialConfig()` 会在重启后静默重置串口配置 | [`betafpv_g4_firmware.md`](betafpv_g4_firmware.md) §3 |
+| 10 | 刷固件/改配置后，**不要拿未经验证的 `save` 后配置直接上桨**，必须重新走 §3 | 配置丢失是静默的 | §1 |
+
+---
+
+## 3. 配置变更后核验清单（每次刷固件 / 恢复协议 / 换飞控后必做）
+
+仅 USB 供电、**拆桨、断开动力电**。`screen /dev/ttyACM0 115200` 或脚本发送 `#` 进入 CLI。
+
+### 3.1 逐项 `get` 核对
+
+| 命令 | 期望值 | 备注 |
+|---|---|---|
+| `get motor_pwm_protocol` | `DSHOT300` | `DISABLED` 仅限无桨 HIL |
+| `get dshot_bidir` | **`ON`** | 见 §1，最容易漏 |
+| `get motor_poles` | `12` | 影响 RPM 滤波换算 |
+| `get pid_process_denom` | `2` | 4 kHz PID |
+| `get angle_limit` | `20` | 与控制器 `pulse_tilt_deg = 20` 配套 |
+| `get roll_rc_rate` / `get roll_srate` / `get roll_expo` | `30` / `30` / `0` | 线性 ACTUAL 速率，俯仰同理 |
+| `get serialrx_provider` | `SBUS` | |
+| `get msp_override_channels_mask` | `15` | 仅 AETR |
+| `get serial_update_rate_hz` | `500` | 否则 MSP IMU 封顶 100 Hz |
+| `aux`（`diff` 中） | `aux 1 1 6 1300 1700`(ANGLE)、`aux 4 50 3 1700 2100`(MSP OVERRIDE) | |
+
+最直接的办法：`diff all`，与 [`betafpv_g473_flyrat.txt`](../../../firmware/configs/betafpv_g473_flyrat.txt) 逐行对照，**确认 `set dshot_bidir = ON` 存在**。
+
+### 3.2 无桨通电确认
+
+1. Betaflight Configurator → Motors 页（或 `status`）确认 4 路电机转速回传，**DShot 错误率接近 0%**；
+2. `Arming disable flags` 无异常项；
+3. 4 路电机方向、桨型（顺/逆）核对。
+
+### 3.3 首飞
+
+1. 起飞前 `flash_erase` 清黑匣子并确认 `used = 0`；
+2. 系留/低空悬停 **20–30 s** 落地，手摸电机与电调温升；
+3. 导出黑匣子，确认 `axisD` 噪声与基线接近（旧 `2025.12.2` 整段 85 s 日志 `axisD[0/1]` std ≈ 4.5 / 5.9）、四路 `eRPM` 均衡后再放开长时间飞行。
+
+---
+
+## 4. Betaflight 黑匣子（板载 16 MB SPI Flash）
+
+- **写满即停，不循环覆盖。** 本项目配置（`blackbox_sample_rate = 1/4`，4 kHz PID）实测约 **36 KB/s**，16 MB ≈ **7.7 分钟**飞行数据。每个飞行日开始前必须清空。
+- 查询占用：MSP `MSP_DATAFLASH_SUMMARY (70)`，`used == total` 即已写满；CLI `flash_info`。
+- 清空：CLI `flash_erase`，之后再查一次 `used` 确认为 0。
+- 导出（MSPv2，经 USB `/dev/ttyACM0`）：请求 `MSP_DATAFLASH_READ (71)`，载荷 `uint32 addr, uint16 size, uint8 allowCompression(=0)`；应答 `uint32 addr, uint16 size, uint8 isCompressed, data[]`。实测约 **93 KB/s**（16 MB 约 3 分钟）。
+- 切分：文件按 `H Product:Blackbox flight data recorder` 头部分隔，每个头对应一次解锁会话，再交给 `blackbox_decode`。
+- `blackbox_decode` 来自 Betaflight `blackbox-tools`，需要自行编译；**不要依赖 `/tmp` 下的临时副本**（会随容器清理消失）。
+- 一个易误判点：旧固件黑匣子里 `motorOutput:238,2047`、`motor[x]` 是 DShot 值（~48–2047），不是 0–1000。
+
+---
+
+## 5. 平台踩坑与经验
+
+### 5.1 RK3566（TaiShanPi，Buildroot）
+
+- **无 RTC**：冷启动时钟为 `2017-08-04 09:00:xx`，`chronyd` 同步后会向前跳到真实日期。
+  - 日志/bag 文件名曾因此碰撞导致二飞数据被截断；现已由 `/userdata/flyrat/data/run_seq`（持久自增，文件名前缀 `r0001_`…）解决，见 [`.script/deploy_pilot_autostart.sh`](../../../.script/deploy_pilot_autostart.sh)。
+  - 所有控制/管线时钟已改用单调时钟 `ClockMapper`，不受 `chronyd` 跳变影响（曾导致 `flyrat_pilot` 把所有帧判为过期而冻死）。
+- **接 ADB 线可能导致整机重启**，起飞前后都不要依赖插拔 ADB；飞行时用 WiFi（`ssh flyrat`，`root@192.168.5.220`）。
+- **WiFi 传大文件会卡死**（AP6212 TX 弱，`scp` 150 MB 停滞）：大 bag 用 ADB 拉取，WiFi 只做监控和小文件。
+- 板上**没有 `python3`、busybox 没有 `nc`**：分析 bag 要么 ADB 拉回主机，要么交叉编译静态 C 小工具。
+- 自启策略：`flyrat_pilot` 运行超过 60 s 后**不会被自动重启**（避免空中重启后重新接管 MSP）；仅 60 s 内的启动失败会重试 3 次。
+- 服务器重启会终止主机侧 `foxglove_bridge` 与 `pilot_bridge_node`，回放前需手动重启。
+
+### 5.2 Betaflight 固件行为
+
+- `MSP 243`（`MSP_RAW_RC_ORIGINAL`）仅在 `AUX4`（`BOXMSPOVERRIDE`）拨高时才 `valid=1`；因此悬停油门学习只能放在接管前 `0.5 s` 的 `kWait` 窗口内。
+- 线性 ANGLE 映射：`rc_rate == srate == 30`、`expo = 0`、`angle_limit = 20` 时，杆量 → 目标角为严格 1:1 线性；改任何一项都会破坏控制器的 `pulse_tilt_deg` 假设。
+- 真实悬停油门（新机架）**0.41–0.44**，默认 `hover_throttle = 0.43`；不要沿用旧机架的 0.5。
+
+### 5.3 VIO / 估计
+
+- 带桨飞行的加速度噪声远大于静态：`acc_noise_scale` 必须 **3.5**（1.5 会在激进动作时与 ToF 打架、锁死 ToF 更新进而发散；扫描 3.0–4.5 内最优）。
+- 时间戳间隔 > 0.35 s 或 `|v| > 8 m/s` 会触发 `kLost` 自动复位，不要关闭。
+- 6-DoF OpenVINS 的 `z_odom/vz` 为垂直控制主源；ToF 仅做受门控的 EKF 更新与低空保护，物体从下方掠过不应影响高度。
+
+### 5.4 VL53L5CX ToF 量程（最大约 3.5–4 m）
+
+- 驱动只接受 `target_status` 为 5/9 的区域；`project_tof_points()` 与 `extract_downward_height()` 的 `max_range_m = 3.5 m`，超出返回无效。
+- 光流-ToF 测速辅助只在 `0.10–3.0 m` 使用。
+- 高度超出量程时自动退化为纯 VIO + IMU，高度控制不受影响（垂直主源为 OpenVINS）。
+- **已知遗留**：[`loop_mapper.cpp`](../../../libflyrat/src/mapping/loop_mapper.cpp) 中旧关键帧 `tof_valid == false` 时，回环 PnP 的地面高度回退值写死为 `1.0 m`；在挑高 > 3.5 m 的场地会引入尺度误差，需改为使用 VIO 高度。
+
+---
+
+## 6. 飞行日工作流（建议）
+
+1. 主机：`git status` 干净、最新二进制已部署（核对 `md5sum`）；
+2. 飞控：§3.1 核对 + `flash_erase`；
+3. RK3566：`run_seq` 已递增、`/userdata` 剩余空间 > 2 GB、WiFi 可 `ssh flyrat`；
+4. 起飞前**拔掉 ADB**，确认 `S60flyrat-pilot` 自启；
+5. 首飞新硬件：悬停 20–30 s → 落地摸温度 → 导出黑匣子与 `control_*.csv` → 再放开；
+6. 降落后：先 `ssh flyrat` 拉 `control_*.csv`/日志，再用 ADB 拉 bag，导出黑匣子并检查是否写满。

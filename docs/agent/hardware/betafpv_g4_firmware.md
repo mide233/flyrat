@@ -1,6 +1,6 @@
 # BETAFPV CUBE G4 定制固件与串口配置
 
-最后更新：2026-12-07
+最后更新：2026-12-15
 
 本文档记录新版飞控 **BETAFPV CUBE G4**（目标名 `BETAFPVG473_V3`）的定制 Betaflight 固件构建、DFU 刷写、CLI 配置与硬件验收结果。
 
@@ -68,3 +68,9 @@
 - **RK3566 `/dev/ttyS3 @ 921600` 链路压测**：
   - 3 秒连续轮询 `MSP_RAW_IMU`：**601 帧（200.2 Hz）**，校验错 `0`，超时 `0`，平均延迟 `1.00 ms`；
   - 水平静置原始计数 `acc = (18, -4, 2068)`（换算后 `z ≈ +9.90 m/s²`，标准 FLU）、`gyro = (0, 0, 0)`。
+
+## 5. 配置恢复与黑匣子（2026-12-15 补充）
+
+- **`dshot_bidir` 陷阱**：[`betafpv_g473_flyrat.txt`](../../../firmware/configs/betafpv_g473_flyrat.txt) 中为 `set dshot_bidir = ON`。固件在电机协议不是 DShot 时（含无桨 HIL 用的 `DISABLED`）会静默将其清零，改回 `DSHOT300` 后不会恢复，且 `diff` 里看不到（OFF 是默认值）。每次改协议/刷固件后必须 `get dshot_bidir` 确认为 `ON`。完整核验清单与事故复盘见 [`safety_and_lessons.md`](safety_and_lessons.md)。
+- **黑匣子**：板载 16 MB Flash 写满即停，不会覆盖；`2025.12.6` 阶段的飞行曾因 Flash 被旧固件日志占满而全部未记录。每个飞行日前 `flash_erase`，导出方法见 [`safety_and_lessons.md`](safety_and_lessons.md) §4。
+
