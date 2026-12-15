@@ -84,6 +84,7 @@ BRIEF_PATTERN="${BRIEF_PATTERN:-${REPO_ROOT}/libflyrat/configs/vocab/brief_patte
 IMU_CONFIG="${IMU_CONFIG:-${REPO_ROOT}/flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml}"
 HOVER="${FLYRAT_HOVER_THROTTLE:-0.43}"
 RATE="${FLYRAT_CONTROL_RATE:-50}"
+RECORD_DEFAULT="${FLYRAT_RECORD:-0}"
 AUTOSTART="${FLYRAT_AUTOSTART:-1}"
 case "${AUTOSTART}" in
 0 | 1) ;;
@@ -123,7 +124,7 @@ POSE_ADDRESS="\${FLYRAT_POSE_ADDRESS:-0.0.0.0}"
 POSE_PORT="\${FLYRAT_POSE_PORT:-5001}"
 # FLYRAT_RECORD=1 also writes the raw FLYRATB2 bag next to the CSV logs. It is
 # opt-in because the control launcher is the autostart entry point.
-RECORD="\${FLYRAT_RECORD:-0}"
+RECORD="\${FLYRAT_RECORD:-${RECORD_DEFAULT}}"
 RAW="\$BASE/raw"
 
 mkdir -p "\$BASE/data/log" "\$BASE/data/control" "\$BASE/data/traj" "\$RAW"
