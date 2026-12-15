@@ -239,6 +239,38 @@ void VelocityController::updateMeasurementDerivatives(
         dvz_filt_ = 0.0;
         return;
     }
+
+    // Prefer direct IMU-predicted world acceleration when available: eliminates
+    // 25 Hz finite-difference phase lag and VIO EKF innovation derivative spikes.
+    if (input.accel_valid && input.accel_world.allFinite() && input.dt_s > 1e-4) {
+        const double c = std::cos(input.yaw_rad);
+        const double s = std::sin(input.yaw_rad);
+        const double raw_ax_h = clampValue(
+            c * input.accel_world.x() + s * input.accel_world.y(), -10.0, 10.0);
+        const double raw_ay_h = clampValue(
+            s * input.accel_world.x() - c * input.accel_world.y(), -10.0, 10.0);
+        const double raw_az_w = clampValue(input.accel_world.z(), -10.0, 10.0);
+
+        const double dt = clampValue(input.dt_s, 0.001, 0.1);
+        const double tau_h = std::max(0.0, config_.horizontal_d_lpf_s);
+        const double alpha_h = tau_h > 0.0 ? dt / (tau_h + dt) : 1.0;
+        dvx_filt_ += alpha_h * (raw_ax_h - dvx_filt_);
+        dvy_filt_ += alpha_h * (raw_ay_h - dvy_filt_);
+
+        const double tau_v = std::max(0.0, config_.vertical_d_lpf_s);
+        const double alpha_v = tau_v > 0.0 ? dt / (tau_v + dt) : 1.0;
+        dvz_filt_ += alpha_v * (raw_az_w - dvz_filt_);
+
+        prev_vx_h_ = vx_h;
+        prev_vy_h_ = vy_h;
+        prev_vz_w_ = vz_w;
+        if (input.vio_stamp_s > 0.0) {
+            last_deriv_vio_stamp_s_ = input.vio_stamp_s;
+        }
+        have_prev_v_ = true;
+        return;
+    }
+
     const bool has_stamp = input.vio_stamp_s > 0.0;
     if (!have_prev_v_) {
         prev_vx_h_ = vx_h;

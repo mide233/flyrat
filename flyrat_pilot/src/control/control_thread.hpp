@@ -20,6 +20,7 @@
 
 #include "app_options.hpp"
 #include "core/clock_mapper.hpp"
+#include "core/imu_buffer.hpp"
 #include "flyrat/estimation/tof_height.hpp"
 #include "flyrat/hardware/tof.hpp"
 #include "flyrat/msp_interact.hpp"
@@ -41,13 +42,19 @@ struct ControlState {
     double fc_roll_rad = 0.0;
     double fc_pitch_rad = 0.0;
     double fc_yaw_rad = 0.0;
+    Eigen::Vector3d position_world = Eigen::Vector3d::Zero();
     Eigen::Vector3d velocity_world = Eigen::Vector3d::Zero();
     Eigen::Quaterniond body_to_world = Eigen::Quaterniond::Identity();
+    Eigen::Vector3d bias_accel = Eigen::Vector3d::Zero();
+    Eigen::Vector3d bias_gyro = Eigen::Vector3d::Zero();
+    bool bias_valid = false;
     std::array<std::uint16_t, 16> raw_rc {};
     double raw_rc_stamp_s = 0.0;
     double status_stamp_s = 0.0;
     double attitude_stamp_s = 0.0;
     double vio_stamp_s = 0.0;
+    double vio_epoch_s = 0.0;
+    double vio_time_offset_s = 0.0;
 };
 
 struct ControlSnapshot {
@@ -58,6 +65,7 @@ struct ControlSnapshot {
 struct ControlThreadContext {
     const Options* options = nullptr;
     const ClockMapper* clock = nullptr;
+    const ImuBuffer* imu_buffer = nullptr;
     ControlSnapshot* snapshot = nullptr;
     std::mutex* tof_mutex = nullptr;
     std::optional<flyrat::hardware::TofFrame>* latest_down_tof = nullptr;

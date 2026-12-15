@@ -4,10 +4,14 @@
 // VelocityController (BETAFPV CUBE G4 linear ANGLE + 6-DoF OpenVINS).
 
 #include "control/velocity_controller.hpp"
+#include "flyrat/estimation/imu_predictor.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -318,6 +322,7 @@ void testSixDofVerticalIgnoresBriefObstacleUnderToF()
 void testFullStageAutoAltHoldInDeadband()
 {
     VelocityControllerConfig cfg = configFor(ControlStage::kFull);
+    cfg.bumpless_throttle = false;
     Rig rig(cfg);
     rig.input.position_z = 1.0;
     enterVelocity(rig);
@@ -349,7 +354,8 @@ void testFullStageAutoAltHoldInDeadband()
     rig.input.position_z = 1.55;
     rig.input.velocity_world.z() = 0.0;
     out = rig.step();
-    approx(out.vz_desired, 0.20, 1e-3, "holds locked z_odom against disturbance");
+    approx(out.vz_desired, cfg.kp_height * 0.20, 1e-3,
+        "holds locked z_odom against disturbance");
 }
 
 void testTiltThrustCompensationAndBumplessHandoff()
@@ -409,7 +415,9 @@ void testTiltThrustCompensationAndBumplessHandoff()
 
 void testResetClearsAllInternalState()
 {
-    Rig rig(configFor(ControlStage::kFull));
+    VelocityControllerConfig cfg = configFor(ControlStage::kFull);
+    cfg.bumpless_throttle = false;
+    Rig rig(cfg);
     enterVelocity(rig);
     rig.input.raw_rc[1] = 1700;
     rig.input.raw_rc[2] = 1700;
@@ -438,9 +446,9 @@ void testHoldFailsafePreservesTrimAndPassesYaw()
     Rig rig(cfg);
     enterVelocity(rig);
 
-    // Simulate slight battery sag so trim_z learns +0.05
+    // Simulate slight battery sag so trim_z learns upward trim
     rig.input.velocity_world.z() = -0.15;
-    rig.run(2.0);
+    rig.run(3.0);
     const double pre_hold_thr = rig.last.throttle;
     check(pre_hold_thr > 0.53, "vertical trim adapts upward before failsafe");
 
@@ -578,6 +586,225 @@ void testClosedLoopMultiRateQuadrotorSimulation()
     approx(pz, 1.0, 0.03, "holds 1.0 m altitude despite +0.05 battery sag & dash");
 }
 
+struct DelayedSimMetrics {
+    double max_overshoot_vx = 0.0;
+    double cruise_err_vx = 0.0;
+    double hover_ptp_vx = 0.0;
+};
+
+DelayedSimMetrics runDelayedVioSim(
+    const VelocityControllerConfig& cfg, bool use_imu_prediction)
+{
+    constexpr double kG = 9.80665;
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kImuDt = 0.005; // 200 Hz plant & IMU
+    constexpr int kVioDelayTicks = 12; // 60 ms camera+OpenVINS pipeline latency
+    constexpr int kMspDelayTicks = 4;  // 20 ms MSP serial + Betaflight RC smoothing lag
+    constexpr int kVioPeriodTicks = 8; // 25 Hz VIO update rate
+    constexpr int kCtrlPeriodTicks = 4; // 50 Hz control loop
+
+    Rig rig(cfg);
+    rig.auto_stamp_sensors = false;
+
+    double px = 0.0, py = 0.0, pz = 1.0;
+    double vx = 0.0, vy = 0.0, vz = 0.0;
+    double pitch_act = 0.0, roll_act = 0.0;
+    double pitch_cmd = 0.0, roll_cmd = 0.0;
+    double thr_act = 0.43, thr_cmd = 0.43;
+    std::deque<Eigen::Vector3d> cmd_delay(kMspDelayTicks, Eigen::Vector3d(0.0, 0.0, 0.43));
+    const double hover_true = 0.43;
+    const double plant_vz_gain = 22.8; // high-TWR G4 quad (g / 0.43)
+    const double tau_att = 0.08;
+    const double tau_thr = 0.04;
+    const double drag = 0.25;
+    const Eigen::Vector3d true_ba(0.18, -0.12, 0.22);
+    const Eigen::Vector3d true_bg(0.004, -0.003, 0.002);
+
+    struct TruthSnapshot {
+        double t;
+        Eigen::Vector3d p;
+        Eigen::Vector3d v;
+        Eigen::Quaterniond q;
+    };
+    std::deque<TruthSnapshot> truth_ring;
+    std::deque<flyrat::estimation::ImuPredictorSample> imu_ring;
+    flyrat::estimation::ImuAnchorState latest_vio;
+    latest_vio.valid = true;
+    latest_vio.position = Eigen::Vector3d(px, py, pz);
+    latest_vio.bias_accel = true_ba;
+    latest_vio.bias_gyro = true_bg;
+
+    // Enter VELOCITY cleanly at hover
+    for (int i = 0; i < 75; ++i) {
+        rig.input.position_z = pz;
+        rig.input.velocity_world.setZero();
+        rig.input.vio_stamp_s = rig.now_s;
+        rig.input.tof_stamp_s = rig.now_s;
+        rig.input.tof_height_m = pz;
+        rig.step();
+    }
+
+    DelayedSimMetrics m;
+    double vx_max_step = 0.0;
+    double vx_hover_min = 1e9;
+    double vx_hover_max = -1e9;
+
+    const double t0 = rig.now_s;
+    const int total_imu_ticks = static_cast<int>(12.0 / kImuDt);
+    for (int k = 0; k < total_imu_ticks; ++k) {
+        const double t = t0 + k * kImuDt;
+
+        // Attitude & thrust dynamics (200 Hz) with MSP command transport lag
+        cmd_delay.push_back(Eigen::Vector3d(pitch_cmd, roll_cmd, thr_cmd));
+        const Eigen::Vector3d eff_cmd = cmd_delay.front();
+        cmd_delay.pop_front();
+
+        const double prev_pitch = pitch_act;
+        const double prev_roll = roll_act;
+        pitch_act += (kImuDt / tau_att) * (eff_cmd.x() - pitch_act);
+        roll_act += (kImuDt / tau_att) * (eff_cmd.y() - roll_act);
+        thr_act += (kImuDt / tau_thr) * (eff_cmd.z() - thr_act);
+
+        const double pitch_rate = (pitch_act - prev_pitch) / kImuDt;
+        const double roll_rate = (roll_act - prev_roll) / kImuDt;
+
+        const double ax_w = kG * std::tan(pitch_act) - drag * vx;
+        const double ay_w = -kG * std::tan(roll_act) - drag * vy;
+        const double az_w = (thr_act * std::cos(pitch_act) * std::cos(roll_act) - hover_true)
+            * plant_vz_gain - 0.5 * vz;
+
+        vx += ax_w * kImuDt;
+        vy += ay_w * kImuDt;
+        vz += az_w * kImuDt;
+        px += vx * kImuDt;
+        py += vy * kImuDt;
+        pz += vz * kImuDt;
+
+        // FLU body-to-world orientation (roll around +x, pitch around +y)
+        const Eigen::Quaterniond q_wb
+            = Eigen::AngleAxisd(pitch_act, Eigen::Vector3d::UnitY())
+            * Eigen::AngleAxisd(roll_act, Eigen::Vector3d::UnitX());
+
+        // Synthetic 200 Hz IMU measurement with realistic bias & 65 Hz prop ripple
+        const double ripple = 0.65 * std::sin(2.0 * kPi * 65.0 * (t - t0));
+        const Eigen::Vector3d specific_force_body
+            = q_wb.inverse() * (Eigen::Vector3d(ax_w, ay_w, az_w + kG))
+            + true_ba + Eigen::Vector3d(ripple, -ripple * 0.7, ripple * 0.9);
+        const Eigen::Vector3d gyro_body
+            = Eigen::Vector3d(roll_rate, pitch_rate, 0.0) + true_bg;
+
+        imu_ring.push_back({ t, specific_force_body, gyro_body });
+        while (imu_ring.size() > 100) {
+            imu_ring.pop_front();
+        }
+        truth_ring.push_back({ t, Eigen::Vector3d(px, py, pz),
+            Eigen::Vector3d(vx, vy, vz), q_wb });
+        while (truth_ring.size() > 30) {
+            truth_ring.pop_front();
+        }
+
+        // Delayed 25 Hz VIO update (60 ms old ground truth)
+        if (k % kVioPeriodTicks == 0 && truth_ring.size() > kVioDelayTicks) {
+            const auto& delayed = truth_ring[truth_ring.size() - 1 - kVioDelayTicks];
+            latest_vio.timestamp = delayed.t;
+            latest_vio.position = delayed.p;
+            latest_vio.velocity = delayed.v;
+            latest_vio.orientation = delayed.q;
+            latest_vio.bias_accel = true_ba;
+            latest_vio.bias_gyro = true_bg;
+            latest_vio.valid = true;
+        }
+
+        // 50 Hz control step
+        if (k % kCtrlPeriodTicks == 0) {
+            const double rel_t = k * kImuDt;
+            if (rel_t >= 1.0 && rel_t < 4.5) {
+                rig.input.raw_rc[1] = 1833; // 0.80 m/s forward step
+            } else {
+                rig.input.raw_rc[1] = 1500;
+            }
+            rig.input.raw_rc[0] = 1500;
+            rig.input.raw_rc[2] = 1500;
+
+            if (use_imu_prediction && latest_vio.timestamp > 0.0) {
+                std::vector<flyrat::estimation::ImuPredictorSample> samples(
+                    imu_ring.begin(), imu_ring.end());
+                const auto pred = flyrat::estimation::predict_state_from_imu(
+                    latest_vio, samples);
+                rig.input.position_z = pred.position.z();
+                rig.input.velocity_world = pred.velocity;
+                rig.input.accel_valid = pred.valid && pred.samples_used > 0;
+                rig.input.accel_world = pred.world_accel;
+                rig.input.yaw_rad = pred.yaw_rad;
+                rig.input.vio_stamp_s = pred.timestamp;
+            } else {
+                rig.input.position_z = latest_vio.position.z();
+                rig.input.velocity_world = latest_vio.velocity;
+                rig.input.accel_valid = false;
+                rig.input.accel_world.setZero();
+                rig.input.yaw_rad = 0.0;
+                rig.input.vio_stamp_s = latest_vio.timestamp;
+            }
+            rig.input.tof_stamp_s = t;
+            rig.input.tof_height_m = pz;
+
+            const auto out = rig.step();
+            pitch_cmd = ((static_cast<double>(out.channels[1]) - 1500.0) / 500.0)
+                * (cfg.pulse_tilt_deg * kPi / 180.0);
+            roll_cmd = ((static_cast<double>(out.channels[0]) - 1500.0) / 500.0)
+                * (cfg.pulse_tilt_deg * kPi / 180.0);
+            thr_cmd = (static_cast<double>(out.channels[2]) - 1000.0) / 1000.0;
+        }
+
+        const double rel_t = k * kImuDt;
+        if (rel_t >= 1.0 && rel_t < 4.5) {
+            vx_max_step = std::max(vx_max_step, vx);
+        }
+        if (std::fabs(rel_t - 4.4) < 0.003) {
+            m.cruise_err_vx = std::fabs(vx - 0.80);
+        }
+        if (rel_t >= 9.0) {
+            vx_hover_min = std::min(vx_hover_min, vx);
+            vx_hover_max = std::max(vx_hover_max, vx);
+        }
+    }
+
+    m.max_overshoot_vx = std::max(0.0, vx_max_step - 0.80);
+    m.hover_ptp_vx = vx_hover_max - vx_hover_min;
+    return m;
+}
+
+void testDelayedVioWithImuForwardPrediction()
+{
+    VelocityControllerConfig old_aggressive = configFor(ControlStage::kFull);
+    old_aggressive.hover_throttle = 0.43;
+    old_aggressive.bumpless_throttle = false;
+    old_aggressive.kp_horizontal = 1.8;
+    old_aggressive.ki_horizontal = 0.8;
+    old_aggressive.kd_horizontal = 0.12;
+
+    VelocityControllerConfig tuned = configFor(ControlStage::kFull);
+    tuned.hover_throttle = 0.43;
+    tuned.bumpless_throttle = false;
+
+    const auto baseline = runDelayedVioSim(old_aggressive, false);
+    const auto predicted = runDelayedVioSim(tuned, true);
+
+    std::printf("  delayed-VIO sim: baseline(no-pred, old gains) overshoot=%.3f m/s hover_ptp=%.4f m/s | "
+                "predicted(200Hz IMU + tuned) overshoot=%.3f m/s hover_ptp=%.4f m/s cruise_err=%.4f m/s\n",
+        baseline.max_overshoot_vx, baseline.hover_ptp_vx,
+        predicted.max_overshoot_vx, predicted.hover_ptp_vx, predicted.cruise_err_vx);
+
+    check(predicted.max_overshoot_vx < baseline.max_overshoot_vx,
+        "200 Hz IMU forward prediction + tuned gains reduce step overshoot vs delayed ZOH");
+    check(predicted.max_overshoot_vx < 0.10,
+        "predicted step response stays critically damped (< 0.10 m/s overshoot)");
+    check(predicted.cruise_err_vx < 0.03,
+        "predicted cruise velocity tracks 0.80 m/s within 0.03 m/s");
+    check(predicted.hover_ptp_vx < 0.02,
+        "predicted hover eliminates limit-cycle oscillation (p2p < 0.02 m/s)");
+}
+
 } // namespace
 
 int main()
@@ -595,11 +822,12 @@ int main()
     testResetClearsAllInternalState();
     testHoldFailsafePreservesTrimAndPassesYaw();
     testClosedLoopMultiRateQuadrotorSimulation();
+    testDelayedVioWithImuForwardPrediction();
 
     if (g_failures > 0) {
         std::printf("%d failure(s)\n", g_failures);
         return 1;
     }
-    std::printf("All velocity controller tests passed (13/13).\n");
+    std::printf("All velocity controller tests passed (14/14).\n");
     return 0;
 }

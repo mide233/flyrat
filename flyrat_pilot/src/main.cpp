@@ -407,13 +407,15 @@ int main(int argc, char** argv)
                                "vy_heading,vx_desired,vy_desired,vz_desired,"
                                "vz_measured,ax,ay,pitch_deg,roll_deg,throttle,"
                                "yaw_pulse,tof_valid,tof_height,hold_height,"
-                               "roll_pulse,pitch_pulse,throttle_pulse,z_odom,hold_z\n"
+                               "roll_pulse,pitch_pulse,throttle_pulse,z_odom,"
+                               "hold_z,pred_horizon_ms\n"
                             << std::flush;
             }
 
             ControlThreadContext control_ctx;
             control_ctx.options = &options;
             control_ctx.clock = &clock;
+            control_ctx.imu_buffer = &imu_buffer;
             control_ctx.snapshot = &control_snapshot;
             control_ctx.tof_mutex = &tof_state_mutex;
             control_ctx.latest_down_tof = &latest_down_tof;

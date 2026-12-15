@@ -32,21 +32,22 @@ void printUsage(const char* program)
         << "  --control              enable VIO/ToF velocity hold (default off)\n"
         << "  --control-dry-run      compute control but do not send MSP RC\n"
         << "  --control-stage MODE   alt, forward, or full (default alt)\n"
-        << "  --hover-throttle X     hover throttle 0..1 (default 0.5)\n"
+        << "  --hover-throttle X     hover throttle 0..1 (default 0.43)\n"
         << "  --max-speed MPS        horizontal speed limit (default 1.0)\n"
         << "  --max-climb MPS        vertical speed limit (default 0.8)\n"
         << "  --max-tilt DEG         tilt limit (default 20)\n"
-        << "  --max-accel MPS2       horizontal acceleration clamp (default 2.0)\n"
+        << "  --max-accel MPS2       horizontal acceleration clamp (default 2.5)\n"
         << "  --pulse-tilt DEG       angle that maps to full stick (default 20, linear FC rates)\n"
-        << "  --kp-horizontal F      horizontal velocity P gain, 1/s (default 1.8)\n"
-        << "  --ki-horizontal F      horizontal velocity I gain, 1/s^2 (default 0.8)\n"
+        << "  --kp-horizontal F      horizontal velocity P gain, 1/s (default 1.50)\n"
+        << "  --ki-horizontal F      horizontal velocity I gain, 1/s^2 (default 0.55)\n"
         << "  --kd-horizontal F      horizontal D-on-measurement gain (default 0.12)\n"
-        << "  --kp-vertical F        vertical rate P gain, throttle per m/s (default 0.20)\n"
-        << "  --ki-vertical F        vertical rate I gain (default 0.10)\n"
-        << "  --kd-vertical F        vertical D-on-measurement gain (default 0.02)\n"
+        << "  --kp-vertical F        vertical rate P gain, throttle per m/s (default 0.18)\n"
+        << "  --ki-vertical F        vertical rate I gain (default 0.09)\n"
+        << "  --kd-vertical F        vertical D-on-measurement gain (default 0.025)\n"
         << "  --stick-deadband US    center stick deadband in us (default 25)\n"
         << "  --stick-range US       receiver half-range in us (default 410)\n"
         << "  --no-full-alt-hold     disable auto altitude lock in full throttle deadband\n"
+        << "  --no-imu-prediction    disable 200 Hz IMU forward state prediction in control\n"
         << "  --min-height M         minimum ToF height (default 0.2)\n"
         << "  --pitch-sign S         pitch output sign, +1 or -1 (default +1)\n"
         << "  --roll-sign S          roll output sign, +1 or -1 (default +1)\n"
@@ -168,6 +169,8 @@ Options parseOptions(int argc, char** argv)
             options.control_stick_half_range_us = std::stod(value("--stick-range"));
         } else if (arg == "--no-full-alt-hold") {
             options.control_full_auto_alt_hold = false;
+        } else if (arg == "--no-imu-prediction") {
+            options.imu_prediction = false;
         } else if (arg == "--horizontal-pid" || arg == "--vertical-pid") {
             // Deprecated legacy flags kept as no-op for script compatibility.
             (void)value(arg.c_str());

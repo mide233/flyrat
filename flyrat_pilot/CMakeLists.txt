@@ -132,7 +132,9 @@ if(NOT CMAKE_CROSSCOMPILING)
     tests/test_velocity_controller.cpp
     src/control/velocity_controller.cpp)
   target_include_directories(test_velocity_controller PRIVATE src)
-  target_link_libraries(test_velocity_controller PRIVATE Eigen3::Eigen)
+  target_link_libraries(test_velocity_controller PRIVATE
+    flyrat::estimation
+    Eigen3::Eigen)
   target_compile_options(test_velocity_controller PRIVATE -Wall -Wextra)
   add_test(NAME test_velocity_controller COMMAND test_velocity_controller)
 endif()

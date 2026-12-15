@@ -59,7 +59,7 @@ struct VelocityControllerConfig {
     // the FC `angle_limit` (default 20 deg).
     double pulse_tilt_deg = 20.0;
     double min_height_m = 0.2;
-    double hover_throttle = 0.5;
+    double hover_throttle = 0.43;
 
     // RC stick conditioning (SBUS receiver typical range ~1090..1910 us).
     double stick_deadband_us = 25.0;
@@ -69,8 +69,10 @@ struct VelocityControllerConfig {
     double vertical_slew_mps2 = 3.0;
 
     // Horizontal positional PI + filtered D-on-measurement gains.
-    double kp_horizontal = 1.8;
-    double ki_horizontal = 0.8;
+    // Tuned for critically damped tracking (zero limit-cycle oscillation)
+    // alongside 200 Hz IMU forward state prediction + IMU acceleration damping.
+    double kp_horizontal = 1.50;
+    double ki_horizontal = 0.55;
     double kd_horizontal = 0.12;
     double horizontal_d_lpf_s = 0.06;
     // Steady-state acceleration trim cap (m/s^2, ~4.7 deg) and per-step error
@@ -80,10 +82,10 @@ struct VelocityControllerConfig {
     double horizontal_int_error_clamp_mps = 0.30;
 
     // Vertical altitude P -> velocity PI + filtered D-on-measurement gains.
-    double kp_height = 1.0;
-    double kp_vertical = 0.20;
-    double ki_vertical = 0.10;
-    double kd_vertical = 0.02;
+    double kp_height = 0.95;
+    double kp_vertical = 0.18;
+    double ki_vertical = 0.09;
+    double kd_vertical = 0.025;
     double vertical_d_lpf_s = 0.06;
     double vertical_trim_limit = 0.20;
     double vertical_int_error_clamp_mps = 0.25;
@@ -130,6 +132,10 @@ struct VelocityControllerInput {
     double yaw_rad = 0.0;
     double position_z = 0.0;
     Eigen::Vector3d velocity_world = Eigen::Vector3d::Zero();
+    // Optional direct 200 Hz IMU world acceleration (gravity-subtracted, FLU)
+    // from ImuStatePredictor for low-lag, spike-free D-term damping.
+    bool accel_valid = false;
+    Eigen::Vector3d accel_world = Eigen::Vector3d::Zero();
 
     bool tof_valid = false;
     double tof_stamp_s = 0.0;

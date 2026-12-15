@@ -308,11 +308,22 @@ PipelineResult run_pipeline(PipelineContext& context)
                 state.vio_valid = vio_healthy;
                 state.yaw_rad = std::atan2(R_odom_body(1, 0), R_odom_body(0, 0));
                 state.position_z = fused_z;
+                state.position_world = Eigen::Vector3d(
+                    p_odom_body.x(), p_odom_body.y(), fused_z);
                 state.velocity_world = world_velocity;
                 state.body_to_world = orientation;
+                state.bias_accel = result.bias_valid
+                    ? result.bias_accel
+                    : Eigen::Vector3d::Zero();
+                state.bias_gyro = result.bias_valid
+                    ? result.bias_gyro
+                    : Eigen::Vector3d::Zero();
+                state.bias_valid = result.bias_valid;
                 state.have_body_attitude = true;
                 state.corrected_vz = fused_vz;
                 state.vertical_valid = vio_healthy;
+                state.vio_epoch_s = result.timestamp;
+                state.vio_time_offset_s = result.time_offset_s;
                 state.vio_stamp_s
                     = std::chrono::duration<double>(
                           Clock::now().time_since_epoch())

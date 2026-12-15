@@ -6,7 +6,9 @@
 #include <chrono>
 #include <iostream>
 #include <thread>
+#include <vector>
 
+#include "flyrat/estimation/imu_predictor.hpp"
 #include "flyrat/thread_name.hpp"
 
 namespace flyrat::pilot {
@@ -55,6 +57,62 @@ void run_control_thread(const ControlThreadContext& ctx)
             && now_s - snap.attitude_stamp_s <= 0.5;
         const bool vio_fresh = snap.vio_stamp_s > 0.0
             && now_s - snap.vio_stamp_s <= 0.3;
+        const double epoch_now_s = ctx.clock
+            ? ctx.clock->toEpoch(cycle_start)
+            : std::chrono::duration<double>(
+                  std::chrono::system_clock::now().time_since_epoch())
+                  .count();
+
+        // 200 Hz IMU forward state prediction from the latest 25 Hz VIO anchor
+        // to compensate ~40-70 ms camera/OpenVINS + sample-and-hold latency.
+        double pred_z = snap.position_z;
+        Eigen::Vector3d pred_vel = snap.velocity_world;
+        Eigen::Vector3d pred_accel = Eigen::Vector3d::Zero();
+        bool pred_accel_valid = false;
+        double pred_yaw = snap.yaw_rad;
+        Eigen::Quaterniond pred_att = snap.body_to_world;
+        double pred_vio_stamp_s
+            = snap.vio_epoch_s > 0.0 ? snap.vio_epoch_s : snap.vio_stamp_s;
+        double pred_horizon_ms = 0.0;
+        if (ctx.options->imu_prediction && snap.vio_valid && vio_fresh
+            && ctx.imu_buffer && snap.vio_epoch_s > 0.0) {
+            flyrat::estimation::ImuAnchorState anchor;
+            anchor.timestamp = snap.vio_epoch_s + snap.vio_time_offset_s;
+            anchor.position = snap.position_world;
+            anchor.velocity = snap.velocity_world;
+            anchor.orientation = snap.body_to_world;
+            anchor.bias_accel = snap.bias_valid
+                ? snap.bias_accel
+                : Eigen::Vector3d::Zero();
+            anchor.bias_gyro = snap.bias_valid
+                ? snap.bias_gyro
+                : Eigen::Vector3d::Zero();
+            anchor.valid = true;
+
+            const auto raw_imu = ctx.imu_buffer->collect(
+                anchor.timestamp - 0.010, epoch_now_s + 0.005);
+            if (!raw_imu.empty()) {
+                std::vector<flyrat::estimation::ImuPredictorSample> samples;
+                samples.reserve(raw_imu.size());
+                for (const auto& s : raw_imu) {
+                    samples.push_back(flyrat::estimation::ImuPredictorSample {
+                        s.timestamp, s.accel, s.gyro });
+                }
+                const auto pred
+                    = flyrat::estimation::predict_state_from_imu(anchor, samples);
+                if (pred.valid && pred.samples_used > 0) {
+                    pred_z = pred.position.z();
+                    pred_vel = pred.velocity;
+                    pred_accel = pred.world_accel;
+                    pred_accel_valid = pred.world_accel.allFinite();
+                    pred_yaw = pred.yaw_rad;
+                    pred_att = pred.orientation;
+                    pred_vio_stamp_s = pred.timestamp;
+                    pred_horizon_ms = pred.horizon_s * 1000.0;
+                }
+            }
+        }
+
         std::optional<flyrat::hardware::TofFrame> tof_frame;
         double tof_stamp_s = 0.0;
         {
@@ -68,7 +126,7 @@ void run_control_thread(const ControlThreadContext& ctx)
             Eigen::Quaterniond attitude;
             bool have_attitude = false;
             if (snap.vio_valid && vio_fresh && snap.have_body_attitude) {
-                attitude = snap.body_to_world;
+                attitude = pred_att;
                 have_attitude = true;
             } else if (snap.fc_attitude_valid && attitude_fresh) {
                 // Betaflight MSP_ATTITUDE yaw is CW-positive (NED); negate to
@@ -85,11 +143,6 @@ void run_control_thread(const ControlThreadContext& ctx)
                 attitude = snap.body_to_world;
                 have_attitude = true;
             }
-            const double epoch_now_s = ctx.clock
-                ? ctx.clock->toEpoch(Clock::now())
-                : std::chrono::duration<double>(
-                      std::chrono::system_clock::now().time_since_epoch())
-                      .count();
             const double tof_age_s = epoch_now_s - tof_stamp_s;
             if (have_attitude && tof_age_s >= 0.0
                 && tof_age_s < 0.2) {
@@ -144,14 +197,16 @@ void run_control_thread(const ControlThreadContext& ctx)
         input.msp_valid = snap.msp_valid && raw_fresh;
         input.armed = snap.armed && status_fresh;
         input.vio_valid = snap.vio_valid && vio_fresh;
-        input.vio_stamp_s = snap.vio_stamp_s;
-        input.yaw_rad = snap.yaw_rad;
-        input.position_z = snap.position_z;
-        input.velocity_world = snap.velocity_world;
+        input.vio_stamp_s = pred_vio_stamp_s;
+        input.yaw_rad = pred_yaw;
+        input.position_z = pred_z;
+        input.velocity_world = pred_vel;
+        input.accel_valid = pred_accel_valid;
+        input.accel_world = pred_accel;
         input.tof_valid = tof_valid;
         input.tof_stamp_s = tof_stamp_s;
         input.tof_height_m = tof_height;
-        input.corrected_vz = snap.corrected_vz;
+        input.corrected_vz = pred_vel.z();
         input.vertical_valid = snap.vertical_valid;
         input.raw_rc = snap.raw_rc;
 
@@ -186,7 +241,8 @@ void run_control_thread(const ControlThreadContext& ctx)
                         << output.channels[1] << ','
                         << output.channels[2] << ','
                         << output.position_z << ','
-                        << output.hold_z << '\n';
+                        << output.hold_z << ','
+                        << pred_horizon_ms << '\n';
             if (++log_counter % 10 == 0) {
                 (*ctx.control_log).flush();
             }
