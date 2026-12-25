@@ -24,19 +24,20 @@
 
 ---
 
-## 2. 飞控定制固件（BETAFPV CUBE G4）
+## 2. 飞控定制固件（GEPRC TAKER G4 / BETAFPV CUBE G4）
 
-飞控型号为 **BETAFPV CUBE G4**（`BETAFPVG473_V3`，STM32G474 / ICM42605），基于 Betaflight `2025.12-maintenance` 打入 MSP override 新鲜度检查与 `MSP 243` 补丁。
+当前飞控型号为 **GEPRC TAKER G4 35A AIO**（`TAKERG4AIO`，STM32G474 / **ICM-42688-P**，Bluejay 0.21.0 电调 + M1104 7500KV 12 极电机）；旧平台为 **BETAFPV CUBE G4**（`BETAFPVG473_V3`，ICM42605）。均基于 Betaflight `2025.12-maintenance` 打入 MSP override 新鲜度检查与 `MSP 243` 补丁。
 
 ```sh
 # 1. 可复现构建定制固件（产物输出至 build/firmware/）
-./firmware/build_betafpv_g473.sh
+./firmware/build_taker_g4.sh          # 新平台 TAKERG4AIO
+./firmware/build_betafpv_g473.sh      # 旧平台 BETAFPVG473_V3
 
 # 2. 进入 DFU 后通过 USB 刷写（仅在断开动力电/拆桨时操作）
-dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D build/firmware/betaflight_2025.12.6_STM32G47X_BETAFPVG473_V3.bin
+dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D build/firmware/betaflight_TAKERG4AIO.bin
 ```
 
-固件补丁说明、CLI 配置（`UART4@921600`、`serial_update_rate_hz = 500`、`BOXMSPOVERRIDE`）和硬件验收步骤见 [`hardware/betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md)。
+新平台验证配置归档在 [`firmware/configs/taker_g4_flyrat.txt`](../../firmware/configs/taker_g4_flyrat.txt)（`UART4@500000`、`UART2 SBUS`、`dshot_bidir=ON`、`motor_poles=12`、`dyn_notch_count=1/q=500`）。旧平台补丁与刷写细节见 [`hardware/betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md)。
 
 ---
 
@@ -67,16 +68,15 @@ ctest --test-dir build/host/libflyrat --output-on-failure
 
 - **MSP 串口压测**（验证 200 Hz IMU 与零校验错误）：
   ```sh
-  ./build/host/libflyrat/msp_interact_bench --device /dev/ttyS3 --baud 921600 --seconds 10
+  ./build/host/libflyrat/msp_interact_bench --device /dev/ttyAS4 --baud 500000 --seconds 10
   ```
-- **单颗下视 ToF 压测**（4×4 @ 60 Hz 或 8×8 @ 15 Hz）：
+- **双 ToF 压测**（4×4 @ 60 Hz 或 8×8 @ 15 Hz，Linux GPIO v2）：
   ```sh
-  ./build/host/libflyrat/tof_bench --device /dev/i2c-2 --sensors 1 --resolution 4 --hz 60 --seconds 10
+  ./build/host/libflyrat/tof_bench --device /dev/i2c-7 --gpio-chip /dev/gpiochip0 --sensors 2 --resolution 4 --hz 60 --seconds 10
   ```
-- **OV9281 MPP 硬件解码对比压测**（RK3566 上执行）：
+- **OV9281 解码压测**（Cubie A7Z 上推荐 `--mode cpu`）：
   ```sh
-  adb push build/arm/decode_bench /tmp/
-  adb shell '/tmp/decode_bench --device /dev/video10 --width 640 --height 400 --fps 30 --mode both --seconds 10'
+  /home/radxa/flyrat/bin/decode_bench --camera /dev/flyrat_cam_down --width 640 --height 400 --fps 25 --mode cpu --seconds 10
   ```
 
 ---
@@ -98,11 +98,12 @@ ctest --test-dir build/host/libflyrat --output-on-failure
 
 产物：`flyrat_pilot`、`flyrat_sensor_forwarder`、`flyrat_raw_recorder`、`decode_bench`、`test_velocity_controller`。
 
-### 4.2 交叉编译到 RK3566（aarch64）
+### 4.2 交叉编译到 Cubie A7Z / ARM64（aarch64）
 
 ```sh
-.script/build_pilot_arm.sh           # 默认 JOBS=4，产物输出至 build/arm/
+.script/build_pilot_arm.sh           # 默认 JOBS=4, CPU_FLAGS=-mcpu=cortex-a76.cortex-a55
 .script/build_pilot_arm.sh --clean   # 清理后全量重建
+# 旧平台 RK3566 可显式覆盖：CPU_FLAGS="-mcpu=cortex-a55 -mtune=cortex-a55" .script/build_pilot_arm.sh
 ```
 
 脚本会自动静态链接 `/opt/sysroots/arm64` 下的 OpenCV 4.10 NEON（含 `features2d`/`flann`）、Ceres 2.2、SuiteSparse、ATLAS BLAS/LAPACK、Boost、glog、gflags、yaml-cpp 以及 `libgfortran.a` / `libgomp.a` / `libstdc++.a`。验收动态依赖：
@@ -141,9 +142,25 @@ imu_config:=PATH       默认 flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_
 - 二进制词典 `brief_k10L6.bin`（约 58 MB，不提交 git）已存放在 RK3566 持久分区 `/userdata/flyrat/vocab/brief_k10L6.bin`，采样模板位于 [`libflyrat/configs/vocab/brief_pattern.yml`](../../libflyrat/configs/vocab/brief_pattern.yml)（板端 `/userdata/flyrat/vocab/brief_pattern.yml`）。
 - `flyrat_pilot` 启动时自动探测上述路径；未找到词典时自动回退至紧凑 ORB 匹配，不影响正常运行。
 
-### 4.4 持久化部署与 WiFi 监控
+### 4.4 Cubie A7Z 部署（SSH + `systemd`）与旧平台 RK3566
 
-设备上 `/tmp` 为 tmpfs（掉电清空），`/userdata/flyrat` 为持久 ext4 分区：
+**Radxa Cubie A7Z**（默认部署至 `/home/radxa/flyrat`，安装 `flyrat-pilot.service` 且默认禁用开机自启、`FLYRAT_CONTROL=0`）：
+
+```sh
+# 仅部署二进制、配置、词表（自动跳过同大小文件）与 systemd unit
+.script/deploy_a7z.sh
+# 经 Wi-Fi 部署：
+HOST=flyrat-a7z-wifi .script/deploy_a7z.sh
+
+# 实飞配置：开启控制 + full 阶段 + 录包 + 开机自启（务必先确认拆桨/配置校验）
+.script/deploy_a7z.sh --control 1 --stage full --record 1 --enable --no-start
+
+# 手动启停服务（内置 Nice=-10、LimitRTPRIO=99 + CAP_SYS_NICE 与 60 s 空中防重启保护）
+ssh flyrat-a7z-wifi 'sudo systemctl start flyrat-pilot && sudo systemctl status flyrat-pilot'
+ssh flyrat-a7z-wifi 'sudo systemctl stop flyrat-pilot'
+```
+
+**旧平台 RK3566**（`/userdata/flyrat`，SysVinit）：
 
 ```sh
 # 仅部署二进制、配置与启动脚本，不开启开机自启
@@ -156,7 +173,7 @@ FLYRAT_AUTOSTART=0 .script/deploy_pilot_autostart.sh --no-start
 FLYRAT_RECORD=1 FLYRAT_HOVER_THROTTLE=0.43 .script/deploy_pilot_autostart.sh --stage full
 ```
 
-> 部署会重启 `S60flyrat-pilot` 并启动 `flyrat_pilot`；**先确认飞控已拆桨/断动力电**。开启录包时每次启动在 `/userdata/flyrat/raw/rNNNN_*` 新建 bag（仅保留最近 3 个）。
+> 部署或启动带 `--control` 的服务前，**先确认飞控已拆桨/断动力电**。开启录包时每次启动在 `data/run_seq` 递增并在 `raw/rNNNN_*` 新建 bag。
 
 脱离 USB 线后通过 WiFi 直连主机 ROS 2 + Foxglove：
 

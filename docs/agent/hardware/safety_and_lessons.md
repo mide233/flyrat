@@ -1,6 +1,6 @@
 # 硬件安全红线与实战经验
 
-最后更新：2026-12-15
+最后更新：2026-12-25
 
 本文档沉淀**已经造成或可能造成硬件损坏的操作**，以及开发/飞行中踩过的坑。凡涉及 BETAFPV CUBE G4 飞控配置、RK3566 部署、动力电上电的改动，动手前先读第 1–3 节。
 
@@ -129,7 +129,17 @@
 - 驱动只接受 `target_status` 为 5/9 的区域；`project_tof_points()` 与 `extract_downward_height()` 的 `max_range_m = 3.5 m`，超出返回无效。
 - 光流-ToF 测速辅助只在 `0.10–3.0 m` 使用。
 - 高度超出量程时自动退化为纯 VIO + IMU，高度控制不受影响（垂直主源为 OpenVINS）。
-- **已知遗留**：[`loop_mapper.cpp`](../../../libflyrat/src/mapping/loop_mapper.cpp) 中旧关键帧 `tof_valid == false` 时，回环 PnP 的地面高度回退值写死为 `1.0 m`；在挑高 > 3.5 m 的场地会引入尺度误差，需改为使用 VIO 高度。
+- **已修复**：[`loop_mapper.cpp`](../../../libflyrat/src/mapping/loop_mapper.cpp) 中旧关键帧 `tof_valid == false` 时，回环 PnP 的地面高度已改为回退至 VIO `z` 高度（并随高度放宽射线深度上限），不再写死 `1.0 m`，已补充 `4.5 m` 无 ToF 回归单测。
+
+### 5.5 Radxa Cubie A7Z + GEPRC TAKER G4 35A AIO（新平台踩坑与基线）
+
+- **严禁 5V 反灌**：当动力电池经飞控 5V BEC 给 Cubie A7Z 40-Pin（Pin 2/4）供电时，**切勿同时往 USB-C 2.0 接入电脑/外部 5V**。调试飞控 USB（`/dev/ttyACM0`）接动力电前先拔掉 A7Z USB-C 线。
+- **Allwinner A733 `uartclk = 24 MHz`（整数分频限制）**：请求 `921600` 会被圆整到 `750000`（18.6% 误差，通信静默失败）；Betaflight CLI 又将 MSP 波特率封顶在 `1000000`。**统一使用 `500000` baud**（A733 与 STM32G474 均为 0.000% 误差，实测 200.0 Hz / 0 校验错）。
+- **OV9281 udev 节点漂移与元数据节点**：`0bda:3035` 同时产生采集节点（`:capture:`）和元数据节点（`:`），udev 规则必须带 `ATTR{index}=="0"`，否则 `/dev/flyrat_cam_down` 会被元数据节点覆盖导致 `VIDIOC_S_FMT: Invalid argument`。
+- **双 VL53L5CX `LPn` 误接 `INT`**：若 `LPn` 脚实测浮在 ~0.4 V 且无法完成四态隔离，先核查是否误焊到了 `INT`。已确认物理映射：Pin 40（`PB7`/line 39/`0x60`）为下视，Pin 38（`PB8`/line 40/`0x62`）为前视；未启用槽位由驱动默认拉低防 `0x52` 冲突。
+- **电调与电机实测基线**：4 路电调出厂为 **Bluejay 0.21.0**（`#J_H_15#`，EFM8BB21），支持双向 DShot；电机 **T-Motor M1104 7500KV** 为 **`9N12P`**，因此 **`motor_poles = 12`**（配置已归档至 [`taker_g4_flyrat.txt`](../../../firmware/configs/taker_g4_flyrat.txt)）。
+- **Wi-Fi 与 AP 隔离**：若 A7Z 能 ping 通网关与有线主机却与无线开发机 ARP/ping 100% 丢包，优先排查下挂 AP（如小米副路由）的无线客户端隔离；已通过 `/etc/NetworkManager/conf.d/99-wifi-powersave-off.conf` 关闭 `AIC8800D80` 省电模式（`powersave = 2`）消除唤醒尖峰。
+- **Linux `SCHED_FIFO` 与 `CONFIG_RT_GROUP_SCHED` 限制**：Cubie A7Z 原厂内核 `6.6.98-8-aw2511` 开启了 `CONFIG_RT_GROUP_SCHED=y`，而 Debian 13 使用 cgroup v2（无 `cpu.rt_runtime_us` 接口），因此在 `system.slice`/`user.slice` 下即使具备 `CAP_SYS_NICE` 或 `root`，`SCHED_FIFO` 也会返回 `EPERM`。当前 `flyrat-pilot.service` 采用 **`Nice=-10` + `cpu0` 独核隔离**（同时保留 `LimitRTPRIO=99` + `LimitMEMLOCK=infinity` + `AmbientCapabilities=CAP_SYS_NICE`，以便未来更换无 `RT_GROUP_SCHED` 内核后自动生效）；8 核整机总负载 < 80% / 800%，实测 200 Hz IMU 稳定零丢包。
 
 ---
 

@@ -1,0 +1,581 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="2680" height="1720" viewBox="0 0 2680 1720">
+<rect x="0" y="0" width="2680" height="1720" fill="#F4F6F9"/>
+<defs>
+<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+<circle cx="2" cy="2" r="0.9" fill="#CBD5E1" opacity="0.55"/>
+</pattern>
+<filter id="shadow" x="-3%" y="-3%" width="106%" height="108%">
+<feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.07"/>
+</filter>
+</defs>
+<rect x="0" y="98" width="2680" height="1622" fill="url(#grid)"/>
+<rect x="0.0" y="0.0" width="2680.0" height="98.0" rx="0.0" fill="#0F172A" stroke="none" stroke-width="0"/>
+<rect x="0.0" y="94.0" width="2680.0" height="4.0" rx="0.0" fill="#3B82F6" stroke="none" stroke-width="0"/>
+<text x="48.0" y="46.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="29" font-weight="bold" fill="#FFFFFF" text-anchor="start">flyrat 硬件接线图 — Radxa Cubie A7Z + GEPRC TAKER G4 35A AIO</text>
+<text x="48.0" y="75.2" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="14.8" font-weight="normal" fill="#CBD5E1" text-anchor="start">主供电：飞控板载 5V 3A BEC（Pin 2+4 并联）  |  飞控通信：UART4 (MSP 921600)  |  双 ToF：VL53L5CX 共用 TWI7 高速 I2C  |  相机：OV9281 (USB 3.1) + 可选前视 (USB 2.0)</text>
+<rect x="2300.0" y="27.0" width="336.0" height="44.0" rx="22.0" fill="#1E293B" stroke="#334155" stroke-width="1.2"/>
+<text x="2468.0" y="53.9" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="14" font-weight="bold" fill="#93C5FD" text-anchor="middle">branch: feat/cubie-a7z  |  v1.1</text>
+<rect x="920.0" y="124.0" width="840.0" height="1150.0" rx="14.0" fill="#FFFFFF" stroke="#475569" stroke-width="2.2" filter="url(#shadow)"/>
+<path d="M920,138 Q920,124 934,124 L1746,124 Q1760,124 1760,138 L1760,192 L920,192 Z" fill="#1E293B"/>
+<text x="1340.0" y="156.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="21" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Radxa Cubie A7Z — 40-Pin GPIO 排针</text>
+<text x="1340.0" y="179.6" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.2" font-weight="normal" fill="#94A3B8" text-anchor="middle">俯视图：Pin 1 在左上角  |  Allwinner A733 (3.3V 逻辑电平)</text>
+<text x="1098.0" y="212.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="bold" fill="#64748B" text-anchor="middle">奇数排（左）</text>
+<text x="1582.0" y="212.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.5" font-weight="bold" fill="#64748B" text-anchor="middle">偶数排（右）</text>
+<line x1="938.0" y1="220.0" x2="1742.0" y2="220.0" stroke="#E2E8F0" stroke-width="1.2" stroke-linecap="round"/>
+<rect x="1274.0" y="228.0" width="132.0" height="1006.0" rx="12.0" fill="#0F172A" stroke="#334155" stroke-width="1.5"/>
+<rect x="930.0" y="282.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="1414.0" y="282.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="930.0" y="382.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="1414.0" y="382.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="930.0" y="482.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="1414.0" y="482.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="930.0" y="582.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="1414.0" y="582.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="930.0" y="682.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="1414.0" y="682.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="930.0" y="782.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="1414.0" y="782.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="930.0" y="882.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="1414.0" y="882.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="930.0" y="982.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="1414.0" y="982.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="930.0" y="1082.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="1414.0" y="1082.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="930.0" y="1182.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="1414.0" y="1182.0" width="336.0" height="40.0" rx="6.0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="930.0" y="234.0" width="336.0" height="36.0" rx="7.0" fill="#FEF3C7" stroke="#FEF3C7" stroke-width="0.8"/>
+<text x="944.0" y="256.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#D97706" text-anchor="start">ToF#0/#1 VDD</text>
+<rect x="1200.0" y="240.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="256.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#D97706" text-anchor="middle">3.3V</text>
+<rect x="1290.5" y="236.5" width="31.0" height="31.0" rx="4.0" fill="#F59E0B" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="256.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">1</text>
+<rect x="930.0" y="284.0" width="336.0" height="36.0" rx="7.0" fill="#F3E8FF" stroke="#F3E8FF" stroke-width="0.8"/>
+<text x="944.0" y="306.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#7C3AED" text-anchor="start">TWI7-SDA (I2C数据)</text>
+<rect x="1200.0" y="290.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="306.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#7C3AED" text-anchor="middle">PJ23</text>
+<circle cx="1306.0" cy="302.0" r="15.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="306.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">3</text>
+<rect x="930.0" y="334.0" width="336.0" height="36.0" rx="7.0" fill="#F3E8FF" stroke="#F3E8FF" stroke-width="0.8"/>
+<text x="944.0" y="356.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#9333EA" text-anchor="start">TWI7-SCL (I2C时钟)</text>
+<rect x="1200.0" y="340.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="356.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#9333EA" text-anchor="middle">PJ22</text>
+<circle cx="1306.0" cy="352.0" r="15.5" fill="#9333EA" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="356.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">5</text>
+<text x="944.0" y="406.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲 (备用 UART2-TX)</text>
+<rect x="1200.0" y="390.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="406.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PB0</text>
+<circle cx="1306.0" cy="402.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="406.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">7</text>
+<rect x="930.0" y="434.0" width="336.0" height="36.0" rx="7.0" fill="#E2E8F0" stroke="#E2E8F0" stroke-width="0.8"/>
+<text x="944.0" y="456.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#1E293B" text-anchor="start">ToF#0/#1 共地</text>
+<rect x="1200.0" y="440.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="456.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#1E293B" text-anchor="middle">GND</text>
+<circle cx="1306.0" cy="452.0" r="15.5" fill="#1E293B" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="456.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">9</text>
+<text x="944.0" y="506.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲 (备用 UART2-RX)</text>
+<rect x="1200.0" y="490.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="506.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PB1</text>
+<circle cx="1306.0" cy="502.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="506.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">11</text>
+<text x="944.0" y="556.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲</text>
+<rect x="1200.0" y="540.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="556.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PL6</text>
+<circle cx="1306.0" cy="552.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="556.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">13</text>
+<text x="944.0" y="606.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲</text>
+<rect x="1200.0" y="590.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="606.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PL7</text>
+<circle cx="1306.0" cy="602.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="606.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">15</text>
+<rect x="930.0" y="634.0" width="336.0" height="36.0" rx="7.0" fill="#FFFBEB" stroke="#FFFBEB" stroke-width="0.8"/>
+<text x="944.0" y="656.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#D97706" text-anchor="start">备用 3.3V 输出</text>
+<rect x="1200.0" y="640.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="656.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">3.3V</text>
+<circle cx="1306.0" cy="652.0" r="15.5" fill="#FCD34D" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="656.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">17</text>
+<text x="944.0" y="706.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲 (SPI1-MOSI)</text>
+<rect x="1200.0" y="690.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="706.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PD12</text>
+<circle cx="1306.0" cy="702.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="706.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">19</text>
+<text x="944.0" y="756.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲 (SPI1-MISO)</text>
+<rect x="1200.0" y="740.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="756.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PD13</text>
+<circle cx="1306.0" cy="752.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="756.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">21</text>
+<text x="944.0" y="806.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲 (SPI1-CLK)</text>
+<rect x="1200.0" y="790.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="806.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PD11</text>
+<circle cx="1306.0" cy="802.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="806.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">23</text>
+<text x="944.0" y="856.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#64748B" text-anchor="start">空闲 GND</text>
+<rect x="1200.0" y="840.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="856.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">GND</text>
+<circle cx="1306.0" cy="852.0" r="15.5" fill="#64748B" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="856.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">25</text>
+<rect x="930.0" y="884.0" width="336.0" height="36.0" rx="7.0" fill="#F1F5F9" stroke="#F1F5F9" stroke-width="0.8"/>
+<text x="944.0" y="906.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲 (备用 TWI2-SDA)</text>
+<rect x="1200.0" y="890.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="906.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PD17</text>
+<circle cx="1306.0" cy="902.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="906.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">27</text>
+<text x="944.0" y="956.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲</text>
+<rect x="1200.0" y="940.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="956.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PB2</text>
+<circle cx="1306.0" cy="952.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="956.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">29</text>
+<text x="944.0" y="1006.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲</text>
+<rect x="1200.0" y="990.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="1006.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PB3</text>
+<circle cx="1306.0" cy="1002.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="1006.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">31</text>
+<text x="944.0" y="1056.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲</text>
+<rect x="1200.0" y="1040.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="1056.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PM3</text>
+<circle cx="1306.0" cy="1052.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="1056.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">33</text>
+<rect x="930.0" y="1084.0" width="336.0" height="36.0" rx="7.0" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.3" stroke-dasharray="4,3"/>
+<text x="944.0" y="1106.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#0D9488" text-anchor="start">ToF#1 INT [可选·L38]</text>
+<rect x="1200.0" y="1090.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#0D9488" stroke-width="0.9"/>
+<text x="1230.0" y="1106.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#0D9488" text-anchor="middle">PB6</text>
+<circle cx="1306.0" cy="1102.0" r="15.5" fill="#0D9488" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="1106.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">35</text>
+<text x="944.0" y="1156.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="start">空闲</text>
+<rect x="1200.0" y="1140.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="1156.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PM4</text>
+<circle cx="1306.0" cy="1152.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="1156.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">37</text>
+<text x="944.0" y="1206.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#64748B" text-anchor="start">空闲 GND</text>
+<rect x="1200.0" y="1190.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1230.0" y="1206.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">GND</text>
+<circle cx="1306.0" cy="1202.0" r="15.5" fill="#64748B" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1306.0" y="1206.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">39</text>
+<rect x="1414.0" y="234.0" width="336.0" height="36.0" rx="7.0" fill="#FEE2E2" stroke="#FEE2E2" stroke-width="0.8"/>
+<rect x="1420.0" y="240.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="256.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#DC2626" text-anchor="middle">5V</text>
+<text x="1736.0" y="256.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#DC2626" text-anchor="end">主供电 IN (BEC 并联)</text>
+<circle cx="1374.0" cy="252.0" r="15.5" fill="#DC2626" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="256.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">2</text>
+<rect x="1414.0" y="284.0" width="336.0" height="36.0" rx="7.0" fill="#FEE2E2" stroke="#FEE2E2" stroke-width="0.8"/>
+<rect x="1420.0" y="290.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="306.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#DC2626" text-anchor="middle">5V</text>
+<text x="1736.0" y="306.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#DC2626" text-anchor="end">主供电 IN (与P2并联)</text>
+<circle cx="1374.0" cy="302.0" r="15.5" fill="#DC2626" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="306.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">4</text>
+<rect x="1414.0" y="334.0" width="336.0" height="36.0" rx="7.0" fill="#E2E8F0" stroke="#E2E8F0" stroke-width="0.8"/>
+<rect x="1420.0" y="340.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="356.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#1E293B" text-anchor="middle">GND</text>
+<text x="1736.0" y="356.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#1E293B" text-anchor="end">主电源地 (BEC 粗线)</text>
+<circle cx="1374.0" cy="352.0" r="15.5" fill="#1E293B" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="356.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">6</text>
+<rect x="1414.0" y="384.0" width="336.0" height="36.0" rx="7.0" fill="#FEF9C3" stroke="#CA8A04" stroke-width="1.3"/>
+<rect x="1420.0" y="390.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#CA8A04" stroke-width="0.9"/>
+<text x="1450.0" y="406.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PB9</text>
+<text x="1736.0" y="406.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#854D0E" text-anchor="end">保留: UART0-TX 调试口</text>
+<circle cx="1374.0" cy="402.0" r="15.5" fill="#EAB308" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="406.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">8</text>
+<rect x="1414.0" y="434.0" width="336.0" height="36.0" rx="7.0" fill="#FEF9C3" stroke="#CA8A04" stroke-width="1.3"/>
+<rect x="1420.0" y="440.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#CA8A04" stroke-width="0.9"/>
+<text x="1450.0" y="456.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PB10</text>
+<text x="1736.0" y="456.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#854D0E" text-anchor="end">保留: UART0-RX 调试口</text>
+<circle cx="1374.0" cy="452.0" r="15.5" fill="#EAB308" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="456.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">10</text>
+<rect x="1420.0" y="490.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="506.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PB5</text>
+<text x="1736.0" y="506.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="end">空闲</text>
+<circle cx="1374.0" cy="502.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="506.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">12</text>
+<rect x="1414.0" y="534.0" width="336.0" height="36.0" rx="7.0" fill="#E2E8F0" stroke="#E2E8F0" stroke-width="0.8"/>
+<rect x="1420.0" y="540.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="556.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#1E293B" text-anchor="middle">GND</text>
+<text x="1736.0" y="556.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#1E293B" text-anchor="end">主电源地 (与P6并联)</text>
+<circle cx="1374.0" cy="552.0" r="15.5" fill="#1E293B" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="556.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">14</text>
+<rect x="1414.0" y="584.0" width="336.0" height="36.0" rx="7.0" fill="#FFEDD5" stroke="#FFEDD5" stroke-width="0.8"/>
+<rect x="1420.0" y="590.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="606.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#EA580C" text-anchor="middle">PJ24</text>
+<text x="1736.0" y="606.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#EA580C" text-anchor="end">UART4-TX → 飞控 RX4</text>
+<circle cx="1374.0" cy="602.0" r="15.5" fill="#EA580C" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="606.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">16</text>
+<rect x="1414.0" y="634.0" width="336.0" height="36.0" rx="7.0" fill="#DBEAFE" stroke="#DBEAFE" stroke-width="0.8"/>
+<rect x="1420.0" y="640.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="656.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#2563EB" text-anchor="middle">PJ25</text>
+<text x="1736.0" y="656.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#2563EB" text-anchor="end">UART4-RX ← 飞控 TX4</text>
+<circle cx="1374.0" cy="652.0" r="15.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="656.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">18</text>
+<rect x="1414.0" y="684.0" width="336.0" height="36.0" rx="7.0" fill="#E2E8F0" stroke="#E2E8F0" stroke-width="0.8"/>
+<rect x="1420.0" y="690.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="706.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#1E293B" text-anchor="middle">GND</text>
+<text x="1736.0" y="706.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#1E293B" text-anchor="end">UART4 信号地 → 飞控</text>
+<circle cx="1374.0" cy="702.0" r="15.5" fill="#1E293B" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="706.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">20</text>
+<rect x="1420.0" y="740.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="756.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PL5</text>
+<text x="1736.0" y="756.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="end">空闲</text>
+<circle cx="1374.0" cy="752.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="756.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">22</text>
+<rect x="1420.0" y="790.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="806.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PD10</text>
+<text x="1736.0" y="806.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="end">空闲 (SPI1-CS0)</text>
+<circle cx="1374.0" cy="802.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="806.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">24</text>
+<rect x="1420.0" y="840.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="856.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PD14</text>
+<text x="1736.0" y="856.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="end">空闲</text>
+<circle cx="1374.0" cy="852.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="856.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">26</text>
+<rect x="1414.0" y="884.0" width="336.0" height="36.0" rx="7.0" fill="#F1F5F9" stroke="#F1F5F9" stroke-width="0.8"/>
+<rect x="1420.0" y="890.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="906.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PD16</text>
+<text x="1736.0" y="906.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="end">空闲 (备用 TWI2-SCL)</text>
+<circle cx="1374.0" cy="902.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="906.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">28</text>
+<rect x="1420.0" y="940.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="956.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">GND</text>
+<text x="1736.0" y="956.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#64748B" text-anchor="end">空闲 GND</text>
+<circle cx="1374.0" cy="952.0" r="15.5" fill="#64748B" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="956.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">30</text>
+<rect x="1420.0" y="990.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="1006.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">PM5</text>
+<text x="1736.0" y="1006.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#94A3B8" text-anchor="end">空闲</text>
+<circle cx="1374.0" cy="1002.0" r="15.5" fill="#CBD5E1" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="1006.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#1E293B" text-anchor="middle">32</text>
+<rect x="1420.0" y="1040.0" width="60.0" height="24.0" rx="5.0" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="1056.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#64748B" text-anchor="middle">GND</text>
+<text x="1736.0" y="1056.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#64748B" text-anchor="end">空闲 GND</text>
+<circle cx="1374.0" cy="1052.0" r="15.5" fill="#64748B" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="1056.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">34</text>
+<rect x="1414.0" y="1084.0" width="336.0" height="36.0" rx="7.0" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.3" stroke-dasharray="4,3"/>
+<rect x="1420.0" y="1090.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#0D9488" stroke-width="0.9"/>
+<text x="1450.0" y="1106.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#0D9488" text-anchor="middle">PB4</text>
+<text x="1736.0" y="1106.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#0D9488" text-anchor="end">ToF#0 INT [可选·L36]</text>
+<circle cx="1374.0" cy="1102.0" r="15.5" fill="#0D9488" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="1106.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">36</text>
+<rect x="1414.0" y="1134.0" width="336.0" height="36.0" rx="7.0" fill="#E0F2FE" stroke="#E0F2FE" stroke-width="0.8"/>
+<rect x="1420.0" y="1140.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="1156.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#0284C7" text-anchor="middle">PB8</text>
+<text x="1736.0" y="1156.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#0284C7" text-anchor="end">ToF#1 LPn [必接·L40]</text>
+<circle cx="1374.0" cy="1152.0" r="15.5" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="1156.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">38</text>
+<rect x="1414.0" y="1184.0" width="336.0" height="36.0" rx="7.0" fill="#D1FAE5" stroke="#D1FAE5" stroke-width="0.8"/>
+<rect x="1420.0" y="1190.0" width="60.0" height="24.0" rx="5.0" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1450.0" y="1206.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.0" font-weight="bold" fill="#059669" text-anchor="middle">PB7</text>
+<text x="1736.0" y="1206.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="bold" fill="#059669" text-anchor="end">ToF#0 LPn [必接·L39]</text>
+<circle cx="1374.0" cy="1202.0" r="15.5" fill="#059669" stroke="#FFFFFF" stroke-width="2.0"/>
+<text x="1374.0" y="1206.3" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12.2" font-weight="bold" fill="#FFFFFF" text-anchor="middle">40</text>
+<rect x="938.0" y="1240.0" width="804.0" height="26.0" rx="6.0" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="0.9"/>
+<text x="1340.0" y="1257.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="normal" fill="#64748B" text-anchor="middle">※ gpiochip0 编号公式：line = 引脚号 + 32 × 1 (PB组)  →  PB4 = 36，PB6 = 38，PB7 = 39，PB8 = 40</text>
+<rect x="44.0" y="184.0" width="650.0" height="340.0" rx="14.0" fill="#FFFFFF" stroke="#059669" stroke-width="2.2" filter="url(#shadow)"/>
+<path d="M44,198 Q44,184 58,184 L680,184 Q694,184 694,198 L694,242 L44,242 Z" fill="#059669"/>
+<text x="66.0" y="212.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="19" font-weight="bold" fill="#FFFFFF" text-anchor="start">ToF #0 — 下视 VL53L5CX</text>
+<text x="66.0" y="233.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#E2E8F0" text-anchor="start">4×4 @ 60 Hz 或 8×8 @ 15 Hz  |  上电默认 0x52 → 初始化写为 0x60</text>
+<rect x="576.0" y="198.0" width="98.0" height="30.0" rx="15.0" fill="#0F172A" stroke="#0F172A" stroke-width="1.2"/>
+<text x="625.0" y="217.6" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">0x60</text>
+<rect x="64.0" y="251.0" width="514.0" height="34.0" rx="7.0" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="80.0" y="272.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#D97706" text-anchor="start">VDD / 3.3V</text>
+<text x="274.0" y="272.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">并联 Pin 1</text>
+<rect x="592.0" y="255.0" width="66.0" height="26.0" rx="13.0" fill="#D97706" stroke="#D97706" stroke-width="1.2"/>
+<text x="625.0" y="272.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">必接</text>
+<circle cx="694.0" cy="268.0" r="6.5" fill="#D97706" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="64.0" y="295.0" width="514.0" height="34.0" rx="7.0" fill="#F3E8FF" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="80.0" y="316.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#7C3AED" text-anchor="start">SDA</text>
+<text x="274.0" y="316.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">TWI7 /i2c-7 共用</text>
+<rect x="592.0" y="299.0" width="66.0" height="26.0" rx="13.0" fill="#7C3AED" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="625.0" y="316.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">必接</text>
+<circle cx="694.0" cy="312.0" r="6.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="64.0" y="339.0" width="514.0" height="34.0" rx="7.0" fill="#F3E8FF" stroke="#9333EA" stroke-width="1.1"/>
+<text x="80.0" y="360.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#9333EA" text-anchor="start">SCL</text>
+<text x="274.0" y="360.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">TWI7 /i2c-7 共用</text>
+<rect x="592.0" y="343.0" width="66.0" height="26.0" rx="13.0" fill="#9333EA" stroke="#9333EA" stroke-width="1.2"/>
+<text x="625.0" y="360.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">必接</text>
+<circle cx="694.0" cy="356.0" r="6.5" fill="#9333EA" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="64.0" y="383.0" width="514.0" height="34.0" rx="7.0" fill="#E2E8F0" stroke="#1E293B" stroke-width="1.1"/>
+<text x="80.0" y="404.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#1E293B" text-anchor="start">GND</text>
+<text x="274.0" y="404.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">并联 Pin 9</text>
+<rect x="592.0" y="387.0" width="66.0" height="26.0" rx="13.0" fill="#1E293B" stroke="#1E293B" stroke-width="1.2"/>
+<text x="625.0" y="404.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">必接</text>
+<circle cx="694.0" cy="400.0" r="6.5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="64.0" y="427.0" width="514.0" height="34.0" rx="7.0" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="80.0" y="448.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#059669" text-anchor="start">LPn (使能)</text>
+<text x="274.0" y="448.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">地址分配 / 独立控制</text>
+<rect x="592.0" y="431.0" width="66.0" height="26.0" rx="13.0" fill="#059669" stroke="#059669" stroke-width="1.2"/>
+<text x="625.0" y="448.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">必接</text>
+<circle cx="694.0" cy="444.0" r="6.5" fill="#059669" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="64.0" y="471.0" width="514.0" height="34.0" rx="7.0" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.1" stroke-dasharray="4,3"/>
+<text x="80.0" y="492.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#0D9488" text-anchor="start">INT (中断)</text>
+<text x="274.0" y="492.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">当前代码默认轮询</text>
+<rect x="592.0" y="475.0" width="66.0" height="26.0" rx="13.0" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.2"/>
+<text x="625.0" y="492.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#0D9488" text-anchor="middle">可选</text>
+<circle cx="694.0" cy="488.0" r="6.5" fill="#0D9488" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="44.0" y="564.0" width="650.0" height="340.0" rx="14.0" fill="#FFFFFF" stroke="#0284C7" stroke-width="2.2" filter="url(#shadow)"/>
+<path d="M44,578 Q44,564 58,564 L680,564 Q694,564 694,578 L694,622 L44,622 Z" fill="#0284C7"/>
+<text x="66.0" y="592.6" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="19" font-weight="bold" fill="#FFFFFF" text-anchor="start">ToF #1 — 第二颗 VL53L5CX</text>
+<text x="66.0" y="613.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#E2E8F0" text-anchor="start">与 ToF #0 共用 I2C 总线  |  上电默认 0x52 → 初始化写为 0x62</text>
+<rect x="576.0" y="578.0" width="98.0" height="30.0" rx="15.0" fill="#0F172A" stroke="#0F172A" stroke-width="1.2"/>
+<text x="625.0" y="597.5" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">0x62</text>
+<rect x="64.0" y="631.0" width="514.0" height="34.0" rx="7.0" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="80.0" y="652.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#D97706" text-anchor="start">VDD / 3.3V</text>
+<text x="274.0" y="652.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">并联 Pin 1</text>
+<rect x="592.0" y="635.0" width="66.0" height="26.0" rx="13.0" fill="#D97706" stroke="#D97706" stroke-width="1.2"/>
+<text x="625.0" y="652.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">必接</text>
+<circle cx="694.0" cy="648.0" r="6.5" fill="#D97706" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="64.0" y="675.0" width="514.0" height="34.0" rx="7.0" fill="#F3E8FF" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="80.0" y="696.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#7C3AED" text-anchor="start">SDA</text>
+<text x="274.0" y="696.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">TWI7 /i2c-7 共用</text>
+<rect x="592.0" y="679.0" width="66.0" height="26.0" rx="13.0" fill="#7C3AED" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="625.0" y="696.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">必接</text>
+<circle cx="694.0" cy="692.0" r="6.5" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="64.0" y="719.0" width="514.0" height="34.0" rx="7.0" fill="#F3E8FF" stroke="#9333EA" stroke-width="1.1"/>
+<text x="80.0" y="740.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#9333EA" text-anchor="start">SCL</text>
+<text x="274.0" y="740.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">TWI7 /i2c-7 共用</text>
+<rect x="592.0" y="723.0" width="66.0" height="26.0" rx="13.0" fill="#9333EA" stroke="#9333EA" stroke-width="1.2"/>
+<text x="625.0" y="740.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">必接</text>
+<circle cx="694.0" cy="736.0" r="6.5" fill="#9333EA" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="64.0" y="763.0" width="514.0" height="34.0" rx="7.0" fill="#E2E8F0" stroke="#1E293B" stroke-width="1.1"/>
+<text x="80.0" y="784.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#1E293B" text-anchor="start">GND</text>
+<text x="274.0" y="784.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">并联 Pin 9</text>
+<rect x="592.0" y="767.0" width="66.0" height="26.0" rx="13.0" fill="#1E293B" stroke="#1E293B" stroke-width="1.2"/>
+<text x="625.0" y="784.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">必接</text>
+<circle cx="694.0" cy="780.0" r="6.5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="64.0" y="807.0" width="514.0" height="34.0" rx="7.0" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.1"/>
+<text x="80.0" y="828.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#0284C7" text-anchor="start">LPn (使能)</text>
+<text x="274.0" y="828.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">地址分配 / 独立控制</text>
+<rect x="592.0" y="811.0" width="66.0" height="26.0" rx="13.0" fill="#0284C7" stroke="#0284C7" stroke-width="1.2"/>
+<text x="625.0" y="828.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">必接</text>
+<circle cx="694.0" cy="824.0" r="6.5" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="64.0" y="851.0" width="514.0" height="34.0" rx="7.0" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.1" stroke-dasharray="4,3"/>
+<text x="80.0" y="872.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#0D9488" text-anchor="start">INT (中断)</text>
+<text x="274.0" y="872.4" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.6" font-weight="normal" fill="#64748B" text-anchor="start">当前代码默认轮询</text>
+<rect x="592.0" y="855.0" width="66.0" height="26.0" rx="13.0" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.2"/>
+<text x="625.0" y="872.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#0D9488" text-anchor="middle">可选</text>
+<circle cx="694.0" cy="868.0" r="6.5" fill="#0D9488" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="44.0" y="948.0" width="650.0" height="326.0" rx="14.0" fill="#FFFFFF" stroke="#4F46E5" stroke-width="2.2" filter="url(#shadow)"/>
+<path d="M44,962 Q44,948 58,948 L680,948 Q694,948 694,962 L694,1006 L44,1006 Z" fill="#4F46E5"/>
+<text x="66.0" y="976.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="18.5" font-weight="bold" fill="#FFFFFF" text-anchor="start">双 USB-C 相机与外设接口（独立控制器）</text>
+<text x="66.0" y="997.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#E0E7FF" text-anchor="start">两路 USB 控制器互相独立，不争抢摄像头带宽</text>
+<rect x="64.0" y="1026.0" width="610.0" height="92.0" rx="10.0" fill="#EEF2FF" stroke="#818CF8" stroke-width="1.4"/>
+<rect x="78.0" y="1042.0" width="198.0" height="28.0" rx="14.0" fill="#4F46E5" stroke="#4F46E5" stroke-width="1.2"/>
+<text x="177.0" y="1060.2" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">USB-C 3.1（默认 Host）</text>
+<text x="292.0" y="1061.2" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="15" font-weight="bold" fill="#0F172A" text-anchor="start">下视 OV9281 黑白全局快门相机</text>
+<text x="78.0" y="1096.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#64748B" text-anchor="start">0bda:3035  |  640×400 MJPEG  |  udev 软链：/dev/flyrat_cam_down</text>
+<rect x="64.0" y="1134.0" width="610.0" height="120.0" rx="10.0" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.4" stroke-dasharray="6,4"/>
+<rect x="78.0" y="1150.0" width="214.0" height="28.0" rx="14.0" fill="#D97706" stroke="#D97706" stroke-width="1.2"/>
+<text x="185.0" y="1168.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">USB-C 2.0（切 Host Overlay）</text>
+<text x="308.0" y="1169.2" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="15" font-weight="bold" fill="#0F172A" text-anchor="start">[可选] 前视 USB 相机</text>
+<text x="78.0" y="1204.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.2" font-weight="normal" fill="#78350F" text-anchor="start">• 添加 usbc0 usb_port_type=&lt;0x1&gt; Overlay 切 Host（关闭 OTG 网卡）</text>
+<text x="78.0" y="1230.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="normal" fill="#78350F" text-anchor="start">• 先测 VBUS 是否有 5V；若无，相机 5V/GND 直取飞控 BEC，USB 仅接 D+/D-/GND</text>
+<rect x="702.0" y="168.0" width="210.0" height="30.0" rx="15.0" fill="#F3E8FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="807.0" y="187.0" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.4" font-weight="bold" fill="#7C3AED" text-anchor="middle">TWI7 高速总线 800k–1MHz</text>
+<rect x="702.0" y="202.0" width="210.0" height="20.0" rx="4.0" fill="#F4F6F9" stroke="none" stroke-width="0"/>
+<text x="807.0" y="215.8" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.0" font-weight="normal" fill="#64748B" text-anchor="middle">线长 &lt; 15 cm · 建议上拉 ≈ 2.2 kΩ</text>
+<rect x="1986.0" y="124.0" width="650.0" height="706.0" rx="14.0" fill="#FFFFFF" stroke="#DC2626" stroke-width="2.2" filter="url(#shadow)"/>
+<path d="M1986,138 Q1986,124 2000,124 L2622,124 Q2636,124 2636,138 L2636,192 L1986,192 Z" fill="#991B1B"/>
+<text x="2311.0" y="156.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="21" font-weight="bold" fill="#FFFFFF" text-anchor="middle">GEPRC TAKER G4 35A AIO 飞控</text>
+<text x="2311.0" y="179.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#FECACA" text-anchor="middle">STM32G473 · ICM-42688-P · TAKERG4AIO · 16MB Blackbox · BB21F16G</text>
+<rect x="2008.0" y="210.0" width="606.0" height="304.0" rx="10.0" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.4"/>
+<text x="2026.0" y="239.0" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="14.2" font-weight="bold" fill="#991B1B" text-anchor="start">主供电输出区（板载 5V / 3A 开关 BEC）</text>
+<circle cx="1986.0" cy="277.0" r="8.5" fill="#DC2626" stroke="#FFFFFF" stroke-width="2"/>
+<rect x="2018.0" y="252.0" width="568.0" height="50.0" rx="8.0" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.8"/>
+<text x="2036.0" y="274.2" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="14.8" font-weight="bold" fill="#DC2626" text-anchor="start">5V 焊盘（3A BEC 输出）</text>
+<text x="2036.0" y="294.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#64748B" text-anchor="start">22–24 AWG 硅胶短线 (&lt;10 cm) → 并联至 Pin 2 &amp; Pin 4</text>
+<rect x="2048.0" y="334.0" width="508.0" height="62.0" rx="8.0" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.3" stroke-dasharray="5,3"/>
+<text x="2068.0" y="358.6" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13" font-weight="bold" fill="#92400E" text-anchor="start">建议：在 Cubie A7Z 侧 5V–GND 之间就近并联</text>
+<text x="2068.0" y="381.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#78350F" text-anchor="start">470 µF ~ 1000 µF / 10V 低 ESR 电解电容（吸收瞬间峰值压降）</text>
+<circle cx="1986.0" cy="452.0" r="8.5" fill="#1E293B" stroke="#FFFFFF" stroke-width="2"/>
+<rect x="2018.0" y="427.0" width="568.0" height="50.0" rx="8.0" fill="#FFFFFF" stroke="#1E293B" stroke-width="1.8"/>
+<text x="2036.0" y="449.2" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="14.8" font-weight="bold" fill="#1E293B" text-anchor="start">GND 焊盘（主电源地）</text>
+<text x="2036.0" y="469.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#64748B" text-anchor="start">22–24 AWG 硅胶短线 (&lt;10 cm) → 并联至 Pin 6 &amp; Pin 14</text>
+<rect x="2008.0" y="540.0" width="606.0" height="196.0" rx="10.0" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4"/>
+<text x="2026.0" y="568.8" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.8" font-weight="bold" fill="#1E293B" text-anchor="start">飞控串口区（UART4 · Betaflight MSP @ 921600 baud）</text>
+<circle cx="1986.0" cy="602.0" r="7.5" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="2018.0" y="584.0" width="568.0" height="36.0" rx="7.0" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+<text x="2036.0" y="606.8" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.6" font-weight="bold" fill="#2563EB" text-anchor="start">TX4 焊盘</text>
+<text x="2170.0" y="606.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#0F172A" text-anchor="start">← 交叉接 A7Z Pin 18 (UART4-RX)</text>
+<circle cx="1986.0" cy="652.0" r="7.5" fill="#EA580C" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="2018.0" y="634.0" width="568.0" height="36.0" rx="7.0" fill="#FFEDD5" stroke="#EA580C" stroke-width="1.3"/>
+<text x="2036.0" y="656.8" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.6" font-weight="bold" fill="#EA580C" text-anchor="start">RX4 焊盘</text>
+<text x="2170.0" y="656.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#0F172A" text-anchor="start">← 交叉接 A7Z Pin 16 (UART4-TX)</text>
+<circle cx="1986.0" cy="702.0" r="7.5" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="2018.0" y="684.0" width="568.0" height="36.0" rx="7.0" fill="#E2E8F0" stroke="#1E293B" stroke-width="1.3"/>
+<text x="2036.0" y="706.8" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.6" font-weight="bold" fill="#1E293B" text-anchor="start">GND 焊盘</text>
+<text x="2170.0" y="706.5" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.8" font-weight="normal" fill="#0F172A" text-anchor="start">← 信号地接 A7Z Pin 20 (GND)</text>
+<rect x="2008.0" y="752.0" width="294.0" height="62.0" rx="8.0" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+<text x="2155.0" y="778.9" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="14" font-weight="bold" fill="#FDE047" text-anchor="middle">2~4S LiPo 电池输入</text>
+<text x="2155.0" y="801.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="normal" fill="#E2E8F0" text-anchor="middle">BAT+ / GND 并焊低 ESR 滤波电容</text>
+<rect x="2316.0" y="752.0" width="298.0" height="62.0" rx="8.0" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="2465.0" y="778.9" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="14" font-weight="bold" fill="#1E40AF" text-anchor="middle">遥控接收机（RC RX）</text>
+<text x="2465.0" y="801.2" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="12" font-weight="normal" fill="#1E3A8A" text-anchor="middle">UART2 (RX2/TX2/5V/GND)</text>
+<rect x="1986.0" y="858.0" width="650.0" height="416.0" rx="14.0" fill="#FFFFFF" stroke="#64748B" stroke-width="1.8" filter="url(#shadow)"/>
+<path d="M1986,872 Q1986,858 2000,858 L2622,858 Q2636,858 2636,872 L2636,910 L1986,910 Z" fill="#334155"/>
+<text x="2008.0" y="890.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="17.5" font-weight="bold" fill="#FFFFFF" text-anchor="start">线束分组建议（防插反） &amp;  信号配色图例</text>
+<rect x="2006.0" y="926.0" width="610.0" height="58.0" rx="8.0" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
+<text x="2022.0" y="948.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#DC2626" text-anchor="start">插头 A · 主供电</text>
+<rect x="2204.0" y="933.0" width="146.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.2"/>
+<text x="2277.0" y="947.9" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.0" font-weight="bold" fill="#DC2626" text-anchor="middle">2×2 4-pin 粗线</text>
+<text x="2022.0" y="973.2" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.0" font-weight="normal" fill="#0F172A" text-anchor="start">Pin 2+4 (5V) + Pin 6+14 (GND) ← 飞控 5V / GND</text>
+<rect x="2006.0" y="994.0" width="610.0" height="58.0" rx="8.0" fill="#FFEDD5" stroke="#EA580C" stroke-width="1.2"/>
+<text x="2022.0" y="1016.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#EA580C" text-anchor="start">插头 B · 飞控串口</text>
+<rect x="2204.0" y="1001.0" width="146.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.2"/>
+<text x="2277.0" y="1015.9" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.0" font-weight="bold" fill="#EA580C" text-anchor="middle">1×3 3-pin 细线</text>
+<text x="2022.0" y="1041.2" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.0" font-weight="normal" fill="#0F172A" text-anchor="start">Pin 16 (TX) / 18 (RX) / 20 (GND) ↔ 飞控 RX4/TX4/GND</text>
+<rect x="2006.0" y="1062.0" width="610.0" height="58.0" rx="8.0" fill="#F3E8FF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="2022.0" y="1084.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#7C3AED" text-anchor="start">插头 C · 双ToF总线</text>
+<rect x="2204.0" y="1069.0" width="146.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.2"/>
+<text x="2277.0" y="1083.8" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.0" font-weight="bold" fill="#7C3AED" text-anchor="middle">4 芯一分二</text>
+<text x="2022.0" y="1109.2" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.0" font-weight="normal" fill="#0F172A" text-anchor="start">Pin 1 (3.3V) / 3 (SDA) / 5 (SCL) / 9 (GND) → 双 ToF</text>
+<rect x="2006.0" y="1130.0" width="610.0" height="58.0" rx="8.0" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/>
+<text x="2022.0" y="1152.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="13.5" font-weight="bold" fill="#059669" text-anchor="start">插头 D · 双ToF使能</text>
+<rect x="2204.0" y="1137.0" width="146.0" height="22.0" rx="11.0" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+<text x="2277.0" y="1151.8" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.0" font-weight="bold" fill="#059669" text-anchor="middle">2 芯独立控制</text>
+<text x="2022.0" y="1177.2" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.0" font-weight="normal" fill="#0F172A" text-anchor="start">Pin 40 (PB7/L39) → ToF#0 LPn，Pin 38 (PB8/L40) → ToF#1 LPn</text>
+<line x1="2006.0" y1="1196.0" x2="2616.0" y2="1196.0" stroke="#E2E8F0" stroke-width="1.2" stroke-linecap="round"/>
+<line x1="2010.0" y1="1220.0" x2="2034.0" y2="1220.0" stroke="#DC2626" stroke-width="5.5" stroke-linecap="round"/>
+<text x="2040.0" y="1224.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.6" font-weight="bold" fill="#0F172A" text-anchor="start">5V 主供电 (粗线)</text>
+<line x1="2164.0" y1="1220.0" x2="2188.0" y2="1220.0" stroke="#D97706" stroke-width="3.2" stroke-linecap="round"/>
+<text x="2194.0" y="1224.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.6" font-weight="bold" fill="#0F172A" text-anchor="start">3.3V 供电</text>
+<line x1="2318.0" y1="1220.0" x2="2342.0" y2="1220.0" stroke="#1E293B" stroke-width="3.6" stroke-linecap="round"/>
+<text x="2348.0" y="1224.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.6" font-weight="bold" fill="#0F172A" text-anchor="start">GND 共地</text>
+<line x1="2472.0" y1="1220.0" x2="2496.0" y2="1220.0" stroke="#7C3AED" stroke-width="2.8" stroke-linecap="round"/>
+<text x="2502.0" y="1224.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.6" font-weight="bold" fill="#0F172A" text-anchor="start">I2C (SDA/SCL)</text>
+<line x1="2010.0" y1="1250.0" x2="2034.0" y2="1250.0" stroke="#EA580C" stroke-width="2.8" stroke-linecap="round"/>
+<text x="2040.0" y="1254.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.6" font-weight="bold" fill="#0F172A" text-anchor="start">UART4-TX → RX4</text>
+<line x1="2164.0" y1="1250.0" x2="2188.0" y2="1250.0" stroke="#2563EB" stroke-width="2.8" stroke-linecap="round"/>
+<text x="2194.0" y="1254.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.6" font-weight="bold" fill="#0F172A" text-anchor="start">UART4-RX ← TX4</text>
+<line x1="2318.0" y1="1250.0" x2="2342.0" y2="1250.0" stroke="#059669" stroke-width="2.8" stroke-linecap="round"/>
+<text x="2348.0" y="1254.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.6" font-weight="bold" fill="#0F172A" text-anchor="start">LPn0 / LPn1</text>
+<line x1="2472.0" y1="1250.0" x2="2496.0" y2="1250.0" stroke="#0D9488" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="6,4"/>
+<text x="2502.0" y="1254.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.6" font-weight="bold" fill="#0F172A" text-anchor="start">INT (可选虚线)</text>
+<polyline points="1760.0,1202.0 1850.0,1202.0 1850.0,1364.0 730.0,1364.0 730.0,444.0 694.0,444.0" fill="none" stroke="#F4F6F9" stroke-width="9.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1760.0,1202.0 1850.0,1202.0 1850.0,1364.0 730.0,1364.0 730.0,444.0 694.0,444.0" fill="none" stroke="#059669" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="702.0,444.0 711.1,437.5 711.1,450.5" fill="#059669"/>
+<polyline points="1760.0,1152.0 1822.0,1152.0 1822.0,1332.0 754.0,1332.0 754.0,824.0 694.0,824.0" fill="none" stroke="#F4F6F9" stroke-width="9.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1760.0,1152.0 1822.0,1152.0 1822.0,1332.0 754.0,1332.0 754.0,824.0 694.0,824.0" fill="none" stroke="#0284C7" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="702.0,824.0 711.1,817.5 711.1,830.5" fill="#0284C7"/>
+<polyline points="1760.0,1102.0 1794.0,1102.0 1794.0,1300.0 778.0,1300.0 778.0,488.0 694.0,488.0" fill="none" stroke="#F4F6F9" stroke-width="8.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1760.0,1102.0 1794.0,1102.0 1794.0,1300.0 778.0,1300.0 778.0,488.0 694.0,488.0" fill="none" stroke="#0D9488" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8,5"/>
+<polyline points="920.0,1102.0 802.0,1102.0 802.0,868.0 694.0,868.0" fill="none" stroke="#F4F6F9" stroke-width="8.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="920.0,1102.0 802.0,1102.0 802.0,868.0 694.0,868.0" fill="none" stroke="#0D9488" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8,5"/>
+<rect x="1185.0" y="1288.0" width="310.0" height="24.0" rx="12.0" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.2"/>
+<text x="1340.0" y="1304.0" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.4" font-weight="bold" fill="#0D9488" text-anchor="middle">Pin 36 (PB4) → ToF#0 INT [可选]</text>
+<rect x="1185.0" y="1320.0" width="310.0" height="24.0" rx="12.0" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.2"/>
+<text x="1340.0" y="1336.0" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.4" font-weight="bold" fill="#0284C7" text-anchor="middle">Pin 38 (PB8) → ToF#1 LPn [必接]</text>
+<rect x="1185.0" y="1352.0" width="310.0" height="24.0" rx="12.0" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+<text x="1340.0" y="1368.0" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.4" font-weight="bold" fill="#059669" text-anchor="middle">Pin 40 (PB7) → ToF#0 LPn [必接]</text>
+<line x1="920.0" y1="252.0" x2="894.0" y2="252.0" stroke="#F4F6F9" stroke-width="8.9" stroke-linecap="round"/>
+<line x1="920.0" y1="252.0" x2="894.0" y2="252.0" stroke="#D97706" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="894.0" y1="252.0" x2="894.0" y2="648.0" stroke="#F4F6F9" stroke-width="8.9" stroke-linecap="round"/>
+<line x1="894.0" y1="252.0" x2="894.0" y2="648.0" stroke="#D97706" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="894.0" y1="268.0" x2="694.0" y2="268.0" stroke="#F4F6F9" stroke-width="8.9" stroke-linecap="round"/>
+<line x1="894.0" y1="268.0" x2="694.0" y2="268.0" stroke="#D97706" stroke-width="3.4" stroke-linecap="round"/>
+<line x1="894.0" y1="648.0" x2="694.0" y2="648.0" stroke="#F4F6F9" stroke-width="8.9" stroke-linecap="round"/>
+<line x1="894.0" y1="648.0" x2="694.0" y2="648.0" stroke="#D97706" stroke-width="3.4" stroke-linecap="round"/>
+<circle cx="894.0" cy="252.0" r="5.0" fill="#D97706" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="894.0" cy="268.0" r="5.0" fill="#D97706" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="894.0" cy="648.0" r="5.0" fill="#D97706" stroke="#FFFFFF" stroke-width="1.4"/>
+<line x1="920.0" y1="302.0" x2="870.0" y2="302.0" stroke="#F4F6F9" stroke-width="8.7" stroke-linecap="round"/>
+<line x1="920.0" y1="302.0" x2="870.0" y2="302.0" stroke="#7C3AED" stroke-width="3.2" stroke-linecap="round"/>
+<line x1="870.0" y1="302.0" x2="870.0" y2="692.0" stroke="#F4F6F9" stroke-width="8.7" stroke-linecap="round"/>
+<line x1="870.0" y1="302.0" x2="870.0" y2="692.0" stroke="#7C3AED" stroke-width="3.2" stroke-linecap="round"/>
+<line x1="870.0" y1="312.0" x2="694.0" y2="312.0" stroke="#F4F6F9" stroke-width="8.7" stroke-linecap="round"/>
+<line x1="870.0" y1="312.0" x2="694.0" y2="312.0" stroke="#7C3AED" stroke-width="3.2" stroke-linecap="round"/>
+<line x1="870.0" y1="692.0" x2="694.0" y2="692.0" stroke="#F4F6F9" stroke-width="8.7" stroke-linecap="round"/>
+<line x1="870.0" y1="692.0" x2="694.0" y2="692.0" stroke="#7C3AED" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="870.0" cy="302.0" r="5.0" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="870.0" cy="312.0" r="5.0" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="870.0" cy="692.0" r="5.0" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.4"/>
+<line x1="920.0" y1="352.0" x2="846.0" y2="352.0" stroke="#F4F6F9" stroke-width="8.7" stroke-linecap="round"/>
+<line x1="920.0" y1="352.0" x2="846.0" y2="352.0" stroke="#9333EA" stroke-width="3.2" stroke-linecap="round"/>
+<line x1="846.0" y1="352.0" x2="846.0" y2="736.0" stroke="#F4F6F9" stroke-width="8.7" stroke-linecap="round"/>
+<line x1="846.0" y1="352.0" x2="846.0" y2="736.0" stroke="#9333EA" stroke-width="3.2" stroke-linecap="round"/>
+<line x1="846.0" y1="356.0" x2="694.0" y2="356.0" stroke="#F4F6F9" stroke-width="8.7" stroke-linecap="round"/>
+<line x1="846.0" y1="356.0" x2="694.0" y2="356.0" stroke="#9333EA" stroke-width="3.2" stroke-linecap="round"/>
+<line x1="846.0" y1="736.0" x2="694.0" y2="736.0" stroke="#F4F6F9" stroke-width="8.7" stroke-linecap="round"/>
+<line x1="846.0" y1="736.0" x2="694.0" y2="736.0" stroke="#9333EA" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="846.0" cy="352.0" r="5.0" fill="#9333EA" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="846.0" cy="356.0" r="5.0" fill="#9333EA" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="846.0" cy="736.0" r="5.0" fill="#9333EA" stroke="#FFFFFF" stroke-width="1.4"/>
+<line x1="920.0" y1="452.0" x2="822.0" y2="452.0" stroke="#F4F6F9" stroke-width="9.1" stroke-linecap="round"/>
+<line x1="920.0" y1="452.0" x2="822.0" y2="452.0" stroke="#1E293B" stroke-width="3.6" stroke-linecap="round"/>
+<line x1="822.0" y1="400.0" x2="822.0" y2="780.0" stroke="#F4F6F9" stroke-width="9.1" stroke-linecap="round"/>
+<line x1="822.0" y1="400.0" x2="822.0" y2="780.0" stroke="#1E293B" stroke-width="3.6" stroke-linecap="round"/>
+<line x1="822.0" y1="400.0" x2="694.0" y2="400.0" stroke="#F4F6F9" stroke-width="9.1" stroke-linecap="round"/>
+<line x1="822.0" y1="400.0" x2="694.0" y2="400.0" stroke="#1E293B" stroke-width="3.6" stroke-linecap="round"/>
+<line x1="822.0" y1="780.0" x2="694.0" y2="780.0" stroke="#F4F6F9" stroke-width="9.1" stroke-linecap="round"/>
+<line x1="822.0" y1="780.0" x2="694.0" y2="780.0" stroke="#1E293B" stroke-width="3.6" stroke-linecap="round"/>
+<circle cx="822.0" cy="452.0" r="5.0" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="822.0" cy="400.0" r="5.0" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="822.0" cy="780.0" r="5.0" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="920.0" cy="252.0" r="6.0" fill="#D97706" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="920.0" cy="302.0" r="6.0" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="920.0" cy="352.0" r="6.0" fill="#9333EA" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="920.0" cy="452.0" r="6.0" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="920.0" cy="1102.0" r="6.0" fill="#0D9488" stroke="#FFFFFF" stroke-width="1.8"/>
+<polyline points="1760.0,252.0 1828.0,252.0 1828.0,302.0 1760.0,302.0" fill="none" stroke="#DC2626" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="1828.0" y1="277.0" x2="1978.0" y2="277.0" stroke="#DC2626" stroke-width="6.5" stroke-linecap="round"/>
+<polygon points="1884.0,277.0 1895.9,268.5 1895.9,285.5" fill="#DC2626"/>
+<circle cx="1828.0" cy="277.0" r="7.0" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.8"/>
+<polyline points="1760.0,352.0 1852.0,352.0 1852.0,552.0 1760.0,552.0" fill="none" stroke="#1E293B" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round"/>
+<line x1="1852.0" y1="452.0" x2="1978.0" y2="452.0" stroke="#1E293B" stroke-width="6.5" stroke-linecap="round"/>
+<circle cx="1852.0" cy="452.0" r="7.0" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.8"/>
+<line x1="1920.0" y1="277.0" x2="1920.0" y2="344.0" stroke="#DC2626" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="1920.0" y1="364.0" x2="1920.0" y2="452.0" stroke="#1E293B" stroke-width="2.6" stroke-linecap="round"/>
+<line x1="1902.0" y1="344.0" x2="1938.0" y2="344.0" stroke="#DC2626" stroke-width="4.0" stroke-linecap="round"/>
+<line x1="1902.0" y1="364.0" x2="1938.0" y2="364.0" stroke="#1E293B" stroke-width="4.0" stroke-linecap="round"/>
+<text x="1934.0" y="337.9" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="14" font-weight="bold" fill="#DC2626" text-anchor="start">+</text>
+<circle cx="1920.0" cy="277.0" r="5.0" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.4"/>
+<circle cx="1920.0" cy="452.0" r="5.0" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.4"/>
+<rect x="1862.0" y="376.0" width="116.0" height="44.0" rx="6.0" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.3"/>
+<text x="1920.0" y="393.9" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="11.0" font-weight="bold" fill="#92400E" text-anchor="middle">470-1000 uF</text>
+<text x="1920.0" y="411.7" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="10.6" font-weight="normal" fill="#78350F" text-anchor="middle">10V 低 ESR 电容</text>
+<rect x="1808.0" y="210.0" width="158.0" height="26.0" rx="13.0" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
+<text x="1887.0" y="227.0" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.4" font-weight="bold" fill="#DC2626" text-anchor="middle">22–24 AWG 粗短线</text>
+<polyline points="1760.0,602.0 1818.0,602.0 1878.0,652.0 1979.0,652.0" fill="none" stroke="#F4F6F9" stroke-width="9.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1760.0,602.0 1818.0,602.0 1878.0,652.0 1979.0,652.0" fill="none" stroke="#EA580C" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="1978.0,652.0 1968.9,645.5 1968.9,658.5" fill="#EA580C"/>
+<polyline points="1760.0,652.0 1818.0,652.0 1878.0,602.0 1979.0,602.0" fill="none" stroke="#F4F6F9" stroke-width="9.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1760.0,652.0 1818.0,652.0 1878.0,602.0 1979.0,602.0" fill="none" stroke="#2563EB" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="1768.0,652.0 1777.1,645.5 1777.1,658.5" fill="#2563EB"/>
+<rect x="1792.0" y="565.0" width="160.0" height="24.0" rx="12.0" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="1872.0" y="580.9" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.2" font-weight="bold" fill="#334155" text-anchor="middle">UART4 交叉 TX↔RX</text>
+<line x1="1760.0" y1="702.0" x2="1979.0" y2="702.0" stroke="#1E293B" stroke-width="3.2" stroke-linecap="round"/>
+<circle cx="1760.0" cy="252.0" r="6.0" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="1760.0" cy="302.0" r="6.0" fill="#DC2626" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="1760.0" cy="352.0" r="6.0" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="1760.0" cy="552.0" r="6.0" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="1760.0" cy="602.0" r="6.0" fill="#EA580C" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="1760.0" cy="652.0" r="6.0" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="1760.0" cy="702.0" r="6.0" fill="#1E293B" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="1760.0" cy="1102.0" r="6.0" fill="#0D9488" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="1760.0" cy="1152.0" r="6.0" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.8"/>
+<circle cx="1760.0" cy="1202.0" r="6.0" fill="#059669" stroke="#FFFFFF" stroke-width="1.8"/>
+<rect x="44.0" y="1412.0" width="2592.0" height="262.0" rx="14.0" fill="#FEF2F2" stroke="#DC2626" stroke-width="2.2" filter="url(#shadow)"/>
+<path d="M44,1426 Q44,1412 58,1412 L60,1412 L60,1674 L58,1674 Q44,1674 44,1660 Z" fill="#DC2626"/>
+<text x="82.0" y="1448.8" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="19.5" font-weight="bold" fill="#991B1B" text-anchor="start">⚠  飞控 5V 3A BEC 主供电 &amp; 首次上电 4 条必守安全红线</text>
+<line x1="78.0" y1="1466.0" x2="2610.0" y2="1466.0" stroke="#FECACA" stroke-width="1.5" stroke-linecap="round"/>
+<rect x="78.0" y="1484.0" width="1256.0" height="78.0" rx="8.0" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.2"/>
+<circle cx="104.0" cy="1523.0" r="15.0" fill="#DC2626" stroke="none" stroke-width="0"/>
+<text x="104.0" y="1528.1" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="14.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">1</text>
+<text x="130.0" y="1508.9" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="14" font-weight="bold" fill="#991B1B" text-anchor="start">严禁双路 5V 同时接入（防反灌烧板）</text>
+<text x="130.0" y="1532.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#374151" text-anchor="start">电池经 Pin 2/4 给 Cubie A7Z 供电时，绝对不要再把外部 5V 电源或带供电的电脑 USB 线插入 USB-C 2.0 口；</text>
+<text x="130.0" y="1552.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#374151" text-anchor="start">接飞控 USB 调参前，建议先拔掉插头 A（Pin 2/4 主供电线束）。</text>
+<rect x="1354.0" y="1484.0" width="1256.0" height="78.0" rx="8.0" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.2"/>
+<circle cx="1380.0" cy="1523.0" r="15.0" fill="#DC2626" stroke="none" stroke-width="0"/>
+<text x="1380.0" y="1528.1" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="14.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">2</text>
+<text x="1406.0" y="1508.9" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="14" font-weight="bold" fill="#991B1B" text-anchor="start">主供电必须双针并联 + 粗短线 + 滤波电容</text>
+<text x="1406.0" y="1532.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#374151" text-anchor="start">单根细杜邦线在 2.5A 下压降可达 0.3–0.4V 导致板子重启；务必使用 22–24 AWG 硅胶短线（&lt;10 cm），</text>
+<text x="1406.0" y="1552.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#374151" text-anchor="start">并联 Pin 2+4 与 Pin 6+14，并在 Cubie A7Z 侧就近并 470–1000 µF / 10V 低 ESR 电容。</text>
+<rect x="78.0" y="1574.0" width="1256.0" height="78.0" rx="8.0" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.2"/>
+<circle cx="104.0" cy="1613.0" r="15.0" fill="#DC2626" stroke="none" stroke-width="0"/>
+<text x="104.0" y="1618.1" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="14.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">3</text>
+<text x="130.0" y="1598.9" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="14" font-weight="bold" fill="#991B1B" text-anchor="start">首次满载实测电压验收（门槛 ≥ 4.75 V）</text>
+<text x="130.0" y="1622.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#374151" text-anchor="start">接上双相机 + 双 ToF + 飞控 + 接收机，让 Cubie A7Z 跑满负载并测量 Pin 2 对 Pin 6 电压：</text>
+<text x="130.0" y="1642.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#374151" text-anchor="start">正常应稳定在 4.85–5.10 V；若跌破 4.75 V 或出现重启，说明 BEC 余量不足，需改用独立 5V ≥ 3A BEC。</text>
+<rect x="1354.0" y="1574.0" width="1256.0" height="78.0" rx="8.0" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.2"/>
+<circle cx="1380.0" cy="1613.0" r="15.0" fill="#DC2626" stroke="none" stroke-width="0"/>
+<text x="1380.0" y="1618.1" font-family="'JetBrains Mono', 'Consolas', 'DejaVu Sans Mono', monospace" font-size="14.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">4</text>
+<text x="1406.0" y="1598.9" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="14" font-weight="bold" fill="#991B1B" text-anchor="start">拆桨 + 限流器（Smoke Stopper） &amp; 电调固件核实</text>
+<text x="1406.0" y="1622.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#374151" text-anchor="start">首次上电池务必拆桨并串联限流器；TAKER G4 AIO 电调为 BB21F16G (J-H-15)，</text>
+<text x="1406.0" y="1642.3" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="12.4" font-weight="normal" fill="#374151" text-anchor="start">务必确认已刷 Bluejay 才可开启 dshot_bidir = ON（普通 BLHeli_S 需关闭 RPM 滤波并重新核验）。</text>
+<text x="2634.0" y="1704.1" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei', 'DejaVu Sans', sans-serif" font-size="11.8" font-weight="normal" fill="#64748B" text-anchor="end">flyrat / docs/agent/hardware/cubie_a7z_wiring.svg  |  引脚核对自 Radxa 官方 Cubie A7Z 40-Pin GPIO 文档 &amp; sun60iw2p1 DTSO</text>
+</svg>
