@@ -1,0 +1,82 @@
+# --- version ---
+version
+# Betaflight / STM32G47X (SG47) 4.5.0 Dec  8 2023 / 12:04:40 (b2ce40263) MSP API: 1.46
+# board: manufacturer_id: GEPR, board_name: TAKERG4AIO
+
+#
+# --- status ---
+status
+MCU G474 Clock=168MHz (PLLR-HSI), Vref=3.32V, Core temp=36degC
+Stack size: 2048, Stack address: 0x2001fff0
+Configuration: CONFIGURED, size: 4074, max available: 8192
+Devices detected: SPI:1, I2C:0
+Gyros detected: gyro 1 locked dma
+GYRO=ICM42688P, ACC=ICM42688P
+OSD: MAX7456 (30 x 13)
+System Uptime: 682 seconds, Current Time: 2026-12-24T13:18:39.607+00:00
+CPU:27%, cycle time: 124, GYRO rate: 8064, RX rate: 15, System rate: 9
+Voltage: 518 * 0.01V (0S battery - NOT PRESENT)
+I2C Errors: 0
+FLASH: JEDEC ID=0x00ef4018 16M
+GPS: NOT ENABLED
+Arming disable flags: RXLOSS CLI
+
+#
+# --- diff all ---
+diff all
+
+# version
+# Betaflight / STM32G47X (SG47) 4.5.0 Dec  8 2023 / 12:04:40 (b2ce40263) MSP API: 1.46
+
+# start the command batch
+batch start
+
+# reset configuration to default settings
+defaults nosave
+
+board_name TAKERG4AIO
+manufacturer_id GEPR
+mcu_id 0015000e3235510d35303333
+signature 
+
+# feature
+feature OSD
+
+# led
+led 0 0,0::C:1
+led 1 1,0::C:1
+led 2 2,0::C:1
+led 3 3,0::C:1
+
+# master
+set acc_calibration = 18,-43,24,1
+set motor_output_reordering = 1,3,0,2,4,5,6,7
+set align_board_yaw = 90
+set osd_canvas_width = 30
+set osd_canvas_height = 13
+
+profile 0
+
+profile 1
+
+profile 2
+
+profile 3
+
+# restore original profile selection
+profile 0
+
+rateprofile 0
+
+rateprofile 1
+
+rateprofile 2
+
+rateprofile 3
+
+# restore original rateprofile selection
+rateprofile 0
+
+# save configuration
+save
+#
