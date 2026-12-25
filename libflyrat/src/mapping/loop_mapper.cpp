@@ -351,7 +351,7 @@ struct LoopMapper::Impl {
     void worker_loop()
     {
         setThreadName("loop-mapper");
-        pinThreadToCores({ 1 });
+        pinThreadForRole(ThreadRole::kLoopMapper);
         while (running.load()) {
             KeyframeInput kf;
             {
@@ -471,16 +471,25 @@ struct LoopMapper::Impl {
         }
 
         // Back-project old keyframe's matched pixels onto the floor plane using
-        // old's downward ToF height (or nominal 1.0 m if ToF unavailable) in
-        // old's camera frame, then solve metric 3D-2D PnP RANSAC for T_cur_old_cam.
+        // old's downward ToF height (falling back to VIO z altitude when ToF is
+        // invalid or out of range, e.g. > 3.5 m) in old's camera frame, then
+        // solve metric 3D-2D PnP RANSAC for T_cur_old_cam.
         const Eigen::Matrix3d R_b_c = config.T_body_camera.linear();
         const Eigen::Vector3d p_b_c = config.T_body_camera.translation();
         const Eigen::Matrix3d R_w_b_old = ypr_to_rot(0.0, old.pitch_imu, old.roll_imu);
         const Eigen::Matrix3d R_w_c_old = R_w_b_old * R_b_c;
         const Eigen::Vector3d p_c_in_b_z = R_w_b_old * p_b_c;
-        const double cam_height_old = old.tof_valid
-            ? std::max(0.08, old.tof_height_m + p_c_in_b_z.z())
-            : 1.0;
+        double body_height_old = 1.0;
+        if (old.tof_valid && old.tof_height_m > 0.05) {
+            body_height_old = old.tof_height_m;
+        } else {
+            const double z_vio = old.T_map_body.translation().z();
+            if (std::isfinite(z_vio) && z_vio > 0.15) {
+                body_height_old = std::clamp(z_vio, 0.15, 12.0);
+            }
+        }
+        const double cam_height_old = std::max(0.08, body_height_old + p_c_in_b_z.z());
+        const double max_depth = std::max(8.0, cam_height_old * 2.5);
 
         std::vector<cv::Point3f> pts3d_old_cam;
         std::vector<cv::Point2f> pts2d_cur;
@@ -500,7 +509,7 @@ struct LoopMapper::Impl {
             }
             // Floor plane is at z = -cam_height_old relative to old camera optical center.
             const double depth = -cam_height_old / ray_world.z();
-            if (depth < 0.08 || depth > 8.0) {
+            if (depth < 0.08 || depth > max_depth) {
                 continue;
             }
             const Eigen::Vector3d p3 = ray_cam * depth;

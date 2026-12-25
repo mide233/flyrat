@@ -185,9 +185,72 @@ void run_square_test(const std::string& label, const std::string& vocab_path,
     check(max_cell_z > 0.30f && max_cell_z < 0.50f, "raised table detected near 0.40 m");
 }
 
+void run_high_altitude_no_tof_test()
+{
+    using namespace flyrat::mapping;
+
+    LoopMapperConfig cfg;
+    cfg.async_worker = false;
+    cfg.min_kf_gap = 10;
+    cfg.min_inliers = 15;
+    cfg.grid_resolution_m = 0.10;
+    cfg.T_body_camera = Eigen::Isometry3d::Identity();
+    cfg.T_body_camera.linear() << 0.0, -1.0, 0.0,
+                                 -1.0,  0.0, 0.0,
+                                  0.0,  0.0, -1.0;
+    cfg.T_body_camera.translation() = Eigen::Vector3d(0.0, 0.0, -0.02);
+
+    LoopMapper mapper(cfg);
+    const cv::Mat floor_tex = make_floor_texture();
+
+    constexpr int kSteps = 32;
+    constexpr double kAlt = 4.5; // Beyond VL53L5CX 3.5 m range
+    auto true_pose = [kAlt](int i) -> Eigen::Vector3d {
+        const double t = static_cast<double>(i) / static_cast<double>(kSteps);
+        const double s = t * 4.0;
+        if (s <= 1.0) return Eigen::Vector3d(2.0 * s, 0.0, kAlt);
+        if (s <= 2.0) return Eigen::Vector3d(2.0, 2.0 * (s - 1.0), kAlt);
+        if (s <= 3.0) return Eigen::Vector3d(2.0 * (3.0 - s), 2.0, kAlt);
+        return Eigen::Vector3d(0.0, 2.0 * (4.0 - s), kAlt);
+    };
+
+    for (int i = 0; i <= kSteps; ++i) {
+        const Eigen::Vector3d p_true = true_pose(i);
+        const double frac = static_cast<double>(i) / static_cast<double>(kSteps);
+        const Eigen::Vector3d p_odom = p_true + Eigen::Vector3d(0.35 * frac, -0.25 * frac, 0.0);
+        const double yaw_odom = (8.0 * 3.141592653589793 / 180.0) * frac;
+
+        const cv::Mat img = render_downward(floor_tex, p_true.x(), p_true.y(), p_true.z(), 0.0);
+
+        KeyframeInput kf;
+        kf.timestamp = 100.0 + i * 0.5;
+        kf.T_odom_body = Eigen::Isometry3d::Identity();
+        kf.T_odom_body.linear() = Eigen::AngleAxisd(yaw_odom, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+        kf.T_odom_body.translation() = p_odom;
+        kf.width = img.cols;
+        kf.height = img.rows;
+        kf.gray_image.assign(img.data, img.data + img.total());
+        kf.tof_height_m = 0.0;
+        kf.tof_valid = false; // Force VIO altitude fallback
+
+        mapper.addKeyframe(std::move(kf));
+    }
+
+    const MappingStats st = mapper.stats();
+    const MapSnapshot snap = mapper.snapshot();
+    const auto& last_kf = snap.loop_graph.keyframes.back();
+    const double end_err = std::hypot(last_kf.x, last_kf.y);
+    std::printf("[high-alt-no-tof] kfs=%u loops=%u pgo=%.2f ms end_xy=(%.3f, %.3f) err=%.3f m\n",
+        st.keyframes, st.loop_closures, st.last_pgo_ms, last_kf.x, last_kf.y, end_err);
+
+    check(st.loop_closures >= 1, "high-altitude no-ToF loop closure detected");
+    check(end_err < 0.12, "high-altitude no-ToF PGO closed drift to < 12 cm");
+}
+
 int main()
 {
     run_square_test("ORB-fallback", "", "", false);
+    run_high_altitude_no_tof_test();
 
     const std::string vocab = "/workspaces/flyrat/build/vocab/brief_k10L6.bin";
     const std::string pattern = "/workspaces/flyrat/libflyrat/configs/vocab/brief_pattern.yml";
