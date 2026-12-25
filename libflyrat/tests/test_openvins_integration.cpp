@@ -49,25 +49,71 @@ cv::Mat make_floor_texture()
     return tex;
 }
 
-cv::Mat render_downward_view(const cv::Mat& floor_tex, double x_m, double y_m, double z_m)
+struct CameraRig {
+    int width = 640;
+    int height = 400;
+    double fx = 755.0;
+    double fy = 756.0;
+    double cx = 320.0;
+    double cy = 200.0;
+    Eigen::Matrix3d R_body_cam = Eigen::Matrix3d::Identity();
+    Eigen::Vector3d p_body_cam = Eigen::Vector3d::Zero();
+};
+
+CameraRig load_camera_rig(const std::string& path)
 {
-    // Matches calibrated ov9281_640x400.yaml: 640x400, fx=fy~756, cx~322, cy~218,
-    // cam +x -> body +y (left), cam +y -> body +x (forward), cam +z -> body -z (down).
+    CameraRig rig;
+    cv::FileStorage fs(path, cv::FileStorage::READ);
+    if (!fs.isOpened()) {
+        return rig;
+    }
+    const cv::FileNode cam = fs["camera"];
+    if (!cam.empty()) {
+        rig.width = static_cast<int>(cam["width"]);
+        rig.height = static_cast<int>(cam["height"]);
+        rig.fx = static_cast<double>(cam["fx"]);
+        rig.fy = static_cast<double>(cam["fy"]);
+        rig.cx = static_cast<double>(cam["cx"]);
+        rig.cy = static_cast<double>(cam["cy"]);
+    }
+    const cv::FileNode imu = fs["imu"];
+    cv::Mat T_cv;
+    if (!imu.empty() && !imu["T_body_camera"].empty()) {
+        imu["T_body_camera"] >> T_cv;
+        if (T_cv.rows == 4 && T_cv.cols == 4) {
+            T_cv.convertTo(T_cv, CV_64F);
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    rig.R_body_cam(r, c) = T_cv.at<double>(r, c);
+                }
+                rig.p_body_cam(r) = T_cv.at<double>(r, 3);
+            }
+        }
+    }
+    return rig;
+}
+
+cv::Mat render_downward_view(const cv::Mat& floor_tex, const CameraRig& rig,
+    double x_m, double y_m, double z_m)
+{
+    // Project each pixel ray through the exact calibrated T_body_camera onto z = 0 floor.
     const double px_per_m = 400.0;
-    const double scale = (z_m / 756.0) * px_per_m; // floor tex pixels per image pixel
-    cv::Mat out(400, 640, CV_8UC1);
-    const double cx_tex = 1024.0 + x_m * px_per_m;
-    const double cy_tex = 1024.0 + y_m * px_per_m;
-    cv::Mat map_x(400, 640, CV_32FC1);
-    cv::Mat map_y(400, 640, CV_32FC1);
-    for (int v = 0; v < 400; ++v) {
-        const float dy = static_cast<float>((v - 218) * scale);
+    const Eigen::Vector3d p_cam = Eigen::Vector3d(x_m, y_m, z_m) + rig.p_body_cam;
+    cv::Mat out(rig.height, rig.width, CV_8UC1);
+    cv::Mat map_x(rig.height, rig.width, CV_32FC1);
+    cv::Mat map_y(rig.height, rig.width, CV_32FC1);
+    for (int v = 0; v < rig.height; ++v) {
+        const double yn = (static_cast<double>(v) - rig.cy) / rig.fy;
         float* mx = map_x.ptr<float>(v);
         float* my = map_y.ptr<float>(v);
-        for (int u = 0; u < 640; ++u) {
-            const float dx = static_cast<float>((u - 322) * scale);
-            mx[u] = static_cast<float>(cx_tex + dy);
-            my[u] = static_cast<float>(cy_tex + dx);
+        for (int u = 0; u < rig.width; ++u) {
+            const double xn = (static_cast<double>(u) - rig.cx) / rig.fx;
+            const Eigen::Vector3d ray_w = rig.R_body_cam * Eigen::Vector3d(xn, yn, 1.0);
+            const double t = -p_cam.z() / ray_w.z();
+            const double wx = p_cam.x() + t * ray_w.x();
+            const double wy = p_cam.y() + t * ray_w.y();
+            mx[u] = static_cast<float>(1024.0 + wx * px_per_m);
+            my[u] = static_cast<float>(1024.0 + wy * px_per_m);
         }
     }
     cv::remap(floor_tex, out, map_x, map_y, cv::INTER_LINEAR, cv::BORDER_REFLECT);
@@ -92,6 +138,7 @@ int main()
     opts.tuning.tof_sigma_m = 0.02;
 
     Odometry odom(opts);
+    const CameraRig rig = load_camera_rig(opts.camera_config_path);
     const cv::Mat floor_tex = make_floor_texture();
 
     constexpr double kG = 9.80665;
@@ -143,7 +190,7 @@ int main()
             z = 1.0 + 0.15 * (1.0 - std::cos(w * tau));
         }
 
-        const cv::Mat img = render_downward_view(floor_tex, x, y, z);
+        const cv::Mat img = render_downward_view(floor_tex, rig, x, y, z);
         ImageView view { img.cols, img.rows, static_cast<int>(img.step), img.data };
 
         TofDepthHint tof;

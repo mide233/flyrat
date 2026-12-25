@@ -1,6 +1,6 @@
 # 原始传感器录制与 Kalibr 单目+IMU 标定
 
-最后更新：2026-12-09
+最后更新：2026-12-25
 
 本文说明如何使用 `flyrat_raw_recorder` 为新版硬件（**下视 OV9281 640×400 单目相机 + BETAFPV CUBE G4 ICM42605 IMU**）采集**未经任何旧标定修正**的原始数据，导出 Kalibr 目录并回填至 [`libflyrat/configs/camera/ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml)。
 
@@ -103,13 +103,15 @@ kalibr_calibrate_imu_camera \
 4. **启用标志**：确认全部数值无误后，将文件顶部的 `calibrated: false` 改为 **`calibrated: true`**，再执行 `./build/host/pilot/flyrat_pilot --check-config` 校验无告警且 `calibrated=1`。
 5. 若同步做了 IMU 尺度/失准标定，更新 [`flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml`](../../../flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml) 并将 `imu_intrinsics_enable` 设为 `true`。
 
-## 5. 当前实机标定记录（2026-12-09）
+## 5. 当前实机标定记录（2026-12-25，TAKER G4 + OV9281）
 
-已完成 BETAFPV CUBE G4 + OV9281 完整标定并回填至 [`libflyrat/configs/camera/ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml)（`calibrated: true`）：
-- **Allan 方差**：3.5 h 静置录制（`allan_g4_20261209_3h30m`），按 5× 陀螺 / 10× 加计安全裕度写入保守飞行级噪声参数；
-- **相机内参（`pinhole-radtan`）**：`fx = 755.02, fy = 757.07, cx = 322.10, cy = 217.96`，1407/1774 帧入模，绝对重投影均值 **0.422 px**（std 0.275 px）；
-- **相机-IMU 外参与时间偏移**：`p_cam_in_body = (+24.2, -6.6, -9.2) mm`，`camera.time_offset = -0.000387 s`；
-- **待后续可选优化**：Kalibr 统计显示 MSP IMU 时间戳存在 `dt std = 1.58 ms` 抖动，且 `imu_intrinsics.yaml` 尚未做六面加计标定（保持 `imu_intrinsics_enable: false`）。
+已完成 **GEPRC TAKER G4 35A AIO（ICM-42688-P @ 200 Hz）+ 下视 OV9281** 完整标定并回填至 [`libflyrat/configs/camera/ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml)（`calibrated: true`）：
+- **Allan 方差**：3.0 h 静置录制（`allan_icm42688p_3h_20261225`，`2,159,990` 样本，`199.995 Hz`，0 丢包），陀螺底噪 `5.05–5.75e-5 rad/s/√Hz`；按 5× 陀螺 / 10× 加计安全裕度及飞行级下限写入 `noise_gyro = 1.5e-3, noise_acc = 2.0e-2, gyro_walk = 3.61e-5, acc_walk = 3.27e-3`；
+- **相机内参（`pinhole-radtan`）**：`fx = 754.90, fy = 756.05, cx = 316.17, cy = 220.33`，`k1 = 0.0762, k2 = -0.2322`，重投影均值 **0.706 px**（中位 0.592 px，std 0.494 px，`363/859` 帧入模）；
+- **相机-IMU 外参与时间偏移**：`p_cam_in_body = (-26.6, +10.4, -9.1) mm`（飞控后偏左，`cam +x -> -y, cam +y -> -x, cam +z -> -z`），`camera.time_offset = +0.000335 s`；陀螺 / 加计残差 `0.0048 rad/s / 0.1201 m/s²`（归一化 `0.594 / 0.487`）；与 `[0, 48]s` 独立段交叉验证一致性 **`dRot = 0.085°, dPos = 4.08 mm, dShift = +0.345 ms`**；
+- **下视 ToF 外参**：随支架同步绕 Z 旋转 180°，名义位置更新为 `(-26, -5, -10) mm`。
+
+> 历史记录（2026-12-09，旧平台 BETAFPV CUBE G4 / ICM42605）：3.5 h Allan + Kalibr（`fx = 755.02, fy = 757.07`，重投影 `0.422 px`，`p_cam_in_body = (+24.2, -6.6, -9.2) mm`，`time_offset = -0.000387 s`），产物归档于 `playground/kalibr_ws/g4_ov9281_20261209/`。
 
 ## 6. 常见问题
 

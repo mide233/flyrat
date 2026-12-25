@@ -12,7 +12,7 @@
 |---|---|---|
 | 飞控 | **GEPRC TAKER G4 35A AIO**（`TAKERG4AIO`，STM32G474 168 MHz，**ICM-42688-P** IMU，16 MB Flash）；已刷定制 Betaflight 2025.12.6（含 MSP override 新鲜度 + `MSP 243` 补丁）；`UART4` ↔ `/dev/ttyAS4` @ **500000 baud**（0% 误差，实测 200.0 Hz / 0 校验错）；`UART2` `SBUS` | [`firmware/configs/taker_g4_flyrat.txt`](../../../firmware/configs/taker_g4_flyrat.txt) |
 | 电调 / 电机 | 4 路 **Bluejay 0.21.0**（`#J_H_15#`，EFM8BB21）+ **T-Motor M1104 7500KV**（`9N12P`）；已开启 `DSHOT300` + **`dshot_bidir = ON`** + `motor_poles = 12` + `dyn_notch_count = 1, q = 500`，已完成无桨回传验收 | [`hardware/safety_and_lessons.md`](../hardware/safety_and_lessons.md) §5.5 |
-| 下视相机 | **OV9281** 黑白全局快门 USB 相机（`0bda:3035`，udev `ATTR{index}=="0"` → `/dev/flyrat_cam_down`）；原生 MJPEG 640×400@**210 fps** 采集、25 fps 交付；CPU 解码实测 **2.63 ms/帧**（CPU 9.1%，0 误差）；**待对新 IMU/安装位姿重做 Kalibr 标定** | [`calibration/raw_recording.md`](../calibration/raw_recording.md) |
+| 下视相机 | **OV9281** 黑白全局快门 USB 相机（`0bda:3035`，udev `ATTR{index}=="0"` → `/dev/flyrat_cam_down`）；原生 MJPEG 640×400@**210 fps** 采集、25 fps 交付；CPU 解码实测 **2.63 ms/帧**（CPU 9.1%，0 误差）；**已完成 3 h Allan 方差 + Kalibr 联合标定**（重投影均值 `0.706 px`，双段交叉验证 `0.085° / 4.08 mm / 0.345 ms`，`calibrated: true`） | [`calibration/raw_recording.md`](../calibration/raw_recording.md) |
 | 双 ToF | 2 颗 **VL53L5CX** 共享 `/dev/i2c-7 @ 1 MHz`（Linux GPIO v2 `/dev/gpiochip0`）：`sensor 0` 下视（Pin 40 `PB7` / line 39，`0x60`）、`sensor 1` 前视（Pin 38 `PB8` / line 40，`0x62`）；启动 **3.30 s**，合计 **~113–115 Hz**（每颗 ~57 Hz）零错误 | [`hardware/cubie_a7z_wiring.svg`](../hardware/cubie_a7z_wiring.svg) |
 | 伴飞计算机 | **Radxa Cubie A7Z**（Allwinner A733，6×A55 @ 1.79 GHz + 2×A76 @ 2.00 GHz，899 MiB RAM + 449.6 MiB `zram0` `pri=100` + 4 GiB `/swapfile` `pri=10`，Debian 13 CLI）；USB-C NCM `10.42.99.1`（`ssh flyrat-a7z`）与 Wi-Fi `192.168.5.243`（`ssh flyrat-a7z-wifi`，已关闭省电）均已打通 | [`build_and_run.md`](../build_and_run.md) |
 
@@ -42,8 +42,7 @@
 
 ## 3. 待办事项（按优先级）
 
-1. **新硬件 Kalibr 相机-IMU 联合标定 + 更新 `T_body_tof`**（P0）：新飞控 IMU 已由 `ICM42605` 换为 `ICM-42688-P` 且安装位姿变化，需用 `flyrat_raw_recorder` 重采数据并标定更新 `ov9281_640x400.yaml`。
-2. **无线 Foxglove 遥测联调与无桨 HIL 验收**（P0）：验证无线 TCP 5001 → `pilot_bridge_node` → Foxglove、SBUS 接收机映射、`AUX4` (`MSP OVERRIDE`)、`MSP 243` 回读与线性 ANGLE 映射。
-3. **新硬件短飞与 IMU 前向预测验证**（P0）：清黑匣子后首飞 20–30 s 检温升与 4 路 `eRPM`/振动噪声，再验证 200 Hz IMU 前向预测对速度环等幅振荡的抑制效果（[`control/velocity_hold.md`](../control/velocity_hold.md)）。
-4. **前视 ToF（`sensor == 1`，`0x62`）接入 ROS 2 可视化与避障**（P1）：机载已 ~57 Hz 采集并下发，待在 `flyrat_pilot_bridge` 增加前视 TF/点云话题并设计避障逻辑。
-5. **进阶能力（P2）**：评估级联/几何/MPC 轨迹跟踪控制、更高帧率/特征预算、USB-C 2.0 前视相机、VIP9000 NPU（3 TOPS）感知及跨房间多回环与地图持久化。
+1. **部署新标定并做无线 Foxglove 遥测联调与无桨 HIL 验收**（P0）：将更新后的 `ov9281_640x400.yaml` 部署到 Cubie A7Z，验证无线 TCP 5001 → `pilot_bridge_node` → Foxglove、SBUS 接收机映射、`AUX4` (`MSP OVERRIDE`)、`MSP 243` 回读与线性 ANGLE 映射。
+2. **新硬件短飞与 IMU 前向预测验证**（P0）：清黑匣子后首飞 20–30 s 检温升与 4 路 `eRPM`/振动噪声，再验证 200 Hz IMU 前向预测对速度环等幅振荡的抑制效果（[`control/velocity_hold.md`](../control/velocity_hold.md)）。
+3. **前视 ToF（`sensor == 1`，`0x62`）接入 ROS 2 可视化与避障**（P1）：机载已 ~57 Hz 采集并下发，待在 `flyrat_pilot_bridge` 增加前视 TF/点云话题并设计避障逻辑。
+4. **进阶能力（P2）**：评估级联/几何/MPC 轨迹跟踪控制、更高帧率/特征预算、USB-C 2.0 前视相机、VIP9000 NPU（3 TOPS）感知及跨房间多回环与地图持久化。
