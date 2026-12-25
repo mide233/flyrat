@@ -17,18 +17,20 @@ struct Options {
     std::string imu_config
         = "/workspaces/flyrat/flyrat_play/ros2_ws/src/flyrat_sensors/config/"
           "imu_intrinsics.yaml";
-    std::string msp_device = "/dev/ttyS3";
-    int msp_baud = 921600;
+    std::string msp_device = "/dev/ttyAS4";
+    int msp_baud = 500000;
     int msp_raw_rc_hz = 50;
     bool tof = false;
-    std::string tof_i2c = "/dev/i2c-2";
+    std::string tof_i2c = "/dev/i2c-7";
+    std::string tof_gpio_chip = "/dev/gpiochip0";
+    int tof_count = 2; // 0 = downward (0x60), 1 = forward (0x62)
     int tof_resolution = 4; // 4 (4x4 @ up to 60 Hz) or 8 (8x8 @ up to 15 Hz)
     int tof_hz = 60;
     double tof_lever_z = 0.0;
     double tof_delay_ms = 0.0;
     double vertical_accel_noise = 1.5;
     double vertical_tof_sigma = 0.02;
-    std::string camera_device = "/dev/video10";
+    std::string camera_device = "/dev/flyrat_cam_down";
     int width = 640;
     int height = 400;
     int fps = 25;

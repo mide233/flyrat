@@ -41,6 +41,10 @@ int main()
 
     flyrat::hardware::TofConfig config;
     check(config.sensor_count == 1, "one downward sensor by default");
+    check(config.i2c_device == "/dev/i2c-7", "default ToF I2C device is /dev/i2c-7");
+    check(config.gpio_chip == "/dev/gpiochip0", "default ToF GPIO chip is /dev/gpiochip0");
+    check(config.lpn_gpio[0] == 39 && config.lpn_gpio[1] == 40,
+        "Cubie A7Z default LPn lines");
     check(flyrat::hardware::kTofAddresses[0] == 0x60 &&
               flyrat::hardware::kTofAddresses[3] == 0x66,
         "hardcoded ToF addresses");

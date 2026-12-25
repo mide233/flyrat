@@ -265,7 +265,7 @@ struct MspInteract::Impl {
     void dispatch_loop()
     {
         setThreadName("msp-dispatch");
-        pinThreadToCores({ 0 });
+        pinThreadForRole(ThreadRole::kRealtimeIo);
         setThreadRealtimePriority(15);
         for (;;) {
             Event event;
@@ -858,7 +858,7 @@ struct MspInteract::Impl {
     void io_loop()
     {
         setThreadName("msp-io");
-        pinThreadToCores({ 0 });
+        pinThreadForRole(ThreadRole::kRealtimeIo);
         setThreadRealtimePriority(20);
         while (running) {
             if (!connected) {

@@ -36,8 +36,8 @@ void usage(const char* program) {
         "  --max-bytes BYTES            stop after this many bytes (K/M/G suffix)\n"
         "\n"
         "IMU:\n"
-        "  --msp-device DEV             MSP serial device (default /dev/ttyS3)\n"
-        "  --msp-baud BAUD              MSP baud rate (default 921600)\n"
+        "  --msp-device DEV             MSP serial device (default /dev/ttyAS4)\n"
+        "  --msp-baud BAUD              MSP baud rate (default 500000)\n"
         "  --imu-hz HZ                  MSP_RAW_IMU poll rate (default 200)\n"
         "  --no-imu                     do not record IMU\n"
         "  --acc-lsb-per-g VALUE        metadata only (default 2048)\n"
@@ -46,7 +46,7 @@ void usage(const char* program) {
         "  --gyro-axis NAME             metadata only: none|frd_to_flu\n"
         "\n"
         "Camera:\n"
-        "  --camera-device DEV          V4L2 device (default /dev/video10)\n"
+        "  --camera-device DEV          V4L2 device (default /dev/flyrat_cam_down)\n"
         "  --camera-width PX            width (default 640)\n"
         "  --camera-height PX           height (default 400)\n"
         "  --camera-capture-fps FPS     requested capture rate (0 = max, default 0)\n"
@@ -156,7 +156,7 @@ void print_stats(const flyrat::pilot::RawRecorderStats& stats) {
 
 int main(int argc, char** argv) {
     flyrat::pilot::RawRecorderConfig config;
-    config.camera.device = "/dev/video10";
+    config.camera.device = "/dev/flyrat_cam_down";
     config.camera.width = 640;
     config.camera.height = 400;
     config.camera.capture_fps = 0;

@@ -22,22 +22,23 @@
 namespace {
 
 struct Options {
-    std::string device = "/dev/i2c-2";
+    std::string device = "/dev/i2c-7";
+    std::string gpio_chip = "/dev/gpiochip0";
     int seconds = 10;
     int resolution = 4;
     int hz = 60;
-    int sensors = 4;
+    int sensors = 2;
     int poll_ms = 2;
     bool interrupts = false;
-    std::array<int, flyrat::hardware::kTofMaxSensors> lpn { 108, 114, 101, 98 };
-    std::array<int, flyrat::hardware::kTofMaxSensors> ints { 107, 104, 100, 97 };
+    std::array<int, flyrat::hardware::kTofMaxSensors> lpn { 39, 40, -1, -1 };
+    std::array<int, flyrat::hardware::kTofMaxSensors> ints { 36, 38, -1, -1 };
 };
 
 void usage()
 {
-    std::printf("usage: tof_bench [--device /dev/i2c-2] [--seconds 10] "
-                "[--resolution 4|8] [--hz 60] [--sensors 4] [--poll-ms 2] [--interrupts] "
-                "[--lpn 98,97,103,114] [--int 99,100,101,102]\n");
+    std::printf("usage: tof_bench [--device /dev/i2c-7] [--gpio-chip /dev/gpiochip0] [--seconds 10] "
+                "[--resolution 4|8] [--hz 60] [--sensors 2] [--poll-ms 2] [--interrupts] "
+                "[--lpn 39,40,-1,-1] [--int 36,38,-1,-1]\n");
 }
 
 bool parse_int_list(const std::string& text, int* values, int count)
@@ -78,6 +79,8 @@ int main(int argc, char** argv)
         };
         if (arg == "--device") {
             options.device = next("--device");
+        } else if (arg == "--gpio-chip") {
+            options.gpio_chip = next("--gpio-chip");
         } else if (arg == "--seconds") {
             options.seconds = std::atoi(next("--seconds").c_str());
         } else if (arg == "--resolution") {
@@ -119,6 +122,7 @@ int main(int argc, char** argv)
 
     flyrat::hardware::TofConfig config;
     config.i2c_device = options.device;
+    config.gpio_chip = options.gpio_chip;
     config.sensor_count = options.sensors;
     config.resolution = options.resolution;
     config.ranging_hz = options.hz;

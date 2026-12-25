@@ -8,7 +8,7 @@
 namespace flyrat::hardware {
 
 // 8N1 raw serial port. Supports the baud rates used by Betaflight MSP
-// (9600 .. 921600 plus 1M/1.5M/2M where the platform defines them).
+// (9600 .. 500000, 921600 plus 1M/1.5M/2M where the platform defines them).
 class SerialTransport final : public Transport {
 public:
     SerialTransport(std::string device, int baud);

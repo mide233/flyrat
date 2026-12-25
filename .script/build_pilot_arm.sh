@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Cross-compile the RK3566 (aarch64) onboard programs.
+# Cross-compile the Cubie A7Z / RK3566 (aarch64) onboard programs.
 #
 # The device runs Buildroot and has no OpenCV/glog/yaml-cpp, so the CMake build
 # links a minimal static OpenCV install plus static glog/yaml-cpp from the arm64
@@ -27,7 +27,7 @@
 #   JOBS            parallel compile jobs (default: 4; the build host may be
 #                   memory constrained, do not use -j12 blindly)
 #   CROSS_COMPILE   toolchain prefix (default: aarch64-linux-gnu-)
-#   CPU_FLAGS       target flags (default: -mcpu=cortex-a55 -mtune=cortex-a55)
+#   CPU_FLAGS       target flags (default: -mcpu=cortex-a76.cortex-a55)
 #
 set -euo pipefail
 
@@ -36,7 +36,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-${REPO_ROOT}/build/arm}"
 FLYRAT_SYSROOT="${FLYRAT_SYSROOT:-/opt/sysroots/arm64}"
 JOBS="${JOBS:-4}"
-CPU_FLAGS="${CPU_FLAGS:--mcpu=cortex-a55 -mtune=cortex-a55}"
+CPU_FLAGS="${CPU_FLAGS:--mcpu=cortex-a76.cortex-a55}"
 CMAKE_DIR="${BUILD_DIR}/pilot-cmake"
 STATIC_DIR="${BUILD_DIR}/static"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"

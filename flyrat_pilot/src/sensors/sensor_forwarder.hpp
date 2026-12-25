@@ -23,8 +23,8 @@ struct SensorForwarderConfig {
     int listen_port = 5000;
 
     bool enable_imu = true;
-    std::string msp_device = "/dev/ttyS3";
-    int msp_baud = 921600;
+    std::string msp_device = "/dev/ttyAS4";
+    int msp_baud = 500000;
 
     bool enable_tof = true;
     hardware::TofConfig tof;

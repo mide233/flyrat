@@ -343,7 +343,7 @@ struct MonoJpegSource::Impl {
     void capture_loop()
     {
         flyrat::setThreadName("pilot-camera");
-        flyrat::pinThreadToCores({ 0, 1 });
+        flyrat::pinThreadForRole(flyrat::ThreadRole::kSensorIo);
         while (running) {
             pollfd pfd {};
             pfd.fd = fd;

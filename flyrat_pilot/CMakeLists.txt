@@ -18,6 +18,18 @@ set(FLYRAT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(FLYRAT_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 option(FLYRAT_STATIC_DEPS
   "Link the static OpenCV/glog/yaml-cpp found in CMAKE_SYSROOT" OFF)
+set(FLYRAT_ARM_CPU_FLAGS "" CACHE STRING
+  "Optional ARM64 CPU flags (defaults to -mcpu=cortex-a76.cortex-a55 if CMAKE_CXX_FLAGS has none)")
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+  if(NOT FLYRAT_ARM_CPU_FLAGS STREQUAL "")
+    separate_arguments(_flyrat_arm_flags NATIVE_COMMAND "${FLYRAT_ARM_CPU_FLAGS}")
+  elseif(NOT CMAKE_CXX_FLAGS MATCHES "-mcpu=|-march=")
+    set(_flyrat_arm_flags -mcpu=cortex-a76.cortex-a55)
+  else()
+    set(_flyrat_arm_flags "")
+  endif()
+endif()
 
 # flyrat_pilot is the ROS-free program that runs on the real vehicle. It links
 # the odometry, hardware and MSP layers straight from libflyrat, so it shares
@@ -68,8 +80,8 @@ target_link_libraries(flyrat_pilot PRIVATE
   yaml-cpp
   Threads::Threads)
 target_compile_options(flyrat_pilot PRIVATE -Wall -Wextra)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-  target_compile_options(flyrat_pilot PRIVATE -mcpu=cortex-a55 -mtune=cortex-a55)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64" AND _flyrat_arm_flags)
+  target_compile_options(flyrat_pilot PRIVATE ${_flyrat_arm_flags})
 endif()
 
 add_executable(flyrat_sensor_forwarder
@@ -107,8 +119,8 @@ if(NOT FLYRAT_GIT_COMMIT)
 endif()
 target_compile_definitions(flyrat_raw_recorder PRIVATE
   FLYRAT_GIT_COMMIT="${FLYRAT_GIT_COMMIT}")
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-  target_compile_options(flyrat_raw_recorder PRIVATE -mcpu=cortex-a55 -mtune=cortex-a55)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64" AND _flyrat_arm_flags)
+  target_compile_options(flyrat_raw_recorder PRIVATE ${_flyrat_arm_flags})
 endif()
 
 # Smallest continuous hardware-decode check: capture real MJPEG from the
@@ -120,8 +132,8 @@ target_link_libraries(decode_bench PRIVATE
   ${OpenCV_LIBS}
   Threads::Threads)
 target_compile_options(decode_bench PRIVATE -Wall -Wextra)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-  target_compile_options(decode_bench PRIVATE -mcpu=cortex-a55 -mtune=cortex-a55)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64" AND _flyrat_arm_flags)
+  target_compile_options(decode_bench PRIVATE ${_flyrat_arm_flags})
 endif()
 
 # Controller maths is platform independent; test it on the host only. Cross

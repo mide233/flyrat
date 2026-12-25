@@ -16,12 +16,14 @@ void printUsage(const char* program)
         << "Usage: " << program << " [options]\n"
         << "  --camera-config PATH   downward mono+IMU+ToF calibration YAML\n"
         << "  --imu-config PATH      IMU scale/misalignment YAML\n"
-        << "  --msp-device DEV       flight controller serial device (default /dev/ttyS3)\n"
-        << "  --msp-baud BAUD        MSP baud rate (default 921600)\n"
+        << "  --msp-device DEV       flight controller serial device (default /dev/ttyAS4)\n"
+        << "  --msp-baud BAUD        MSP baud rate (default 500000)\n"
         << "  --msp-raw-rc-hz HZ     pre-override RC poll rate (default 50, 0 off)\n"
-        << "  --tof                  enable downward VL53L5CX ToF sensor (owns i2c-2;\n"
+        << "  --tof                  enable VL53L5CX ToF array (owns /dev/i2c-7;\n"
         << "                         stop flyrat_sensor_forwarder first)\n"
-        << "  --tof-i2c DEV          ToF I2C device (default /dev/i2c-2)\n"
+        << "  --tof-i2c DEV          ToF I2C device (default /dev/i2c-7)\n"
+        << "  --tof-gpio-chip DEV    ToF GPIO v2 chip (default /dev/gpiochip0, empty=sysfs)\n"
+        << "  --tof-count N          number of ToF sensors 1..4 (default 2: down+front)\n"
         << "  --tof-resolution N     ToF zone grid: 4 (4x4, default) or 8 (8x8)\n"
         << "  --tof-hz HZ            ToF ranging rate (default 60 at 4x4, max 15 at 8x8)\n"
         << "  --tof-lever-z M        ToF sensor z in body frame, down negative\n"
@@ -54,7 +56,7 @@ void printUsage(const char* program)
         << "  --control-log PATH     write control CSV to PATH\n"
         << "  --control-rate HZ      control loop rate (default 50)\n"
         << "  --control-ignore-armed bench only: ignore MSP armed flag\n"
-        << "  --camera-device DEV    V4L2 MJPEG device (default /dev/video10)\n"
+        << "  --camera-device DEV    V4L2 MJPEG device (default /dev/flyrat_cam_down)\n"
         << "  --width N              mono camera width (default 640)\n"
         << "  --height N             mono camera height (default 400)\n"
         << "  --fps N                delivered camera frame rate (default 25);\n"
@@ -119,6 +121,10 @@ Options parseOptions(int argc, char** argv)
             options.tof = true;
         } else if (arg == "--tof-i2c") {
             options.tof_i2c = value("--tof-i2c");
+        } else if (arg == "--tof-gpio-chip") {
+            options.tof_gpio_chip = value("--tof-gpio-chip");
+        } else if (arg == "--tof-count") {
+            options.tof_count = std::stoi(value("--tof-count"));
         } else if (arg == "--tof-resolution") {
             options.tof_resolution = std::stoi(value("--tof-resolution"));
         } else if (arg == "--tof-hz") {
@@ -286,6 +292,9 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.tof_i2c.empty()) {
         throw std::runtime_error("--tof-i2c requires a device path");
+    }
+    if (options.tof_count < 1 || options.tof_count > 4) {
+        throw std::runtime_error("--tof-count must be between 1 and 4");
     }
     if (options.tof_resolution != 4 && options.tof_resolution != 8) {
         throw std::runtime_error("--tof-resolution must be 4 or 8");

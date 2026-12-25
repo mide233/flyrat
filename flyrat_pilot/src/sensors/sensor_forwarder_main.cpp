@@ -33,12 +33,15 @@ void usage()
     std::cout
         << "usage: flyrat_sensor_forwarder [options]\n"
         << "  --listen ADDR:PORT   default 127.0.0.1:5000\n"
-        << "  --msp-device PATH    default /dev/ttyS3\n"
-        << "  --msp-baud N         default 921600\n"
-        << "  --camera-device PATH default /dev/video10\n"
+        << "  --msp-device PATH    default /dev/ttyAS4\n"
+        << "  --msp-baud N         default 500000\n"
+        << "  --camera-device PATH default /dev/flyrat_cam_down\n"
         << "  --camera-width N     default 640\n"
         << "  --camera-height N    default 400\n"
         << "  --camera-fps N       delivered FPS, default 30 (capture always max)\n"
+        << "  --tof-i2c PATH       default /dev/i2c-7\n"
+        << "  --tof-gpio-chip PATH default /dev/gpiochip0 (empty=sysfs)\n"
+        << "  --tof-count N        1..4, default 2\n"
         << "  --tof-resolution N   4 (60 Hz) or 8 (15 Hz), default 4\n"
         << "  --tof-hz N           ranging Hz (default 60 for 4x4, 15 for 8x8)\n"
         << "  --no-imu --no-tof --no-camera\n"
@@ -63,6 +66,7 @@ std::pair<std::string, int> parse_listen(const std::string& value)
 int main(int argc, char** argv)
 {
     flyrat::pilot::SensorForwarderConfig config;
+    config.tof.sensor_count = 2;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         auto next = [&](const char* name) -> std::string {
@@ -88,6 +92,12 @@ int main(int argc, char** argv)
             config.camera.height = std::atoi(next("--camera-height").c_str());
         } else if (arg == "--camera-fps") {
             config.camera.fps = std::atoi(next("--camera-fps").c_str());
+        } else if (arg == "--tof-i2c") {
+            config.tof.i2c_device = next("--tof-i2c");
+        } else if (arg == "--tof-gpio-chip") {
+            config.tof.gpio_chip = next("--tof-gpio-chip");
+        } else if (arg == "--tof-count") {
+            config.tof.sensor_count = std::atoi(next("--tof-count").c_str());
         } else if (arg == "--tof-resolution") {
             config.tof.resolution = std::atoi(next("--tof-resolution").c_str());
             if (config.tof.resolution == 8 && config.tof.ranging_hz > 15) {

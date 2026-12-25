@@ -28,7 +28,7 @@ namespace {
 
 struct Options {
     std::string device;
-    int baud = 921600;
+    int baud = 500000;
     std::string host = "127.0.0.1";
     int port = 5761;
     int seconds = 10;
@@ -40,7 +40,7 @@ struct Options {
 void usage()
 {
     std::printf(
-        "usage: msp_interact_bench [--device /dev/ttyS3 --baud 921600] "
+        "usage: msp_interact_bench [--device /dev/ttyAS4 --baud 500000] "
         "[--host 127.0.0.1 --port 5761] [--seconds 30] [--imu-hz 200] "
         "[--rc-hz 200] [--enable-rc]\n");
 }

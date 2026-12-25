@@ -21,7 +21,7 @@ void run_control_thread(const ControlThreadContext& ctx)
 {
     try {
     flyrat::setThreadName("pilot-control");
-    flyrat::pinThreadToCores({ 0 });
+    flyrat::pinThreadForRole(flyrat::ThreadRole::kRealtimeIo);
     flyrat::setThreadRealtimePriority(25);
     const auto period = std::chrono::microseconds(
         static_cast<std::int64_t>(

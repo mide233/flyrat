@@ -34,8 +34,8 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 struct Options {
-    std::string device = "/dev/video10";
-    std::string mode = "both";
+    std::string device = "/dev/flyrat_cam_down";
+    std::string mode = "cpu";
     int width = 640;
     int height = 400;
     int fps = 30;
@@ -46,7 +46,7 @@ struct Options {
 void usage()
 {
     std::printf(
-        "usage: decode_bench [--camera /dev/video10] [--mode mpp|cpu|both]\n"
+        "usage: decode_bench [--camera /dev/flyrat_cam_down] [--mode mpp|cpu|both]\n"
         "                    [--width 640] [--height 400] [--fps 30]\n"
         "                    [--seconds 60] [--verify-every 25]\n"
         "  --fps is the delivered rate; capture always uses the sensor maximum.\n");

@@ -97,9 +97,9 @@ PipelineResult run_pipeline(PipelineContext& context)
     // tilt projection and planar flatness filtering match the physical rig.
     vertical_pipeline.tof_config_mut().R_body_tof = T_body_tof.linear();
     vertical_pipeline.tof_config_mut().fov_deg = tof_fov_deg;
-    // Dedicate cores 2-3 to OpenVINS + OpenCV worker threads (isolated from
-    // Core 0 MSP/USB IRQ and Core 1 async LoopMapper).
-    flyrat::pinThreadToCores({ 2, 3 });
+    // Dedicate big cores (A76 on Cubie A7Z) or cores 2-3 (RK3566) to
+    // OpenVINS + OpenCV worker threads, isolated from RT I/O and LoopMapper.
+    flyrat::pinThreadForRole(flyrat::ThreadRole::kSlamFrontend);
     double last_pose_s = -1.0;
     Eigen::Quaterniond last_attitude = Eigen::Quaterniond::Identity();
     bool have_attitude = false;

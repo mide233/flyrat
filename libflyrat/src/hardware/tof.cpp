@@ -2,7 +2,9 @@
 #include "flyrat/hardware/tof.hpp"
 
 #include <fcntl.h>
+#include <linux/gpio.h>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -118,33 +120,140 @@ std::uint16_t probe_existing_address(VL53L5CX_Configuration& driver,
 
 class GpioOutput {
 public:
-    void reset(int number) { number_ = number; }
+    void reset(std::string chip_path, int number)
+    {
+        close();
+        chip_path_ = std::move(chip_path);
+        number_ = number;
+    }
 
     bool init(std::string& error)
     {
+        close();
+        if (number_ < 0) {
+            error = "invalid GPIO number";
+            return false;
+        }
+        if (!chip_path_.empty()) {
+            const int chip_fd = ::open(chip_path_.c_str(), O_RDONLY | O_CLOEXEC);
+            if (chip_fd < 0) {
+                error = "open " + chip_path_ + ": " + std::strerror(errno);
+                return false;
+            }
+            struct gpio_v2_line_request req {};
+            req.offsets[0] = static_cast<std::uint32_t>(number_);
+            req.num_lines = 1;
+            std::strncpy(req.consumer, "flyrat-tof", sizeof(req.consumer) - 1);
+            req.config.flags = GPIO_V2_LINE_FLAG_OUTPUT;
+            req.config.num_attrs = 1;
+            req.config.attrs[0].attr.id = GPIO_V2_LINE_ATTR_ID_OUTPUT_VALUES;
+            req.config.attrs[0].attr.values = 0;
+            req.config.attrs[0].mask = 1ULL;
+            if (::ioctl(chip_fd, GPIO_V2_GET_LINE_IOCTL, &req) < 0) {
+                error = "GPIO_V2_GET_LINE_IOCTL " + chip_path_ + " line "
+                    + std::to_string(number_) + ": " + std::strerror(errno);
+                ::close(chip_fd);
+                return false;
+            }
+            ::close(chip_fd);
+            fd_ = req.fd;
+            return true;
+        }
         if (!ensure_exported(number_, error)) {
             return false;
         }
         const std::string base = "/sys/class/gpio/gpio" + std::to_string(number_);
-        return write_text(base + "/direction", "out", error) && set(false, error);
+        if (!write_text(base + "/direction", "out", error) || !set(false, error)) {
+            return false;
+        }
+        sysfs_ready_ = true;
+        return true;
     }
+
+    bool is_open() const { return fd_ >= 0 || sysfs_ready_; }
 
     bool set(bool high, std::string& error)
     {
+        if (!chip_path_.empty()) {
+            if (fd_ < 0) {
+                error = "GPIO line " + std::to_string(number_) + " is not open";
+                return false;
+            }
+            struct gpio_v2_line_values vals {};
+            vals.mask = 1ULL;
+            vals.bits = high ? 1ULL : 0ULL;
+            if (::ioctl(fd_, GPIO_V2_LINE_SET_VALUES_IOCTL, &vals) < 0) {
+                error = "GPIO_V2_LINE_SET_VALUES_IOCTL line "
+                    + std::to_string(number_) + ": " + std::strerror(errno);
+                return false;
+            }
+            return true;
+        }
         const std::string base = "/sys/class/gpio/gpio" + std::to_string(number_);
         return write_text(base + "/value", high ? "1" : "0", error);
     }
 
+    void close()
+    {
+        if (fd_ >= 0) {
+            ::close(fd_);
+            fd_ = -1;
+        }
+        sysfs_ready_ = false;
+    }
+
+    ~GpioOutput() { close(); }
+
 private:
+    std::string chip_path_;
     int number_ = -1;
+    int fd_ = -1;
+    bool sysfs_ready_ = false;
 };
 
 class GpioInput {
 public:
-    void reset(int number) { number_ = number; }
+    void reset(std::string chip_path, int number)
+    {
+        close();
+        chip_path_ = std::move(chip_path);
+        number_ = number;
+    }
 
     bool init(std::string& error)
     {
+        close();
+        if (number_ < 0) {
+            error = "invalid GPIO number";
+            return false;
+        }
+        if (!chip_path_.empty()) {
+            const int chip_fd = ::open(chip_path_.c_str(), O_RDONLY | O_CLOEXEC);
+            if (chip_fd < 0) {
+                error = "open " + chip_path_ + ": " + std::strerror(errno);
+                return false;
+            }
+            struct gpio_v2_line_request req {};
+            req.offsets[0] = static_cast<std::uint32_t>(number_);
+            req.num_lines = 1;
+            std::strncpy(req.consumer, "flyrat-tof-int", sizeof(req.consumer) - 1);
+            // A 100 us pulse must not be filtered by debounce.
+            req.config.flags = GPIO_V2_LINE_FLAG_INPUT | GPIO_V2_LINE_FLAG_EDGE_FALLING;
+            if (::ioctl(chip_fd, GPIO_V2_GET_LINE_IOCTL, &req) < 0) {
+                error = "GPIO_V2_GET_LINE_IOCTL " + chip_path_ + " line "
+                    + std::to_string(number_) + ": " + std::strerror(errno);
+                ::close(chip_fd);
+                return false;
+            }
+            ::close(chip_fd);
+            const int flags = ::fcntl(req.fd, F_GETFL, 0);
+            if (flags >= 0) {
+                (void)::fcntl(req.fd, F_SETFL, flags | O_NONBLOCK);
+            }
+            fd_ = req.fd;
+            clear();
+            return true;
+        }
         if (!ensure_exported(number_, error)) {
             return false;
         }
@@ -166,10 +275,17 @@ public:
     }
 
     int fd() const { return fd_; }
+    short poll_events() const { return chip_path_.empty() ? POLLPRI : POLLIN; }
 
     void clear()
     {
         if (fd_ < 0) {
+            return;
+        }
+        if (!chip_path_.empty()) {
+            struct gpio_v2_line_event event {};
+            while (::read(fd_, &event, sizeof(event)) > 0) {
+            }
             return;
         }
         (void)::lseek(fd_, 0, SEEK_SET);
@@ -189,6 +305,7 @@ public:
     ~GpioInput() { close(); }
 
 private:
+    std::string chip_path_;
     int number_ = -1;
     int fd_ = -1;
 };
@@ -226,8 +343,8 @@ struct TofArray::Impl {
         : config(std::move(cfg))
     {
         for (int i = 0; i < kTofMaxSensors; ++i) {
-            lpn[i].reset(config.lpn_gpio[i]);
-            interrupt[i].reset(config.int_gpio[i]);
+            lpn[i].reset(config.gpio_chip, config.lpn_gpio[i]);
+            interrupt[i].reset(config.gpio_chip, config.int_gpio[i]);
         }
     }
 
@@ -245,9 +362,12 @@ struct TofArray::Impl {
                 device.initialized = false;
             }
         }
-        for (int i = 0; i < config.sensor_count; ++i) {
-            std::string ignored;
-            (void)lpn[i].set(false, ignored);
+        for (int i = 0; i < kTofMaxSensors; ++i) {
+            if (lpn[i].is_open()) {
+                std::string ignored;
+                (void)lpn[i].set(false, ignored);
+            }
+            lpn[i].close();
             interrupt[i].close();
         }
     }
@@ -280,17 +400,30 @@ struct TofArray::Impl {
             throw TofError("ranging_hz must be 1.." + std::to_string(max_hz));
         }
         std::string error;
-        for (int i = 0; i < config.sensor_count; ++i) {
-            if (!lpn[i].init(error)) {
-                cleanup();
-                throw TofError("LPn GPIO " + std::to_string(config.lpn_gpio[i]) + ": " + error);
+        for (int i = 0; i < kTofMaxSensors; ++i) {
+            if (i < config.sensor_count) {
+                if (!lpn[i].init(error)) {
+                    cleanup();
+                    throw TofError("LPn GPIO " + std::to_string(config.lpn_gpio[i]) + ": " + error);
+                }
+            } else if (config.lpn_gpio[i] >= 0) {
+                // Hold physically connected unused sensors in LPn low so they
+                // cannot collide at the factory 0x52 address during bring-up.
+                std::string unused_err;
+                if (!lpn[i].init(unused_err)) {
+                    std::fprintf(stderr,
+                        "ToF warning: could not silence unused LPn GPIO %d: %s\n",
+                        config.lpn_gpio[i], unused_err.c_str());
+                }
             }
         }
         // All sensors boot at 0x52. Keep every LPn low until it is that
-        // sensor's turn, otherwise the bus has four devices at one address.
-        for (int i = 0; i < config.sensor_count; ++i) {
-            std::string ignored;
-            (void)lpn[i].set(false, ignored);
+        // sensor's turn, otherwise the bus has multiple devices at one address.
+        for (int i = 0; i < kTofMaxSensors; ++i) {
+            if (lpn[i].is_open()) {
+                std::string ignored;
+                (void)lpn[i].set(false, ignored);
+            }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
 
@@ -420,12 +553,13 @@ struct TofArray::Impl {
     void reader_loop()
     {
         setThreadName("tof-reader");
+        pinThreadForRole(ThreadRole::kSensorIo);
         std::vector<struct pollfd> fds;
         std::vector<int> fds_sensor;
         if (config.use_interrupts) {
             for (int i = 0; i < config.sensor_count; ++i) {
                 if (interrupt[i].fd() >= 0) {
-                    fds.push_back({ interrupt[i].fd(), POLLPRI, 0 });
+                    fds.push_back({ interrupt[i].fd(), interrupt[i].poll_events(), 0 });
                     fds_sensor.push_back(i);
                 }
             }
@@ -436,7 +570,7 @@ struct TofArray::Impl {
                 const int rc = ::poll(fds.data(), fds.size(), config.poll_interval_ms);
                 if (rc > 0) {
                     for (std::size_t k = 0; k < fds.size(); ++k) {
-                        if ((fds[k].revents & (POLLPRI | POLLERR)) != 0) {
+                        if ((fds[k].revents & (POLLIN | POLLPRI | POLLERR)) != 0) {
                             interrupt[fds_sensor[k]].clear();
                         }
                     }

@@ -21,7 +21,7 @@ namespace flyrat::pilot {
 
 namespace {
 
-constexpr char kDefaultMspDevice[] = "/dev/ttyS3";
+constexpr char kDefaultMspDevice[] = "/dev/ttyAS4";
 
 using flyrat::steady_now_ns;
 using flyrat::system_now_ns;

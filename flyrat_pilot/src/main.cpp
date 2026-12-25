@@ -169,12 +169,16 @@ int main(int argc, char** argv)
         // Resolve optional DBoW2 vocabulary & BRIEF pattern paths.
         const std::string vocab_path = options.vocab_path.empty()
             ? firstExistingFile({
+                  "/home/radxa/flyrat/vocab/brief_k10L6.bin",
+                  "/opt/flyrat/vocab/brief_k10L6.bin",
                   "/userdata/flyrat/vocab/brief_k10L6.bin",
                   "/workspaces/flyrat/build/vocab/brief_k10L6.bin",
               })
             : options.vocab_path;
         const std::string brief_pattern_path = options.brief_pattern_path.empty()
             ? firstExistingFile({
+                  "/home/radxa/flyrat/vocab/brief_pattern.yml",
+                  "/opt/flyrat/vocab/brief_pattern.yml",
                   "/userdata/flyrat/vocab/brief_pattern.yml",
                   "/workspaces/flyrat/libflyrat/configs/vocab/brief_pattern.yml",
               })
@@ -271,7 +275,8 @@ int main(int argc, char** argv)
         if (!replaying && options.tof) {
             flyrat::hardware::TofConfig tof_config;
             tof_config.i2c_device = options.tof_i2c;
-            tof_config.sensor_count = 1; // Single downward VL53L5CX
+            tof_config.gpio_chip = options.tof_gpio_chip;
+            tof_config.sensor_count = options.tof_count;
             tof_config.resolution = options.tof_resolution;
             tof_config.ranging_hz = options.tof_hz;
             tof = std::make_unique<flyrat::hardware::TofArray>(tof_config);
@@ -290,15 +295,17 @@ int main(int argc, char** argv)
                 }
             });
             const auto tof_start = Clock::now();
-            std::cerr << "flyrat_pilot: initialising downward ToF on "
-                      << options.tof_i2c << " (" << options.tof_resolution
+            std::cerr << "flyrat_pilot: initialising " << options.tof_count
+                      << " ToF sensor(s) on " << options.tof_i2c
+                      << " (gpio=" << (options.tof_gpio_chip.empty() ? "sysfs" : options.tof_gpio_chip)
+                      << ", " << options.tof_resolution
                       << "x" << options.tof_resolution << "@" << options.tof_hz
                       << " Hz)\n";
             tof->start();
             const double tof_init_s = std::chrono::duration<double>(
                 Clock::now() - tof_start)
                                           .count();
-            std::cerr << "flyrat_pilot: downward ToF ready in " << tof_init_s
+            std::cerr << "flyrat_pilot: ToF array ready in " << tof_init_s
                       << " s\n";
         }
 

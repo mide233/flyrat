@@ -38,6 +38,11 @@ bool baud_to_speed(int baud, speed_t& speed, std::string& error)
         speed = B460800;
         return true;
 #endif
+#ifdef B500000
+    case 500000:
+        speed = B500000;
+        return true;
+#endif
 #ifdef B921600
     case 921600:
         speed = B921600;

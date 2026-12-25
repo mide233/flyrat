@@ -49,11 +49,17 @@ struct TofFrame {
 };
 
 struct TofConfig {
-    std::string i2c_device = "/dev/i2c-2";
+    std::string i2c_device = "/dev/i2c-7";
+    // Linux GPIO v2 character device path (e.g. "/dev/gpiochip0").
+    // Set empty string to fall back to legacy /sys/class/gpio sysfs.
+    std::string gpio_chip = "/dev/gpiochip0";
     int sensor_count = 1;
-    std::array<int, kTofMaxSensors> lpn_gpio { 108, 114, 101, 98 };
-    // Optional interrupt lines. Set use_interrupts=false (default) to poll.
-    std::array<int, kTofMaxSensors> int_gpio { 107, 104, 100, 97 };
+    // Cubie A7Z wiring: Pin 40 (PB7, line 39) = downward (0x60),
+    // Pin 38 (PB8, line 40) = forward (0x62).
+    std::array<int, kTofMaxSensors> lpn_gpio { 39, 40, -1, -1 };
+    // Optional interrupt lines (Pin 32 PB4 = 36, Pin 36 PB6 = 38).
+    // Set use_interrupts=false (default) to poll.
+    std::array<int, kTofMaxSensors> int_gpio { 36, 38, -1, -1 };
     int resolution = 4; // 4 or 8
     int ranging_hz = 60; // 4x4 supports 60 Hz; 8x8 is capped at 15 Hz
     int poll_interval_ms = 2;

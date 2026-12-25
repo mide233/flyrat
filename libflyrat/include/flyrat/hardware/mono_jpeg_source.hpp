@@ -25,7 +25,7 @@
 namespace flyrat::hardware {
 
 struct MonoJpegConfig {
-    std::string device = "/dev/video10";
+    std::string device = "/dev/flyrat_cam_down";
     int width = 640;
     int height = 400;
     // Delivered frames per second. Captured frames above this rate are

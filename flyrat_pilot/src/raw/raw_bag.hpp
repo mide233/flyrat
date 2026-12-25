@@ -28,7 +28,7 @@ struct RawBagMetadata {
 
     bool imu_enabled = true;
     std::string msp_device;
-    int msp_baud = 921600;
+    int msp_baud = 500000;
     int imu_rate_hz = 200;
     double acc_lsb_per_g = 2048.0;
     double gyro_lsb_per_dps = 16.4;
