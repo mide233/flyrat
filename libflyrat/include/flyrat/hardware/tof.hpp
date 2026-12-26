@@ -75,11 +75,12 @@ struct TofPoint3f {
 };
 
 // Back-projects valid zones of a VL53L5CX frame (4x4 or 8x8) into the ToF
-// optical frame using a square rectilinear pinhole FoV (default 45 deg x 45 deg).
+// optical frame using a square rectilinear pinhole FoV (default 45 deg x 45 deg)
+// and VL53L5CX's planar Z-depth model: p = (d*tx, d*ty, d).
 // Zones outside [min_range_m, max_range_m] or with invalid target_status are
-// skipped.
+// skipped. Default min_range_m = 0.06 m rejects close chassis/tray occlusions.
 std::vector<TofPoint3f> project_tof_points(const TofFrame& frame,
-    double fov_deg = 45.0, double min_range_m = 0.03, double max_range_m = 3.5);
+    double fov_deg = 45.0, double min_range_m = 0.06, double max_range_m = 3.5);
 
 struct TofStats {
     std::array<std::uint64_t, kTofMaxSensors> frames {};

@@ -61,14 +61,21 @@ imu:
             0.0,          0.0,          0.0,          1.0]
 
 tof:
-  # VL53L5CX downward multizone ToF mounted right next to the downward camera.
+  # VL53L5CX downward (0x60) & forward (0x62) multizone ToF sensors.
   # 4x4 supports up to 60 Hz; 8x8 supports up to 15 Hz (better for 2.5D mapping).
+  # min_range_m = 0.06 rejects permanent 16-38 mm battery-tray reflections on
+  # downward ToF row 0 col 0..2.
   resolution: 4
   ranging_hz: 60
   fov_deg: 45.0
-  min_range_m: 0.03
+  min_range_m: 0.06
   max_range_m: 3.5
   sigma_m: 0.025
+  # Verified in flight (r0005 + r0007, 2571 flat-floor frames, 0.93 deg residual):
+  #   tof +x (col 0->3) -> body -y (right)
+  #   tof +y (row 0->3) -> body -x (backward)
+  #   tof +z (optical)  -> body -z (downward, ~2 deg forward tilt)
+  #   Note: row 0 col 0..2 occluded at 16-38 mm by battery tray.
   T_body_tof: !!opencv-matrix
     rows: 4
     cols: 4
@@ -76,4 +83,17 @@ tof:
     data: [ 0.0, -1.0,  0.0, -0.026,
            -1.0,  0.0,  0.0, -0.005,
             0.0,  0.0, -1.0, -0.010,
+            0.0,  0.0,  0.0,  1.0]
+  # Verified on bench via hand-wave + vertical book plane fit (0.66 mm RMS):
+  #   tof +x (col 0->3) -> body +y (left)
+  #   tof +y (row 0->3) -> body +z (up)
+  #   tof +z (optical)  -> body +x (forward; pitch_down=+1.0 deg, yaw_left=-2.0 deg)
+  #   p_tof_front_in_body = (+23, -5, 0) mm (ruler-measured from FC IMU center)
+  T_body_tof_front: !!opencv-matrix
+    rows: 4
+    cols: 4
+    dt: d
+    data: [ 0.0,  0.0,  1.0,  0.023,
+            1.0,  0.0,  0.0, -0.005,
+            0.0,  1.0,  0.0,  0.000,
             0.0,  0.0,  0.0,  1.0]

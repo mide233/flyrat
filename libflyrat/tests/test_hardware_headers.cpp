@@ -2,6 +2,7 @@
 //
 // Compile-time/runtime smoke test for the hardware public headers. It does not
 // touch I2C or GPIO.
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -57,10 +58,15 @@ int main()
         proj_frame.zones[static_cast<std::size_t>(i)].target_status = 5;
         proj_frame.zones[static_cast<std::size_t>(i)].nb_target = 1;
     }
-    const auto pts = flyrat::hardware::project_tof_points(proj_frame, 45.0, 0.03, 3.5);
+    const auto pts = flyrat::hardware::project_tof_points(proj_frame, 45.0);
     check(pts.size() == 16, "project_tof_points returns all 16 valid zones");
-    check(pts[0].x < 0.0f && pts[0].y < 0.0f && pts[0].z > 0.8f && pts[0].z < 1.0f,
-        "top-left ToF zone ray direction");
+    check(pts[0].x < 0.0f && pts[0].y < 0.0f && std::fabs(pts[0].z - 1.0f) < 1e-4f,
+        "top-left ToF zone uses planar Z-depth projection");
+
+    proj_frame.zones[0].distance_mm = 20;
+    const auto pts_masked = flyrat::hardware::project_tof_points(proj_frame, 45.0);
+    check(pts_masked.size() == 15,
+        "project_tof_points default min_range_m skips 20mm tray occlusion");
 
     if (g_failures != 0) {
         std::printf("%d hardware header check(s) failed\n", g_failures);
