@@ -18,19 +18,65 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Threads REQUIRED)
 find_package(Eigen3 REQUIRED NO_MODULE)
 
+# Lightweight Eigen-only rolling 3D occupancy grid + exact 3D ESDF, shared by
+# both the control core (SafetyShield) and the full LoopMapper library.
+add_library(flyrat_occupancy
+  src/mapping/local_occupancy_grid.cpp)
+add_library(flyrat::occupancy ALIAS flyrat_occupancy)
+target_include_directories(flyrat_occupancy PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries(flyrat_occupancy PUBLIC Eigen3::Eigen)
+target_compile_options(flyrat_occupancy PRIVATE -Wall -Wextra)
+
 option(FLYRAT_BUILD_CORE "Build the attitude/MPC core (requires OSQP)" ON)
 if(FLYRAT_BUILD_CORE)
-  find_package(osqp CONFIG QUIET)
-  if(NOT osqp_FOUND)
-    find_path(FLYRAT_OSQP_INCLUDE_DIR osqp/osqp.h)
-    find_library(FLYRAT_OSQP_LIBRARY NAMES osqp)
+  set(FLYRAT_OSQP_TARGET "")
+  if(FLYRAT_STATIC_DEPS)
+    find_path(FLYRAT_OSQP_INCLUDE_DIR osqp/osqp.h
+      PATHS
+        "${CMAKE_SYSROOT}/opt/ros/jazzy/include"
+        "${CMAKE_SYSROOT}/usr/local/include"
+        "${CMAKE_SYSROOT}/usr/include"
+      NO_DEFAULT_PATH)
+    find_library(FLYRAT_OSQP_LIBRARY NAMES libosqp.a osqp
+      PATHS
+        "${CMAKE_SYSROOT}/opt/ros/jazzy/lib"
+        "${CMAKE_SYSROOT}/usr/local/lib"
+        "${CMAKE_SYSROOT}/usr/lib/aarch64-linux-gnu"
+      NO_DEFAULT_PATH)
     if(NOT FLYRAT_OSQP_INCLUDE_DIR OR NOT FLYRAT_OSQP_LIBRARY)
-      message(FATAL_ERROR "OSQP not found: install libosqp-dev or set OSQP_ROOT")
+      message(FATAL_ERROR "Static OSQP not found under CMAKE_SYSROOT=${CMAKE_SYSROOT}")
+    endif()
+    if(NOT TARGET flyrat_osqp_static)
+      add_library(flyrat_osqp_static STATIC IMPORTED GLOBAL)
+      set_target_properties(flyrat_osqp_static PROPERTIES
+        IMPORTED_LOCATION "${FLYRAT_OSQP_LIBRARY}"
+        INTERFACE_INCLUDE_DIRECTORIES "${FLYRAT_OSQP_INCLUDE_DIR}"
+        INTERFACE_LINK_LIBRARIES "m;Threads::Threads")
+    endif()
+    set(FLYRAT_OSQP_TARGET flyrat_osqp_static)
+  else()
+    find_package(osqp CONFIG QUIET HINTS /opt/ros/jazzy)
+    if(osqp_FOUND)
+      set(FLYRAT_OSQP_TARGET osqp::osqp)
+    else()
+      find_path(FLYRAT_OSQP_INCLUDE_DIR osqp/osqp.h
+        HINTS /opt/ros/jazzy/include /usr/local/include /usr/include)
+      find_library(FLYRAT_OSQP_LIBRARY NAMES osqp
+        HINTS /opt/ros/jazzy/lib /usr/local/lib /usr/lib)
+      if(NOT FLYRAT_OSQP_INCLUDE_DIR OR NOT FLYRAT_OSQP_LIBRARY)
+        message(FATAL_ERROR "OSQP not found: install libosqp-dev or set OSQP_ROOT")
+      endif()
+      set(FLYRAT_OSQP_TARGET "${FLYRAT_OSQP_LIBRARY}")
     endif()
   endif()
 
   add_library(flyrat
     src/attitude_hold.cpp
+    src/control/safety_shield.cpp
+    src/control/se3_controller.cpp
+    src/control/smooth_trajectory.cpp
     src/local_estimator.cpp
     src/ommpc.cpp
     src/rc_receiver.cpp)
@@ -39,12 +85,14 @@ if(FLYRAT_BUILD_CORE)
   target_include_directories(flyrat PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
-  if(osqp_FOUND)
-    target_link_libraries(flyrat PUBLIC Threads::Threads Eigen3::Eigen osqp::osqp)
-  else()
-    target_include_directories(flyrat PUBLIC ${FLYRAT_OSQP_INCLUDE_DIR})
-    target_link_libraries(flyrat PUBLIC Threads::Threads Eigen3::Eigen ${FLYRAT_OSQP_LIBRARY})
+  if(FLYRAT_OSQP_INCLUDE_DIR)
+    target_include_directories(flyrat PUBLIC "${FLYRAT_OSQP_INCLUDE_DIR}")
   endif()
+  target_link_libraries(flyrat PUBLIC
+    Threads::Threads
+    Eigen3::Eigen
+    flyrat_occupancy
+    ${FLYRAT_OSQP_TARGET})
   target_compile_options(flyrat PRIVATE -Wall -Wextra)
 endif()
 
@@ -228,7 +276,6 @@ if(FLYRAT_WITH_MAPPING)
   target_link_libraries(flyrat_dbow2_brief PUBLIC ${OpenCV_LIBS})
 
   add_library(flyrat_mapping
-    src/mapping/local_occupancy_grid.cpp
     src/mapping/loop_mapper.cpp)
   add_library(flyrat::mapping ALIAS flyrat_mapping)
   target_include_directories(flyrat_mapping PUBLIC
@@ -238,6 +285,7 @@ if(FLYRAT_WITH_MAPPING)
   target_link_libraries(flyrat_mapping PUBLIC
     Threads::Threads
     Eigen3::Eigen
+    flyrat_occupancy
     PRIVATE
     flyrat_dbow2_brief
     ${OpenCV_LIBS}
@@ -299,7 +347,7 @@ target_link_libraries(flyrat_hardware PUBLIC flyrat_msp_interact)
 
 set(FLYRAT_INSTALL_TARGETS
   flyrat_odometry flyrat_estimation flyrat_hardware flyrat_msp_interact
-  flyrat_vl53l5cx)
+  flyrat_vl53l5cx flyrat_occupancy)
 if(FLYRAT_BUILD_CORE)
   list(APPEND FLYRAT_INSTALL_TARGETS flyrat)
 endif()
@@ -359,6 +407,21 @@ if(FLYRAT_BUILD_TESTS)
   target_link_libraries(test_ommpc PRIVATE flyrat)
   target_compile_options(test_ommpc PRIVATE -Wall -Wextra)
   add_test(NAME test_ommpc COMMAND test_ommpc)
+
+  add_executable(test_smooth_trajectory tests/test_smooth_trajectory.cpp)
+  target_link_libraries(test_smooth_trajectory PRIVATE flyrat)
+  target_compile_options(test_smooth_trajectory PRIVATE -Wall -Wextra)
+  add_test(NAME test_smooth_trajectory COMMAND test_smooth_trajectory)
+
+  add_executable(test_safety_shield tests/test_safety_shield.cpp)
+  target_link_libraries(test_safety_shield PRIVATE flyrat)
+  target_compile_options(test_safety_shield PRIVATE -Wall -Wextra)
+  add_test(NAME test_safety_shield COMMAND test_safety_shield)
+
+  add_executable(test_se3_controller tests/test_se3_controller.cpp)
+  target_link_libraries(test_se3_controller PRIVATE flyrat)
+  target_compile_options(test_se3_controller PRIVATE -Wall -Wextra)
+  add_test(NAME test_se3_controller COMMAND test_se3_controller)
 
   add_executable(test_local_estimator tests/test_local_estimator.cpp)
   target_link_libraries(test_local_estimator PRIVATE flyrat)
