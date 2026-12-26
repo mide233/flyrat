@@ -220,15 +220,16 @@ void run_control_thread(const ControlThreadContext& ctx)
         input.vertical_valid = snap.vertical_valid;
         if (snap.vertical_kalman_valid) {
             // Propagate the smooth IMU-aided VerticalKalman anchor forward
-            // with exact 200 Hz IMU vertical integration so the vertical loop
-            // gets zero camera/sample-and-hold lag alongside clean floor tracking.
+            // with damped/clamped 200 Hz IMU vertical delta so variable camera
+            // latency cannot inject 2-3 Hz throttle buzz.
+            const double v_hor = std::clamp(pred_horizon_s, 0.0, 0.05);
             input.position_z = snap.vertical_kalman_z
                 + (pred_used
-                        ? (snap.vertical_kalman_vz * pred_horizon_s
-                            + pred_dz_imu)
+                        ? (snap.vertical_kalman_vz * v_hor
+                            + std::clamp(pred_dz_imu, -0.02, 0.02))
                         : 0.0);
             input.velocity_world.z() = snap.vertical_kalman_vz
-                + (pred_used ? pred_dvz_imu : 0.0);
+                + (pred_used ? std::clamp(0.4 * pred_dvz_imu, -0.08, 0.08) : 0.0);
             input.corrected_vz = input.velocity_world.z();
             input.use_vertical_kalman = true;
         }

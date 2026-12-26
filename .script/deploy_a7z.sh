@@ -16,11 +16,11 @@
 #   HOST                   SSH alias or user@ip (default: flyrat-a7z)
 #   REMOTE_DIR             Remote install prefix (default: /home/radxa/flyrat)
 #   BUILD_DIR              Local cross build dir (default: <repo>/build/arm)
-#   FLYRAT_HOVER_THROTTLE  default: 0.36
+#   FLYRAT_HOVER_THROTTLE  default: 0.35
 #   FLYRAT_VBAT_REF        default: 11.4 (0 disables voltage feedforward)
 #   FLYRAT_CONTROL_RATE    default: 50
 #   FLYRAT_TOF_COUNT       default: 2
-#   FLYRAT_FPS             default: 25
+#   FLYRAT_FPS             default: 30
 #   FLYRAT_POSE_ADDRESS    default: 0.0.0.0
 #   FLYRAT_POSE_PORT       default: 5001
 #
@@ -37,11 +37,11 @@ START=0
 STAGE="${FLYRAT_STAGE:-alt}"
 CONTROL="${FLYRAT_CONTROL:-0}"
 RECORD="${FLYRAT_RECORD:-0}"
-HOVER="${FLYRAT_HOVER_THROTTLE:-0.36}"
+HOVER="${FLYRAT_HOVER_THROTTLE:-0.35}"
 VBAT_REF="${FLYRAT_VBAT_REF:-11.4}"
 RATE="${FLYRAT_CONTROL_RATE:-50}"
 TOF_COUNT="${FLYRAT_TOF_COUNT:-2}"
-FPS="${FLYRAT_FPS:-25}"
+FPS="${FLYRAT_FPS:-30}"
 POSE_ADDRESS="${FLYRAT_POSE_ADDRESS:-0.0.0.0}"
 POSE_PORT="${FLYRAT_POSE_PORT:-5001}"
 

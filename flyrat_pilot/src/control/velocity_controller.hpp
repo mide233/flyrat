@@ -59,7 +59,7 @@ struct VelocityControllerConfig {
     // the FC `angle_limit` (default 20 deg).
     double pulse_tilt_deg = 20.0;
     double min_height_m = 0.2;
-    double hover_throttle = 0.36;
+    double hover_throttle = 0.35;
 
     // RC stick conditioning (SBUS receiver typical range ~1090..1910 us).
     double stick_deadband_us = 25.0;
@@ -83,10 +83,10 @@ struct VelocityControllerConfig {
 
     // Vertical altitude P -> velocity PI + filtered D-on-measurement gains.
     double kp_height = 0.95;
-    double kp_vertical = 0.18;
-    double ki_vertical = 0.09;
-    double kd_vertical = 0.015;
-    double vertical_d_lpf_s = 0.12;
+    double kp_vertical = 0.14;
+    double ki_vertical = 0.08;
+    double kd_vertical = 0.010;
+    double vertical_d_lpf_s = 0.14;
     double vertical_trim_limit = 0.20;
     double vertical_int_error_clamp_mps = 0.25;
     double height_vz_lpf_s = 0.12;
