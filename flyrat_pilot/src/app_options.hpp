@@ -58,7 +58,7 @@ struct Options {
     int odometry_max_slam = 15;
     bool odometry_use_zupt = true;
     bool odometry_tof_ekf = true;
-    double odometry_tof_sigma = 0.10;
+    double odometry_tof_sigma = 0.05;
 
     // Onboard loop closure & 2.5D mapping (flyrat::mapping::LoopMapper).
     bool mapping = true;
@@ -77,7 +77,7 @@ struct Options {
     bool control = false;
     bool control_dry_run = false;
     std::string control_stage = "alt";
-    double hover_throttle = 0.43;
+    double hover_throttle = 0.36;
     double control_max_speed = 1.0;
     double control_max_climb = 0.8;
     double control_max_tilt = 20.0;
@@ -89,7 +89,7 @@ struct Options {
     double control_kd_horizontal = 0.12;
     double control_kp_vertical = 0.18;
     double control_ki_vertical = 0.09;
-    double control_kd_vertical = 0.025;
+    double control_kd_vertical = 0.015;
     double control_stick_deadband_us = 25.0;
     double control_stick_half_range_us = 410.0;
     bool control_full_auto_alt_hold = true;

@@ -59,7 +59,7 @@ struct VelocityControllerConfig {
     // the FC `angle_limit` (default 20 deg).
     double pulse_tilt_deg = 20.0;
     double min_height_m = 0.2;
-    double hover_throttle = 0.43;
+    double hover_throttle = 0.36;
 
     // RC stick conditioning (SBUS receiver typical range ~1090..1910 us).
     double stick_deadband_us = 25.0;
@@ -85,8 +85,8 @@ struct VelocityControllerConfig {
     double kp_height = 0.95;
     double kp_vertical = 0.18;
     double ki_vertical = 0.09;
-    double kd_vertical = 0.025;
-    double vertical_d_lpf_s = 0.06;
+    double kd_vertical = 0.015;
+    double vertical_d_lpf_s = 0.12;
     double vertical_trim_limit = 0.20;
     double vertical_int_error_clamp_mps = 0.25;
     double height_vz_lpf_s = 0.12;
@@ -142,6 +142,7 @@ struct VelocityControllerInput {
     double tof_height_m = 0.0;
     double corrected_vz = 0.0;
     bool vertical_valid = false;
+    bool use_vertical_kalman = false;
 
     // Receiver-order AETR1234, 1000..2000 us.
     std::array<std::uint16_t, 16> raw_rc {};
@@ -262,6 +263,9 @@ private:
     bool have_hold_z_ = false;
     double hold_z_m_ = 0.0;
     double vz_settle_s_ = 0.0;
+    bool have_z_source_ = false;
+    bool prev_z_source_kalman_ = false;
+    double prev_position_z_ = 0.0;
 
     // Backup ToF altitude hold state (used only in latched kHold failsafe).
     bool have_hold_tof_ = false;

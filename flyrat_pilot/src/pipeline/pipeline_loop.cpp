@@ -322,6 +322,10 @@ PipelineResult run_pipeline(PipelineContext& context)
                 state.have_body_attitude = true;
                 state.corrected_vz = fused_vz;
                 state.vertical_valid = vio_healthy;
+                state.vertical_kalman_valid = vertical.vertical_valid
+                    && !vertical.degraded && (max_gyro_rad_s <= 1.5);
+                state.vertical_kalman_z = vertical.z;
+                state.vertical_kalman_vz = vertical.vz;
                 state.vio_epoch_s = result.timestamp;
                 state.vio_time_offset_s = result.time_offset_s;
                 state.vio_stamp_s

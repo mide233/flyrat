@@ -208,6 +208,15 @@ void run_control_thread(const ControlThreadContext& ctx)
         input.tof_height_m = tof_height;
         input.corrected_vz = pred_vel.z();
         input.vertical_valid = snap.vertical_valid;
+        if (snap.vertical_kalman_valid) {
+            // Keep horizontal state on 200 Hz IMU-predicted OpenVINS, but
+            // drive the vertical loop with the smooth ToF VerticalKalmanFilter
+            // so vio_vz bias/sawtooth spikes never excite altitude bounce.
+            input.position_z = snap.vertical_kalman_z;
+            input.velocity_world.z() = snap.vertical_kalman_vz;
+            input.corrected_vz = snap.vertical_kalman_vz;
+            input.use_vertical_kalman = true;
+        }
         input.raw_rc = snap.raw_rc;
 
         const auto output = ctx.controller->update(input);

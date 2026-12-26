@@ -165,6 +165,9 @@ void VelocityController::resetVerticalState(bool keep_trim)
     have_hold_z_ = false;
     hold_z_m_ = 0.0;
     vz_settle_s_ = 0.0;
+    have_z_source_ = false;
+    prev_z_source_kalman_ = false;
+    prev_position_z_ = 0.0;
 }
 
 double VelocityController::conditionStick(std::uint16_t pulse) const
@@ -508,7 +511,17 @@ VelocityController::Command VelocityController::normalCommand(
         + 500.0 * clampValue(roll_angle / pulse_tilt, -1.0, 1.0);
     command.yaw_pulse = static_cast<double>(raw[3]);
 
-    // Vertical control: 6-DoF OpenVINS z_odom & vz_world are primary.
+    // Bumpless handoff when the vertical source switches between
+    // VerticalKalmanFilter and OpenVINS Z fallback.
+    if (have_z_source_ && prev_z_source_kalman_ != input.use_vertical_kalman
+        && have_hold_z_) {
+        hold_z_m_ += (input.position_z - prev_position_z_);
+    }
+    have_z_source_ = true;
+    prev_z_source_kalman_ = input.use_vertical_kalman;
+    prev_position_z_ = input.position_z;
+
+    // Vertical control: VerticalKalmanFilter when healthy, else 6-DoF OpenVINS.
     command.vz_measured = vz_meas;
     const bool always_alt_hold = config_.stage != ControlStage::kFull;
     if (always_alt_hold) {

@@ -409,7 +409,9 @@ void testTiltThrustCompensationAndBumplessHandoff()
     const double level_thr = bank.last.throttle;
     bank.input.raw_rc[1] = 1910; // pitch forward ~14.3 deg
     auto banked = bank.step();
-    check(banked.throttle > level_thr + 0.012,
+    const double expected_boost
+        = level_thr * (1.0 / std::cos(14.0 * 3.14159265358979323846 / 180.0) - 1.0);
+    check(banked.throttle > level_thr + expected_boost * 0.85,
         "tilt thrust compensation boosts throttle while pitching forward");
 }
 
@@ -805,6 +807,44 @@ void testDelayedVioWithImuForwardPrediction()
         "predicted hover eliminates limit-cycle oscillation (p2p < 0.02 m/s)");
 }
 
+void testVerticalSourceHandoffBumpless()
+{
+    Rig rig(configFor(ControlStage::kFull));
+    rig.input.msp_valid = true;
+    rig.input.msp_active = true;
+    rig.input.armed = true;
+    rig.input.vio_valid = true;
+    rig.input.tof_valid = true;
+    rig.input.tof_height_m = 0.90;
+    rig.input.position_z = 0.80;
+    rig.input.velocity_world.setZero();
+    rig.input.use_vertical_kalman = true;
+
+    enterVelocity(rig);
+    rig.run(0.2);
+    check(rig.last.hold_height, "alt hold locked on VerticalKalman Z");
+    const double vz_before = rig.last.vz_desired;
+
+    // Switch to OpenVINS fallback with a 0.30 m offset: hold_z must shift
+    // bumplessly so vz_desired does not step.
+    rig.input.position_z = 0.50;
+    rig.input.use_vertical_kalman = false;
+    const auto out_fallback = rig.step();
+    approx(out_fallback.hold_z, 0.50, 1e-6,
+        "hold_z shifts bumplessly on Kalman -> VIO fallback");
+    approx(out_fallback.vz_desired, vz_before, 1e-6,
+        "vz_desired has zero step on Kalman -> VIO fallback");
+
+    // Switch back to VerticalKalman with the same +0.30 m offset.
+    rig.input.position_z = 0.80;
+    rig.input.use_vertical_kalman = true;
+    const auto out_kalman = rig.step();
+    approx(out_kalman.hold_z, 0.80, 1e-6,
+        "hold_z shifts bumplessly on VIO -> Kalman return");
+    approx(out_kalman.vz_desired, vz_before, 1e-6,
+        "vz_desired has zero step on VIO -> Kalman return");
+}
+
 } // namespace
 
 int main()
@@ -823,11 +863,12 @@ int main()
     testHoldFailsafePreservesTrimAndPassesYaw();
     testClosedLoopMultiRateQuadrotorSimulation();
     testDelayedVioWithImuForwardPrediction();
+    testVerticalSourceHandoffBumpless();
 
     if (g_failures > 0) {
         std::printf("%d failure(s)\n", g_failures);
         return 1;
     }
-    std::printf("All velocity controller tests passed (14/14).\n");
+    std::printf("All velocity controller tests passed (15/15).\n");
     return 0;
 }

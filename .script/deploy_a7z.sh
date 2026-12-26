@@ -16,7 +16,7 @@
 #   HOST                   SSH alias or user@ip (default: flyrat-a7z)
 #   REMOTE_DIR             Remote install prefix (default: /home/radxa/flyrat)
 #   BUILD_DIR              Local cross build dir (default: <repo>/build/arm)
-#   FLYRAT_HOVER_THROTTLE  default: 0.43
+#   FLYRAT_HOVER_THROTTLE  default: 0.36
 #   FLYRAT_CONTROL_RATE    default: 50
 #   FLYRAT_TOF_COUNT       default: 2
 #   FLYRAT_FPS             default: 25
@@ -36,7 +36,7 @@ START=0
 STAGE="${FLYRAT_STAGE:-alt}"
 CONTROL="${FLYRAT_CONTROL:-0}"
 RECORD="${FLYRAT_RECORD:-0}"
-HOVER="${FLYRAT_HOVER_THROTTLE:-0.43}"
+HOVER="${FLYRAT_HOVER_THROTTLE:-0.36}"
 RATE="${FLYRAT_CONTROL_RATE:-50}"
 TOF_COUNT="${FLYRAT_TOF_COUNT:-2}"
 FPS="${FLYRAT_FPS:-25}"

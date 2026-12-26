@@ -39,6 +39,9 @@ struct ControlState {
     double position_z = 0.0;
     double corrected_vz = 0.0;
     bool vertical_valid = false;
+    bool vertical_kalman_valid = false;
+    double vertical_kalman_z = 0.0;
+    double vertical_kalman_vz = 0.0;
     double fc_roll_rad = 0.0;
     double fc_pitch_rad = 0.0;
     double fc_yaw_rad = 0.0;
