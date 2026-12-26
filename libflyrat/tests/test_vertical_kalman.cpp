@@ -146,6 +146,113 @@ int main()
             "a persistent reference jump is re-anchored");
     }
 
+    // 7. Obstacle overflight (reproducing r0005 t=165.8-167.2 s): flying over
+    //    a 0.65 m obstacle for 1.4 s and returning to the floor shifts only
+    //    floor_z while world z and vz stay continuous with zero spike.
+    {
+        flyrat::estimation::VerticalKalmanFilter filter;
+        double t = 0.0;
+        flyrat::estimation::VerticalKalmanOutput out;
+        auto makeImuInput = [&](double stamp, double tof_h, double az) {
+            auto in = makeInput(stamp, 1.75, true, tof_h, stamp, true);
+            in.accel_valid = true;
+            in.accel_z = az;
+            return in;
+        };
+        for (int i = 0; i < 25; ++i, t += dt) {
+            out = filter.update(makeImuInput(t, 1.75, 0.0));
+        }
+        check(near(out.z, 1.75, 0.02), "hover anchored at 1.75 m");
+        check(near(out.floor_z, 0.0, 0.02), "initial floor_z is 0.0 m");
+
+        // Fly onto 0.65 m obstacle (tof drops to 1.10 m) for 1.4 s.
+        for (int i = 0; i < 35; ++i, t += dt) {
+            out = filter.update(makeImuInput(t, 1.10, 0.0));
+            check(std::fabs(out.vz) < 0.10,
+                "obstacle step-on emits no vz spike");
+            check(near(out.z, 1.75, 0.05),
+                "obstacle step-on causes no world z drop");
+        }
+        check(near(out.floor_z, 0.65, 0.05),
+            "floor_z shifts seamlessly to +0.65 m obstacle top");
+
+        // Leave obstacle back to floor (tof rises back to 1.75 m) for 1.4 s.
+        for (int i = 0; i < 35; ++i, t += dt) {
+            out = filter.update(makeImuInput(t, 1.75, 0.0));
+            check(std::fabs(out.vz) < 0.10,
+                "obstacle step-off emits no vz spike");
+            check(near(out.z, 1.75, 0.05),
+                "obstacle step-off causes no world z jump");
+        }
+        check(near(out.floor_z, 0.0, 0.05),
+            "floor_z returns seamlessly to 0.0 m floor");
+    }
+
+    // 8. IMU-aided vertical acceleration tracking responds tightly to a +1 m/s^2 step.
+    {
+        flyrat::estimation::VerticalKalmanFilter filter;
+        double t = 0.0;
+        double z = 1.0;
+        double vz = 0.0;
+        flyrat::estimation::VerticalKalmanOutput out;
+        for (int i = 0; i < 20; ++i, t += dt) {
+            auto in = makeInput(t, z, true, z, t, true);
+            in.accel_valid = true;
+            in.accel_z = 0.0;
+            out = filter.update(in);
+        }
+        const double az = 1.0;
+        for (int i = 0; i < 13; ++i, t += dt) { // 0.52 s
+            z += vz * dt + 0.5 * az * dt * dt;
+            vz += az * dt;
+            auto in = makeInput(t, z, true, z, t, true);
+            in.accel_valid = true;
+            in.accel_z = az;
+            out = filter.update(in);
+        }
+        check(near(out.vz, vz, 0.06),
+            "IMU-aided filter tracks +1 m/s^2 acceleration with low lag");
+        check(near(out.z, z, 0.04),
+            "IMU-aided filter tracks position accurately");
+    }
+
+    // 9. Biased IMU + 2.5 s unstable obstacle edge (reproducing r0005
+    //    t=174-178 s): gentle VIO aiding must prevent quadratic runaway and
+    //    keep world z within 0.12 m of VIO with zero +1.0 m lock-in.
+    {
+        flyrat::estimation::VerticalKalmanFilter filter;
+        double t = 0.0;
+        flyrat::estimation::VerticalKalmanOutput out;
+        auto makeVioImu = [&](double stamp, double tof_h) {
+            auto in = makeInput(stamp, 1.60, true, tof_h, stamp, true);
+            in.vio_vz = 0.0;
+            in.vio_vz_valid = true;
+            in.accel_valid = true;
+            in.accel_z = 0.25; // persistent residual accel bias
+            return in;
+        };
+        for (int i = 0; i < 25; ++i, t += dt) {
+            out = filter.update(makeVioImu(t, 1.60));
+        }
+        // Unstable obstacle ramp 0.90 -> 1.50 m over 2.5 s. Gentle VIO aiding
+        // prevents quadratic IMU bias runaway even if floor_z re-anchors on
+        // the slowly rising ramp; world z stays bounded and vz has zero spike.
+        for (int i = 0; i < 63; ++i, t += dt) {
+            const double tof_ramp = 0.90 + 0.60 * (static_cast<double>(i) / 62.0);
+            out = filter.update(makeVioImu(t, tof_ramp));
+            check(near(out.z, 1.60, 0.15),
+                "gentle VIO aiding prevents IMU bias runaway over obstacle edge");
+            check(std::fabs(out.vz) < 0.20,
+                "gentle VIO aiding bounds vz during obstacle rejection");
+        }
+        // Return to flat floor at 1.60 m
+        for (int i = 0; i < 25; ++i, t += dt) {
+            out = filter.update(makeVioImu(t, 1.60));
+            check(near(out.z, 1.60, 0.12),
+                "world z returns cleanly without +1.0 m lock-in");
+        }
+    }
+
     std::cout << "vertical kalman tests passed\n";
     return 0;
 }

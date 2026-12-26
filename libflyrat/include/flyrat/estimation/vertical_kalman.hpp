@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: MIT
 //
-// One-dimensional vertical Kalman filter.
+// One-dimensional IMU-aided vertical Kalman filter with separate floor offset.
 //
-// State: height above the floor and vertical velocity (world up positive).
-// The prediction step propagates the velocity into the height, so the velocity
-// is defined by what the height actually did; the ToF range updates both. This
-// replaces the older proportional corrector, which added a fraction of the
-// height innovation straight onto the velocity and therefore reported a climb
-// rate whenever a standing height offset existed (2026-11-22: +0.04 m/s of
-// fabricated climb while the aircraft sank at 0.04 m/s).
+// State: world vertical position `z` (VIO frame, up positive) and vertical
+// velocity `vz`, plus an explicit tracked surface elevation `floor_z` beneath
+// the downward ToF. The prediction step propagates 200 Hz IMU vertical
+// acceleration (gravity-subtracted, bias-corrected) when available; when
+// unavailable it falls back to a constant-velocity white-acceleration model.
 //
-// No VIO vertical velocity is consumed on purpose: the VIO velocity was
-// measured to under-report the sink by tens of percent, and with a proper
-// ToF-only filter there is nothing for it to contribute except bias.
+// Separating `z` from `floor_z` fixes the obstacle overflight spike: if the
+// drone hovers over a raised obstacle longer than `reanchor_after_s`, only
+// `floor_z` shifts to match the new stable surface while `z` and `vz` remain
+// completely continuous.
 #pragma once
 
 #include "flyrat/estimation/tof_height.hpp"
@@ -20,19 +19,35 @@
 namespace flyrat::estimation {
 
 struct VerticalKalmanConfig {
-    // Acceleration process noise, m^2/s^3. Sets how fast the filter believes
-    // the vertical acceleration can change: large values make it track real
-    // acceleration with less lag at the cost of a noisier velocity.
+    // Acceleration process noise without IMU aiding, m^2/s^3.
     double accel_noise = 1.5;
+    // Acceleration process noise when gravity-subtracted IMU accel_z is fed.
+    double imu_accel_noise = 0.35;
     // Range measurement noise, m. The ToF quantises to about a centimetre and
     // the fixed floor adds a small offset error.
     double measurement_sigma_m = 0.02;
     // Extra velocity noise used to initialise the covariance, m/s.
     double initial_velocity_sigma = 0.3;
-    // Reject a measurement whose innovation exceeds this many sigmas.
+    // Reject a measurement whose innovation exceeds gate_sigma * sqrt(S),
+    // clamped into [gate_m, max_gate_m] so covariance growth during rejection
+    // never swallows a real obstacle step.
     double gate_sigma = 4.0;
     double gate_m = 0.12;
-    // Re-anchor the height if the innovation stays rejected for this long.
+    double max_gate_m = 0.14;
+    // Gentle VIO aiding bounds IMU bias runaway and floor_z drift during
+    // multi-second obstacle overflights / ToF dropouts (150x weaker variance
+    // than flat-floor ToF).
+    double vio_z_sigma_m = 0.25;
+    double vio_vz_sigma_mps = 0.30;
+    // Step-vs-drift detector threshold on |delta(tof_h) - delta(vio_z)|.
+    double tof_step_diff_m = 0.08;
+    // Covariance upper bounds during long dropouts / rejections.
+    double max_p00 = 0.25;
+    double max_p11 = 1.0;
+    // Stability window for confirming a new surface before shifting floor_z.
+    double floor_step_stability_m = 0.08;
+    // Re-anchor floor_z if the rejected ToF stays stable on a new surface for
+    // this long.
     double reanchor_after_s = 1.0;
     // ToF older than this is not used; after the invalid timeout the output is
     // marked invalid and the caller must fall back to its own estimate.
@@ -44,10 +59,16 @@ struct VerticalKalmanConfig {
 
 struct VerticalKalmanInput {
     double stamp_s = 0.0;
-    // Raw VIO height, only used to keep the reported height in the same frame
-    // as the rest of the pose stream (output = h - h0 + z0).
+    // Raw VIO height and vertical velocity; vio_vz_valid opts into gentle
+    // VIO drift aiding during ToF rejections / obstacle overflights.
     double vio_z = 0.0;
     bool vio_valid = false;
+    double vio_vz = 0.0;
+    bool vio_vz_valid = false;
+    // Optional gravity-subtracted, bias-corrected world vertical acceleration
+    // (m/s^2, up positive).
+    double accel_z = 0.0;
+    bool accel_valid = false;
     // ToF sample; `new_measurement` is false when the same frame is passed
     // again on a cycle that had no new range.
     TofHeightSample tof;
@@ -55,9 +76,10 @@ struct VerticalKalmanInput {
 };
 
 struct VerticalKalmanOutput {
-    double z = 0.0;                 // filtered height, VIO frame
+    double z = 0.0;                 // filtered world height, VIO frame
     double vz = 0.0;                // filtered climb rate, m/s
-    double height_m = 0.0;          // filtered height above the floor, m
+    double height_m = 0.0;          // filtered height above current surface, m
+    double floor_z = 0.0;           // tracked world elevation of current surface
     bool vertical_valid = false;
     bool degraded = false;
     bool initialized = false;
@@ -82,21 +104,23 @@ private:
     bool initialized_ = false;
     bool have_last_stamp_ = false;
     bool have_measurement_ = false;
+    bool have_rejected_tof_ = false;
     double last_stamp_s_ = 0.0;
     double last_measurement_stamp_s_ = 0.0;
     double rejected_since_s_ = -1.0;
+    double last_rejected_tof_h_ = 0.0;
+    bool have_prev_step_ = false;
+    double prev_step_tof_h_ = 0.0;
+    double prev_step_vio_z_ = 0.0;
+    double prev_step_stamp_s_ = 0.0;
 
-    // State and covariance.
-    double height_m_ = 0.0;
+    // State (world z, world vz, tracked floor elevation) and covariance of (z, vz).
+    double z_ = 0.0;
     double velocity_mps_ = 0.0;
+    double floor_z_ = 0.0;
     double p00_ = 0.0;
     double p01_ = 0.0;
     double p11_ = 0.0;
-
-    // Frame mapping captured at initialisation.
-    double height_ref_m_ = 0.0;
-    double vio_ref_m_ = 0.0;
-    bool have_ref_ = false;
 
     int init_count_ = 0;
     double init_height_[8] {};
