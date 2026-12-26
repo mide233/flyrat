@@ -1,6 +1,6 @@
 # 编译、部署与运行指南
 
-本文汇总 `flyrat` 全栈（核心库、BETAFPV G4 固件、RK3566 机载程序、ROS 2 桥接、Gazebo SITL）的构建、测试与运行命令。所有命令默认在仓库根目录 `/workspaces/flyrat` 执行。
+本文汇总 `flyrat` 全栈（核心库、飞控定制固件、**Cubie A7Z** / 旧 RK3566 机载程序、ROS 2 桥接、Gazebo SITL）的构建、测试与运行命令。所有命令默认在仓库根目录 `/workspaces/flyrat` 执行。
 
 > 各模块的设计原理、接口细节与实测分析见 [`README.md`](README.md) 中的专题文档链接。
 
@@ -37,7 +37,7 @@
 dfu-util -d 0483:df11 -a 0 -s 0x08000000:leave -D build/firmware/betaflight_TAKERG4AIO.bin
 ```
 
-新平台验证配置归档在 [`firmware/configs/taker_g4_flyrat.txt`](../../firmware/configs/taker_g4_flyrat.txt)（`UART4@500000`、`UART2 SBUS`、`dshot_bidir=ON`、`motor_poles=12`、`dyn_notch_count=1/q=500`）。旧平台补丁与刷写细节见 [`hardware/betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md)。
+新平台验证配置归档在 [`firmware/configs/taker_g4_flyrat.txt`](../../firmware/configs/taker_g4_flyrat.txt)（`UART4@500000`、`UART2 SBUS` + **`serialrx_halfduplex=ON`**、`dshot_bidir=ON`、`motor_poles=12`、`dyn_notch_count=1/q=500`）。旧平台补丁与刷写细节见 [`hardware/betafpv_g4_firmware.md`](hardware/betafpv_g4_firmware.md)。
 
 ---
 
@@ -51,7 +51,7 @@ cmake --build build/host/libflyrat -j$(nproc)
 ctest --test-dir build/host/libflyrat --output-on-failure
 ```
 
-全部 **13 个单元测试**（含 `test_odometry_api`、`test_openvins_integration`、`test_loop_mapper`、`test_sensor_protocol`、`test_vertical_kalman`、`test_tof_height`、`test_msp_interact`、`test_ommpc` 等）应全部通过。
+全部 **14 个单元测试**（含 `test_odometry_api`、`test_openvins_integration`、`test_loop_mapper`、`test_sensor_protocol`、`test_vertical_kalman`、`test_tof_height`、`test_msp_interact`、`test_imu_predictor`、`test_ommpc` 等）应全部通过。
 
 常用 CMake 选项：
 
@@ -96,7 +96,7 @@ ctest --test-dir build/host/libflyrat --output-on-failure
 ./build/host/pilot/flyrat_pilot --check-config
 ```
 
-产物：`flyrat_pilot`、`flyrat_sensor_forwarder`、`flyrat_raw_recorder`、`decode_bench`、`test_velocity_controller`。
+产物：`flyrat_pilot`、`flyrat_sensor_forwarder`、`flyrat_raw_recorder`、`decode_bench`、`test_velocity_controller`（**15 个用例**全部通过）。
 
 ### 4.2 交叉编译到 Cubie A7Z / ARM64（aarch64）
 
@@ -115,7 +115,9 @@ aarch64-linux-gnu-readelf -d build/arm/flyrat_pilot | grep NEEDED
 
 > 若需重建 `/opt/sysroots/arm64/usr/local` 下的最小静态 OpenCV，CMake `BUILD_LIST` 须包含 `core,imgproc,imgcodecs,highgui,calib3d,video,features2d,flann` 并开启 `-DCPU_BASELINE=NEON -DCPU_DISPATCH=`。
 
-### 4.3 一键启动机载 SLAM + 建图回环 + Foxglove
+### 4.3 一键启动机载 SLAM + 建图回环 + Foxglove（旧 RK3566 ADB 入口）
+
+> 注意：`.script/bringup.sh` 当前仍默认面向旧平台 RK3566 ADB。**Cubie A7Z** 请使用 §4.4 的 `.script/deploy_a7z.sh` + `systemd` 服务，并在主机运行 `pilot_bridge_node` + `foxglove_bridge` 查看。
 
 ```sh
 # 推送二进制与配置 -> adb forward 5001 -> RK3566 运行 flyrat_pilot -> 主机运行 pilot_bridge_node + Foxglove
@@ -139,7 +141,7 @@ imu_config:=PATH       默认 flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_
 运行中发 `SIGUSR1` 可重置里程计与地图；`SIGINT`/`SIGTERM` 优雅退出并写出 `odom` / `map` TUM 轨迹。
 
 **DBoW2 词典说明**：
-- 二进制词典 `brief_k10L6.bin`（约 58 MB，不提交 git）已存放在 RK3566 持久分区 `/userdata/flyrat/vocab/brief_k10L6.bin`，采样模板位于 [`libflyrat/configs/vocab/brief_pattern.yml`](../../libflyrat/configs/vocab/brief_pattern.yml)（板端 `/userdata/flyrat/vocab/brief_pattern.yml`）。
+- 二进制词典 `brief_k10L6.bin`（约 58 MB，不提交 git）位于 **Cubie A7Z `/home/radxa/flyrat/vocab/brief_k10L6.bin`**（旧 RK3566 为 `/userdata/flyrat/vocab/brief_k10L6.bin`），采样模板位于 [`libflyrat/configs/vocab/brief_pattern.yml`](../../libflyrat/configs/vocab/brief_pattern.yml)。
 - `flyrat_pilot` 启动时自动探测上述路径；未找到词典时自动回退至紧凑 ORB 匹配，不影响正常运行。
 
 ### 4.4 Cubie A7Z 部署（SSH + `systemd`）与旧平台 RK3566
@@ -191,8 +193,8 @@ FLYRAT_RECORD=1 FLYRAT_HOVER_THROTTLE=0.43 .script/deploy_pilot_autostart.sh --s
 .script/bringup.sh slam tof:=true control:=true control_stage:=alt \
   control_dry_run:=true control_log:=/tmp/control_alt.csv
 
-# 定高模式（需真机解锁且 AUX4 拨高触发 BOXMSPOVERRIDE）
-.script/bringup.sh slam tof:=true control:=true control_stage:=alt hover_throttle:=0.43
+# 定高模式（需真机解锁且 AUX4 拨高触发 BOXMSPOVERRIDE；TAKER G4 实测基准 0.36，旧 RK3566 为 0.43）
+.script/bringup.sh slam tof:=true control:=true control_stage:=alt hover_throttle:=0.36
 ```
 
 ---
@@ -251,7 +253,9 @@ flyrat_play/gazebo/scripts/launch_sim.sh
 ```
 
 常见问题：
-- **`/dev/video10` 或 `/dev/i2c-2` 忙 (`EBUSY`)**：先停掉板端正在运行的 `flyrat_pilot`、`flyrat_sensor_forwarder` 或 `/etc/init.d/S60flyrat-pilot stop`。
+- **设备节点忙 (`EBUSY`)**：
+  - Cubie A7Z（`/dev/flyrat_cam_down`、`/dev/i2c-7`、`/dev/ttyAS4`）：先执行 `ssh flyrat-a7z-wifi 'sudo systemctl stop flyrat-pilot'`；
+  - 旧 RK3566（`/dev/video10`、`/dev/i2c-2`、`/dev/ttyS3`）：先停掉 `flyrat_pilot`、`flyrat_sensor_forwarder` 或 `/etc/init.d/S60flyrat-pilot stop`。
 - **桌面静置时 `state=not_initialized`**：单目 VIO 需视觉纹理与微小视差（抬离桌面并轻微移动）才能初始化；镜头紧贴桌面时画面过曝且 ToF 距地面 < 3 cm 属正常现象。
 - **`flyrat_pilot` 提示 `calibrated=false`**：表示正在使用名义参数，按 [`calibration/raw_recording.md`](calibration/raw_recording.md) 完成 Kalibr 标定后回填并改为 `calibrated: true`。
 - **改过飞控电机协议/刷过固件后**：必须按 [`hardware/safety_and_lessons.md`](hardware/safety_and_lessons.md) §3 逐项 `get` 核对（尤其 `dshot_bidir = ON`），并起飞前 `flash_erase` 清空黑匣子。

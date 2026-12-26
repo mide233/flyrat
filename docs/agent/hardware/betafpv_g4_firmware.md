@@ -1,6 +1,8 @@
 # BETAFPV CUBE G4 定制固件与串口配置
 
-最后更新：2026-12-15
+> **平台状态说明（2026-12-26）**：当前主平台已迁移至 **GEPRC TAKER G4 35A AIO**（构建脚本 [`firmware/build_taker_g4.sh`](../../../firmware/build_taker_g4.sh)，配置 [`firmware/configs/taker_g4_flyrat.txt`](../../../firmware/configs/taker_g4_flyrat.txt)，`UART4 @ 500000`、`UART2 SBUS` + `serialrx_halfduplex = ON`）。本文保留作为共享 Betaflight 补丁（`0001`/`0002`）与旧平台 BETAFPV CUBE G4 硬件的权威参考。
+
+最后更新：2026-12-26
 
 本文档记录新版飞控 **BETAFPV CUBE G4**（目标名 `BETAFPVG473_V3`）的定制 Betaflight 固件构建、DFU 刷写、CLI 配置与硬件验收结果。
 

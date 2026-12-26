@@ -1,8 +1,8 @@
 # 坐标系约定、外参与 TF 链
 
-最后更新：2026-12-09
+最后更新：2026-12-26
 
-本文档定义新版下视单目+ToF 硬件平台（BETAFPV CUBE G4 + OV9281 + 单颗 VL53L5CX）的完整坐标系、外参方向、REP-105 TF 树以及实机验证步骤。
+本文档定义当前下视单目+双 ToF 硬件平台（**GEPRC TAKER G4 35A AIO + OV9281 + 双 VL53L5CX**）的完整坐标系、外参方向、REP-105 TF 树以及实机验证步骤。
 
 ## 1. 矩阵记号与基础坐标系
 
@@ -30,43 +30,43 @@ map                                 (LoopMapper 全局一致地图帧)
 
 > **与旧版双目方案的关键变化**：OpenVINS 适配层内部已处理 `T_ItoC` 并直接输出机体位姿 **`T_odom_body`**，`flyrat_pilot` 与 `odometry_node` 不再在外部右乘 `T_camera_body`。
 
-## 3. IMU 轴向与 BETAFPV CUBE G4 核验
+## 3. IMU 轴向与 GEPRC TAKER G4 核验
 
-BETAFPV CUBE G4 配置 `align_board_yaw = 270` 后，`MSP_RAW_IMU` 输出直接符合 ROS FLU（`imu_accel_axis=none`、`imu_gyro_axis=none`）：
+GEPRC TAKER G4 35A AIO 配置 `align_board_yaw = 90` 后，`MSP_RAW_IMU` 输出直接符合 ROS FLU（`imu_accel_axis=none`、`imu_gyro_axis=none`）：
 
 | 物理动作 | `/flyrat/sensors/imu` 期望输出 | 实机核验状态 |
 |---|---|---|
-| 水平静置 | `linear_acceleration.z ≈ +9.81 m/s²`，x/y ≈ 0 | 已验证（`+9.90 m/s²` 正放 / `9.56 m/s²` 倒放） |
-| 水平向左偏航（俯视逆时针） | `angular_velocity.z > 0` | 已通过 Kalibr 与实机 6-DoF VIO 验证 |
-| 抬头（机头上仰） | `angular_velocity.y < 0` | 已通过 Kalibr 与实机 6-DoF VIO 验证 |
-| 向右滚转（右侧下沉） | `angular_velocity.x > 0` | 已通过 Kalibr 与实机 6-DoF VIO 验证 |
+| 水平静置 | `linear_acceleration.z ≈ +9.81 m/s²`，x/y ≈ 0 | 已验证（标准 FLU） |
+| 水平向左偏航（俯视逆时针） | `angular_velocity.z > 0` | 已通过 Kalibr 与实飞 6-DoF VIO 验证 |
+| 抬头（机头上仰） | `angular_velocity.y < 0` | 已通过 Kalibr 与实飞 6-DoF VIO 验证 |
+| 向右滚转（右侧下沉） | `angular_velocity.x > 0` | 已通过 Kalibr 与实飞 6-DoF VIO 验证 |
 
-ICM42605 刻度：`acc_lsb_per_g = 2048.0`（16g）、`gyro_lsb_per_dps = 16.4`（2000 dps）。[`imu_intrinsics.yaml`](../../../flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml) 当前保持 `imu_intrinsics_enable: false` 与 `imu_time_offset: 0.0`（中性占位，待后续可选六面加计标定后启用），由 OpenVINS 在线估计零偏并结合已标定的 `camera.time_offset = -0.000387 s` 运行。
+**ICM-42688-P** 刻度：`acc_lsb_per_g = 2048.0`（16g）、`gyro_lsb_per_dps = 16.4`（2000 dps）。[`imu_intrinsics.yaml`](../../../flyrat_play/ros2_ws/src/flyrat_sensors/config/imu_intrinsics.yaml) 当前保持 `imu_intrinsics_enable: false` 与 `imu_time_offset: 0.0`（中性占位，待后续可选六面加计标定后启用），由 OpenVINS 在线估计零偏并结合已标定的 **`camera.time_offset = +0.000335 s`** 运行。
 
 ## 4. 下视外参标定值与名义 ToF 外参
 
-配置文件 [`libflyrat/configs/camera/ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml) 已完成 2026-12-09 Kalibr 联合标定并置 **`calibrated: true`**（相机-IMU 外参已精确标定，ToF 外参 `T_body_tof` 仍为尺量名义值）：
+配置文件 [`libflyrat/configs/camera/ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml) 已完成 **2026-12-25** Kalibr 联合标定并置 **`calibrated: true`**（相机-IMU 外参已精确标定，下视 ToF 外参 `T_body_tof` 仍为尺量名义值；旧 BETAFPV G4 平台参数保存在 git 历史中）：
 
 ```yaml
-# 实测标定下视安装（p_body = T_body_camera * p_camera = inv(T_cam_imu)）：
-#   cam +x (图像右) -> body +y (机左)
-#   cam +y (图像下) -> body +x (机前)
+# 实测标定下视安装（2026-12-25，相对旧支架绕 Z 旋转 180°，T_body_camera = inv(T_cam_imu)）：
+#   cam +x (图像右) -> body -y (机右)
+#   cam +y (图像下) -> body -x (机后)
 #   cam +z (光轴)   -> body -z (机下)
-#   p_cam_in_body   = (+24.2, -6.6, -9.2) mm，time_offset = -0.000387 s
+#   p_cam_in_body   = (-26.6, +10.4, -9.1) mm，time_offset = +0.000335 s
 imu:
   T_body_camera:
-    [  0.017850793,  0.999360915,  0.030969529,  0.024197753,
-       0.999798226, -0.017556097, -0.009761660, -0.006636015,
-      -0.009211717,  0.031137533, -0.999472660, -0.009166093,
+    [  0.055511431, -0.998395464,  0.011179368, -0.026645545,
+      -0.998438324, -0.055577238, -0.005664211,  0.010427840,
+       0.006276441, -0.010847481, -0.999921466, -0.009100627,
        0.0,          0.0,          0.0,          1.0 ]
 
 # 下视 ToF 尺量名义值（p_body = T_body_tof * p_tof）：
 tof:
   T_body_tof:
-    [ 0.0,  1.0,  0.0,  0.024,
-      1.0,  0.0,  0.0,  0.008,
-      0.0,  0.0, -1.0, -0.010,
-      0.0,  0.0,  0.0,  1.0 ]
+    [  0.0, -1.0,  0.0, -0.026,
+      -1.0,  0.0,  0.0, -0.005,
+       0.0,  0.0, -1.0, -0.010,
+       0.0,  0.0,  0.0,  1.0 ]
 ```
 
 OpenVINS 内部换算关系（`openvins_backend.cpp`）：

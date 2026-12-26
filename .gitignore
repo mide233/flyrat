@@ -93,5 +93,8 @@ __pycache__/
 # Raw calibration recordings
 flyrat_raw/
 
+# Flight bags & blackbox backups
+flyrat_bags/
+
 # Local control CSV pulled from the vehicle by bringup.sh
 /control/

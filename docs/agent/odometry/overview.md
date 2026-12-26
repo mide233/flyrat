@@ -1,8 +1,8 @@
 # 里程计、回环闭合与 2.5D 建图模块
 
-最后更新：2026-12-09
+最后更新：2026-12-26
 
-面向新版硬件（**BETAFPV CUBE G4 + 下视 OV9281 单目 + 下视单颗 VL53L5CX ToF + RK3566**），本项目以 **OpenVINS（单目惯性 + 紧耦合下视 ToF 高度 EKF 更新）+ 异步 `LoopMapper`（DBoW2 BRIEF 回环 + 4-DoF Ceres PGO + 2.5D 高程建图）** 全面替代旧的双目 `SchurVINS` 方案，在 4×Cortex-A55 算力约束下兼顾低延迟控制与全局一致建图。
+面向当前硬件（**Radxa Cubie A7Z + GEPRC TAKER G4 35A AIO + 下视 OV9281 单目 + 双 VL53L5CX ToF**；历史 RK3566 + BETAFPV CUBE G4 同样兼容），本项目以 **OpenVINS（单目惯性 + 紧耦合下视 ToF 高度 EKF 更新）+ 异步 `LoopMapper`（DBoW2 BRIEF 回环 + 4-DoF Ceres PGO + 2.5D 高程建图）** 在嵌入式算力约束下兼顾低延迟控制与全局一致建图。
 
 > **许可证说明**：内置的 OpenVINS（`libflyrat/third_party/openvins/`）与 VINS-Fusion DBoW2 BRIEF 子集（`libflyrat/third_party/dbow2_brief/`）为 **GPL-3.0**；`libflyrat` 自身源码为 MIT。
 
@@ -16,8 +16,8 @@
 | `libflyrat/include/flyrat/mapping/loop_mapper.hpp` | 异步回环闭合、4-DoF Ceres PGO 与 2.5D 高程网格接口 |
 | `libflyrat/src/mapping/loop_mapper.cpp` | DBoW2 BRIEF（自动 ORB 回退）+ 下视 ToF 平面尺度 3D-2D PnP RANSAC + 4-DoF PGO + 高程网格 |
 | `libflyrat/third_party/dbow2_brief/` | 去 ROS 精简版 DBoW2 / DVision BRIEF 词典与描述子 |
-| `libflyrat/configs/camera/ov9281_640x400.yaml` | 下视单目内参、IMU 外参/噪声、ToF 外参/视场角（已完成 2026-12-09 Kalibr + Allan 标定，`calibrated: true`） |
-| `libflyrat/configs/vocab/brief_pattern.yml` | 256-bit BRIEF 采样模板（二进制词典 `brief_k10L6.bin` 位于板端 `/userdata/flyrat/vocab/`） |
+| `libflyrat/configs/camera/ov9281_640x400.yaml` | 下视单目内参、IMU 外参/噪声、ToF 外参/视场角（已完成 2026-12-25 TAKER G4 + OV9281 Kalibr + 3h Allan 标定，`calibrated: true`） |
+| `libflyrat/configs/vocab/brief_pattern.yml` | 256-bit BRIEF 采样模板（二进制词典 `brief_k10L6.bin` 位于 Cubie A7Z `/home/radxa/flyrat/vocab/`，旧 RK3566 为 `/userdata/flyrat/vocab/`） |
 | `libflyrat/tests/test_openvins_integration.cpp` | OpenVINS 单目+IMU+ToF 端到端集成测试 |
 | `libflyrat/tests/test_loop_mapper.cpp` | ORB 与 DBoW2 BRIEF 闭环、4-DoF PGO 与 2.5D 高程表单元测试 |
 | `flyrat_pilot/` | RK3566 机载 SLAM、建图、控制与 TCP 5001 遥测服务 |
@@ -40,7 +40,7 @@
               └─ 关键帧锚定 2.5D 高程网格（闭环后 < 1 ms 全局重建）
 ```
 
-- **`odom` 帧**：由 OpenVINS 直接输出重力对齐的 `T_odom_body`（机体 FLU），以 6-DoF VIO 为 `Z / Vz` 主源，并由下视 ToF 做严格门控（`sigma = 0.10 m`、`chi2 <= 3.841`、步进差 `<= 0.08 m`、`|gyro| <= 1.5 rad/s`、倾角 `<= 25°`、平面 IQR `<= 0.12 m`）的 10 Hz 1-DoF EKF 温和辅助更新，锁定单目真实尺度的同时自动拒绝桌椅、手掌与 360° 翻滚干扰。
+- **`odom` 帧**：由 OpenVINS 直接输出重力对齐的 `T_odom_body`（机体 FLU），并由下视 ToF 做严格门控（`sigma = 0.05 m`、`chi2 <= 6.635`、步进差 `<= 0.08 m`、`tof_saw_step_jump` 防平地误重锚守卫、`|gyro| <= 1.5 rad/s`、倾角 `<= 25°`、平面 IQR `<= 0.12 m`）的 10 Hz 1-DoF EKF 更新，锁定单目真实尺度的同时自动拒绝桌椅、手掌与 360° 翻滚干扰。
 - **`map` 帧**：`T_map_body = T_map_odom * T_odom_body`，全局一致，供规划与 Foxglove 可视化消费。
 
 坐标约定与外参校验详见 [`coordinates.md`](coordinates.md)。
@@ -95,6 +95,6 @@ auto res = odom.track(image_view, frame_stamp_s, imu_samples, &tof_hint);
 
 ## 5. 标定与实测状态
 
-- **当前标定状态**：[`ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml) 已完成 Kalibr（`pinhole-radtan` + `imu-cam`，重投影误差 `0.422 px`，`time_offset = -0.000387 s`）与 3.5h Allan 方差标定并置 `calibrated: true`，详见 [`../calibration/raw_recording.md`](../calibration/raw_recording.md)。
-- **三段真实难例离线回归**：低空快移 75 s（终点 `(+6, 0, -2) cm`）、90° 贴墙悬停 110 s（终点 `(+1, -4, -2) cm`）、180° 倒扣翻转 10 s（终点 `(+4, +9, +3) cm`），全部实现 `0` 次 `> 8 cm` 跳变。
-- **RK3566 实时性能与闭环实测**：详见 [`performance.md`](performance.md)（25.0 fps 稳态、0 相机丢帧、RSS 361 MB、室内绕圈实测 `kfs=88, loops=1, cells=91`）。
+- **当前标定状态（2026-12-25）**：[`ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml) 已完成 TAKER G4（ICM-42688-P）+ 下视 OV9281 的 Kalibr（`pinhole-radtan` + `imu-cam`，重投影均值 `0.706 px`，`time_offset = +0.000335 s`）与 3h Allan 方差标定并置 `calibrated: true`，详见 [`../calibration/raw_recording.md`](../calibration/raw_recording.md)。
+- **Cubie A7Z 实飞验证（`r0005`，2026-12-26）**：138.3 s 飞行全程 `vio_valid=100%`，起飞首段尺度比 `d_vio/d_tof = 1.007`，131 s 线性拟合 **`vio_z = 1.0044·tof_h - 0.112 m`**，触发 **`16` 次真实 DBoW2 回环**、`253` 关键帧、`962` 高程格、`77.1 m` 3D 轨迹；机载 CPU `102.2% / 800%`、RSS `364 MB`。详见 [`performance.md`](performance.md)。
+- **历史三段真实难例离线回归（RK3566 阶段）**：低空快移 75 s（终点 `(+6, 0, -2) cm`）、90° 贴墙悬停 110 s（终点 `(+1, -4, -2) cm`）、180° 倒扣翻转 10 s（终点 `(+4, +9, +3) cm`），全部实现 `0` 次 `> 8 cm` 跳变。

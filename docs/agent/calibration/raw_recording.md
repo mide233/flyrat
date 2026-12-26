@@ -1,8 +1,8 @@
 # 原始传感器录制与 Kalibr 单目+IMU 标定
 
-最后更新：2026-12-25
+最后更新：2026-12-26
 
-本文说明如何使用 `flyrat_raw_recorder` 为新版硬件（**下视 OV9281 640×400 单目相机 + BETAFPV CUBE G4 ICM42605 IMU**）采集**未经任何旧标定修正**的原始数据，导出 Kalibr 目录并回填至 [`libflyrat/configs/camera/ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml)。
+本文说明如何使用 `flyrat_raw_recorder` 为当前硬件（**下视 OV9281 640×400 单目相机 + GEPRC TAKER G4 35A AIO / ICM-42688-P IMU**，亦兼容旧平台 BETAFPV CUBE G4）采集**未经任何旧标定修正**的原始数据，导出 Kalibr 目录并回填至 [`libflyrat/configs/camera/ov9281_640x400.yaml`](../../../libflyrat/configs/camera/ov9281_640x400.yaml)。
 
 > **为什么不用 `/flyrat/sensors/imu`**：转发链路会应用 `imu_intrinsics.yaml` 中的尺度/失准矩阵和时间偏移；标定必须使用完全原始的 `MSP_RAW_IMU` 整数计数与原生 MJPEG。
 
@@ -117,4 +117,4 @@ kalibr_calibrate_imu_camera \
 
 - **`EBUSY` 打不开 `/dev/video10`**：停掉板端 `flyrat_pilot` 或 `flyrat_sensor_forwarder` 后重试。
 - **图像全白/过曝**：机体平放桌面时镜头紧贴桌面，抬离桌面 ≥ 25 cm 并保证标定板光线均匀即可恢复正常曝光。
-- **标定后未生效**：检查是否推送了更新后的 `camera.yaml`（`bringup.sh slam` 会自动推送，持久化部署需重跑 `.script/deploy_pilot_autostart.sh --no-start`）。
+- **标定后未生效**：检查是否推送了更新后的 `camera.yaml`（Cubie A7Z 重跑 `.script/deploy_a7z.sh`；旧 RK3566 用 `bringup.sh slam` 或重跑 `.script/deploy_pilot_autostart.sh --no-start`）。

@@ -1,8 +1,8 @@
 # 硬件安全红线与实战经验
 
-最后更新：2026-12-25
+最后更新：2026-12-26
 
-本文档沉淀**已经造成或可能造成硬件损坏的操作**，以及开发/飞行中踩过的坑。凡涉及 BETAFPV CUBE G4 飞控配置、RK3566 部署、动力电上电的改动，动手前先读第 1–3 节。
+本文档沉淀**已经造成或可能造成硬件损坏的操作**，以及开发/飞行中踩过的坑。凡涉及 **GEPRC TAKER G4 35A AIO / BETAFPV CUBE G4** 飞控配置、**Cubie A7Z / RK3566** 部署、动力电上电的改动，动手前先读第 1–3 节。
 
 > 置信度约定：**[已证实]** = 有源码/日志/实测直接证据；**[推断]** = 与证据相符但未被数据直接证明，不得当作定论。
 
@@ -62,16 +62,18 @@
 |---|---|---|
 | `get motor_pwm_protocol` | `DSHOT300` | `DISABLED` 仅限无桨 HIL |
 | `get dshot_bidir` | **`ON`** | 见 §1，最容易漏 |
-| `get motor_poles` | `12` | 影响 RPM 滤波换算 |
+| `get motor_poles` | `12` | 影响 RPM 滤波换算（M1104 `9N12P`） |
+| `get dyn_notch_count` / `get dyn_notch_q` | `1` / `500` | 配合 RPM 滤波抑制电机谐波噪声 |
 | `get pid_process_denom` | `2` | 4 kHz PID |
 | `get angle_limit` | `20` | 与控制器 `pulse_tilt_deg = 20` 配套 |
 | `get roll_rc_rate` / `get roll_srate` / `get roll_expo` | `30` / `30` / `0` | 线性 ACTUAL 速率，俯仰同理 |
 | `get serialrx_provider` | `SBUS` | |
+| `get serialrx_halfduplex` | **`ON`** | TAKER G4 接收机焊在 `T2 / TX2 / PB3`，须开半双工（见 §5.5） |
 | `get msp_override_channels_mask` | `15` | 仅 AETR |
 | `get serial_update_rate_hz` | `500` | 否则 MSP IMU 封顶 100 Hz |
 | `aux`（`diff` 中） | `aux 1 1 6 1300 1700`(ANGLE)、`aux 4 50 3 1700 2100`(MSP OVERRIDE) | |
 
-最直接的办法：`diff all`，与 [`betafpv_g473_flyrat.txt`](../../../firmware/configs/betafpv_g473_flyrat.txt) 逐行对照，**确认 `set dshot_bidir = ON` 存在**。
+最直接的办法：`diff all`，与当前基准配置 [`taker_g4_flyrat.txt`](../../../firmware/configs/taker_g4_flyrat.txt)（旧平台为 [`betafpv_g473_flyrat.txt`](../../../firmware/configs/betafpv_g473_flyrat.txt)）逐行对照，**确认 `set dshot_bidir = ON` 与 `set serialrx_halfduplex = ON` 存在**。
 
 ### 3.2 无桨通电确认
 
@@ -83,7 +85,7 @@
 
 1. 起飞前 `flash_erase` 清黑匣子并确认 `used = 0`；
 2. 系留/低空悬停 **20–30 s** 落地，手摸电机与电调温升；
-3. 导出黑匣子，确认 `axisD` 噪声与基线接近（旧 `2025.12.2` 整段 85 s 日志 `axisD[0/1]` std ≈ 4.5 / 5.9）、四路 `eRPM` 均衡后再放开长时间飞行。
+3. 导出黑匣子，确认 `axisD` 噪声与基线接近（TAKER G4 + Bluejay 0.21.0 + M1104 实飞验证：`r0004`/`r0005` 开启 RPM 滤波 + 1× dyn notch `Q=500` 将 `443 Hz` 电机噪声压低 `>99.2%`，`axisD[0/1]` RMS 仅 **`2.38–2.94 / 2.26–2.78`**，悬停峰值 `9–10`，4 路 `eRPM` 0 丢包；旧 `2025.12.2` 日志 `axisD` std ≈ 4.5 / 5.9）、四路 `eRPM` 均衡后再放开长时间飞行。
 
 ---
 
@@ -92,7 +94,9 @@
 - **写满即停，不循环覆盖。** 本项目配置（`blackbox_sample_rate = 1/4`，4 kHz PID）实测约 **36 KB/s**，16 MB ≈ **7.7 分钟**飞行数据。每个飞行日开始前必须清空。
 - 查询占用：MSP `MSP_DATAFLASH_SUMMARY (70)`，`used == total` 即已写满；CLI `flash_info`。
 - 清空：CLI `flash_erase`，之后再查一次 `used` 确认为 0。
-- 导出（MSPv2，经 USB `/dev/ttyACM0`）：请求 `MSP_DATAFLASH_READ (71)`，载荷 `uint32 addr, uint16 size, uint8 allowCompression(=0)`；应答 `uint32 addr, uint16 size, uint8 isCompressed, data[]`。实测约 **93 KB/s**（16 MB 约 3 分钟）。
+- 导出（MSPv2）：请求 `MSP_DATAFLASH_READ (71)`，载荷 `uint32 addr, uint16 size, uint8 allowCompression(=0)`；应答 `uint32 addr, uint16 size, uint8 isCompressed, data[]`。
+  - 经 USB `/dev/ttyACM0`：实测约 **93 KB/s**（16 MB 约 3 分钟）；
+  - **经 Cubie A7Z `/dev/ttyAS4 @ 500000`**：**单块读长必须 `<= 1024 B`**（`4096 B` / `2048 B` 会溢出 A7Z UART4 RX FIFO）；使用 `1024 B` 实测 **`28–30 KiB/s`、0 重试**，并支持按偏移地址增量导出（`r0004` 全量 6.48 MiB 与 `r0005` 增量 4.89 MiB 均 MD5 校验通过）。
 - 切分：文件按 `H Product:Blackbox flight data recorder` 头部分隔，每个头对应一次解锁会话，再交给 `blackbox_decode`。
 - `blackbox_decode` 来自 Betaflight `blackbox-tools`，需要自行编译；**不要依赖 `/tmp` 下的临时副本**（会随容器清理消失）。
 - 一个易误判点：旧固件黑匣子里 `motorOutput:238,2047`、`motor[x]` 是 DShot 值（~48–2047），不是 0–1000。
@@ -116,13 +120,13 @@
 
 - `MSP 243`（`MSP_RAW_RC_ORIGINAL`）仅在 `AUX4`（`BOXMSPOVERRIDE`）拨高时才 `valid=1`；因此悬停油门学习只能放在接管前 `0.5 s` 的 `kWait` 窗口内。
 - 线性 ANGLE 映射：`rc_rate == srate == 30`、`expo = 0`、`angle_limit = 20` 时，杆量 → 目标角为严格 1:1 线性；改任何一项都会破坏控制器的 `pulse_tilt_deg` 假设。
-- 真实悬停油门（新机架）**0.41–0.44**，默认 `hover_throttle = 0.43`；不要沿用旧机架的 0.5。
+- 真实悬停油门（Cubie A7Z + TAKER G4 机架）实测 **`0.357–0.360`**，默认 `hover_throttle = 0.36`；旧 RK3566 + BETAFPV 机架为 `0.41–0.44`（默认 `0.43`），不要混用。
 
 ### 5.3 VIO / 估计
 
 - 带桨飞行的加速度噪声远大于静态：`acc_noise_scale` 必须 **3.5**（1.5 会在激进动作时与 ToF 打架、锁死 ToF 更新进而发散；扫描 3.0–4.5 内最优）。
 - 时间戳间隔 > 0.35 s 或 `|v| > 8 m/s` 会触发 `kLost` 自动复位，不要关闭。
-- 6-DoF OpenVINS 的 `z_odom/vz` 为垂直控制主源；ToF 仅做受门控的 EKF 更新与低空保护，物体从下方掠过不应影响高度。
+- **混合垂直架构**：6-DoF OpenVINS 经温和门控 ToF EKF（`tof_sigma_m = 0.05 m`、`chi2 <= 6.635` + `tof_saw_step_jump` 守卫防止平地慢漂误重锚）维护主尺度与里程计/建图输出；垂直控制环在 `VerticalKalmanFilter` 健康时（`vertical_valid && !degraded && max_gyro <= 1.5`）使用其滤波 `z / vz` 消除原始 `vio_vz` 负偏与 EKF 锯齿抖动，异常时无扰切回 OpenVINS `z / vz`。
 
 ### 5.4 VL53L5CX ToF 量程（最大约 3.5–4 m）
 
@@ -139,15 +143,19 @@
 - **双 VL53L5CX `LPn` 误接 `INT`**：若 `LPn` 脚实测浮在 ~0.4 V 且无法完成四态隔离，先核查是否误焊到了 `INT`。已确认物理映射：Pin 40（`PB7`/line 39/`0x60`）为下视，Pin 38（`PB8`/line 40/`0x62`）为前视；未启用槽位由驱动默认拉低防 `0x52` 冲突。
 - **电调与电机实测基线**：4 路电调出厂为 **Bluejay 0.21.0**（`#J_H_15#`，EFM8BB21），支持双向 DShot；电机 **T-Motor M1104 7500KV** 为 **`9N12P`**，因此 **`motor_poles = 12`**（配置已归档至 [`taker_g4_flyrat.txt`](../../../firmware/configs/taker_g4_flyrat.txt)）。
 - **Wi-Fi 与 AP 隔离**：若 A7Z 能 ping 通网关与有线主机却与无线开发机 ARP/ping 100% 丢包，优先排查下挂 AP（如小米副路由）的无线客户端隔离；已通过 `/etc/NetworkManager/conf.d/99-wifi-powersave-off.conf` 关闭 `AIC8800D80` 省电模式（`powersave = 2`）消除唤醒尖峰。
-- **Linux `SCHED_FIFO` 与 `CONFIG_RT_GROUP_SCHED` 限制**：Cubie A7Z 原厂内核 `6.6.98-8-aw2511` 开启了 `CONFIG_RT_GROUP_SCHED=y`，而 Debian 13 使用 cgroup v2（无 `cpu.rt_runtime_us` 接口），因此在 `system.slice`/`user.slice` 下即使具备 `CAP_SYS_NICE` 或 `root`，`SCHED_FIFO` 也会返回 `EPERM`。当前 `flyrat-pilot.service` 采用 **`Nice=-10` + `cpu0` 独核隔离**（同时保留 `LimitRTPRIO=99` + `LimitMEMLOCK=infinity` + `AmbientCapabilities=CAP_SYS_NICE`，以便未来更换无 `RT_GROUP_SCHED` 内核后自动生效）；8 核整机总负载 < 80% / 800%，实测 200 Hz IMU 稳定零丢包。
+- **Linux `SCHED_FIFO` 与 `CONFIG_RT_GROUP_SCHED` 限制**：Cubie A7Z 原厂内核 `6.6.98-8-aw2511` 开启了 `CONFIG_RT_GROUP_SCHED=y`，而 Debian 13 使用 cgroup v2（无 `cpu.rt_runtime_us` 接口），因此在 `system.slice`/`user.slice` 下即使具备 `CAP_SYS_NICE` 或 `root`，`SCHED_FIFO` 也会返回 `EPERM`。当前 `flyrat-pilot.service` 采用 **`Nice=-10` + `cpu0` 独核隔离**（同时保留 `LimitRTPRIO=99` + `LimitMEMLOCK=infinity` + `AmbientCapabilities=CAP_SYS_NICE`，以便未来更换无 `RT_GROUP_SCHED` 内核后自动生效）；8 核整机总负载 < 110% / 800%，实测 200 Hz IMU 稳定零丢包。
+- **SBUS 信号误焊至 `T2 (TX2 / PB3)` 导致 `RXLOSS`**：在 STM32G4 上开启 `set serialrx_halfduplex = ON` 即可让硬件半双工在 `TX2` 稳定接收反相 100 kbps SBUS（实测 `70 Hz` / 12 通道，已写入 [`taker_g4_flyrat.txt`](../../../firmware/configs/taker_g4_flyrat.txt)），无需重新飞线焊接。
+- **3S 电池严重压降警戒（`r0005` 黑匣子实测）**：二飞仅耗电 `~148 mAh`（`1.56 Wh`），`t=71.2 s` 后即有 `16,011` 帧 `< 10.2 V`，末段悬停 `10.28 V`（瞬时最低 `9.72 V`），落地触地瞬间跌至 **`7.54 V`（`2.51 V/cell`）**，属于高内阻/老化电芯信号；更换健康电池前单次悬停不要超过 ~70 s，并关注落地低压报警。
 
 ---
 
 ## 6. 飞行日工作流（建议）
 
 1. 主机：`git status` 干净、最新二进制已部署（核对 `md5sum`）；
-2. 飞控：§3.1 核对 + `flash_erase`；
-3. RK3566：`run_seq` 已递增、`/userdata` 剩余空间 > 2 GB、WiFi 可 `ssh flyrat`；
-4. 起飞前**拔掉 ADB**，确认 `S60flyrat-pilot` 自启；
-5. 首飞新硬件：悬停 20–30 s → 落地摸温度 → 导出黑匣子与 `control_*.csv` → 再放开；
-6. 降落后：先 `ssh flyrat` 拉 `control_*.csv`/日志，再用 ADB 拉 bag，导出黑匣子并检查是否写满。
+2. 飞控（0S、拆桨）：按 §3.1 核对 [`taker_g4_flyrat.txt`](../../../firmware/configs/taker_g4_flyrat.txt)（含 `dshot_bidir=ON`、`serialrx_halfduplex=ON`）+ `flash_erase` 清空黑匣子；
+3. Cubie A7Z：`run_seq` 正常递增、`/` 剩余空间充足、WiFi 可 `ssh flyrat-a7z-wifi`，检查 `flyrat-pilot.service` 配置与电池状态；
+4. 起飞前**拔掉 A7Z USB-C 线**（严禁 5V 反灌），通过 `flyrat-pilot.service` 启动机载程序；
+5. 首飞新硬件/大改后：悬停 20–30 s → 落地摸温度 → 导出黑匣子与 `control_*.csv` → 再放开长时飞行；
+6. 降落后：通过 `ssh flyrat-a7z` / `flyrat-a7z-wifi` 拉回 `data/` 与 `sensor_bag.bin`，按 §4（A7Z UART4 `1024 B` 分块或 USB `/dev/ttyACM0`）导出黑匣子并检查剩余容量。
+
+> 旧平台 RK3566 飞行前须拔掉易引发重启的 ADB 线、用 `ssh flyrat` 监控、大 bag 用 ADB 拉回。
