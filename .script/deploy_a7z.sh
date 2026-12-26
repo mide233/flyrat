@@ -10,19 +10,31 @@
 #
 # Usage:
 #   .script/deploy_a7z.sh [--enable|--disable] [--start|--no-start]
-#                         [--stage alt|forward|full] [--control 0|1] [--record 0|1]
+#                         [--control 0|1] [--control-mode angle|acro]
+#                         [--stage alt|forward|full]
+#                         [--trajectory-mode hover|line|square]
+#                         [--trajectory-span M] [--acro-max-rate-dps D]
+#                         [--control-rate HZ] [--control-dry-run]
+#                         [--record 0|1]
 #
 # Environment:
-#   HOST                   SSH alias or user@ip (default: flyrat-a7z)
-#   REMOTE_DIR             Remote install prefix (default: /home/radxa/flyrat)
-#   BUILD_DIR              Local cross build dir (default: <repo>/build/arm)
-#   FLYRAT_HOVER_THROTTLE  default: 0.35
-#   FLYRAT_VBAT_REF        default: 11.4 (0 disables voltage feedforward)
-#   FLYRAT_CONTROL_RATE    default: 50
-#   FLYRAT_TOF_COUNT       default: 2
-#   FLYRAT_FPS             default: 30
-#   FLYRAT_POSE_ADDRESS    default: 0.0.0.0
-#   FLYRAT_POSE_PORT       default: 5001
+#   HOST                     SSH alias or user@ip (default: flyrat-a7z)
+#   REMOTE_DIR               Remote install prefix (default: /home/radxa/flyrat)
+#   BUILD_DIR                Local cross build dir (default: <repo>/build/arm)
+#   FLYRAT_CONTROL_MODE      angle or acro (default: acro)
+#   FLYRAT_TRAJECTORY_MODE   hover, line or square (default: hover)
+#   FLYRAT_TRAJECTORY_SPAN   line/square span in metres (default: 1.0)
+#   FLYRAT_ACRO_MAX_RATE_DPS Betaflight linear ACRO full-stick dps (default: 400)
+#   FLYRAT_ESDF_D_SLOW       ESDF slowdown distance in metres (default: 1.00)
+#   FLYRAT_ESDF_D_STOP       ESDF hard-stop distance in metres (default: 0.45)
+#   FLYRAT_CONTROL_DRY_RUN   0 or 1 (default: 0)
+#   FLYRAT_HOVER_THROTTLE    default: 0.35
+#   FLYRAT_VBAT_REF          default: 11.4 (0 disables voltage feedforward)
+#   FLYRAT_CONTROL_RATE      default: 100 (acro) or 50 (angle)
+#   FLYRAT_TOF_COUNT         default: 2
+#   FLYRAT_FPS               default: 30
+#   FLYRAT_POSE_ADDRESS      default: 0.0.0.0
+#   FLYRAT_POSE_PORT         default: 5001
 #
 set -euo pipefail
 
@@ -36,10 +48,17 @@ AUTOSTART="${FLYRAT_AUTOSTART:-0}"
 START=0
 STAGE="${FLYRAT_STAGE:-alt}"
 CONTROL="${FLYRAT_CONTROL:-0}"
+CONTROL_MODE="${FLYRAT_CONTROL_MODE:-acro}"
+TRAJ_MODE="${FLYRAT_TRAJECTORY_MODE:-hover}"
+TRAJ_SPAN="${FLYRAT_TRAJECTORY_SPAN:-1.0}"
+ACRO_MAX_RATE="${FLYRAT_ACRO_MAX_RATE_DPS:-400}"
+ESDF_D_SLOW="${FLYRAT_ESDF_D_SLOW:-1.00}"
+ESDF_D_STOP="${FLYRAT_ESDF_D_STOP:-0.45}"
+CONTROL_DRY_RUN="${FLYRAT_CONTROL_DRY_RUN:-0}"
 RECORD="${FLYRAT_RECORD:-0}"
 HOVER="${FLYRAT_HOVER_THROTTLE:-0.35}"
 VBAT_REF="${FLYRAT_VBAT_REF:-11.4}"
-RATE="${FLYRAT_CONTROL_RATE:-50}"
+RATE="${FLYRAT_CONTROL_RATE:-}"
 TOF_COUNT="${FLYRAT_TOF_COUNT:-2}"
 FPS="${FLYRAT_FPS:-30}"
 POSE_ADDRESS="${FLYRAT_POSE_ADDRESS:-0.0.0.0}"
@@ -59,6 +78,29 @@ while [ $# -gt 0 ]; do
             CONTROL="${2:?--control needs 0 or 1}"
             shift
             ;;
+        --control-mode)
+            CONTROL_MODE="${2:?--control-mode needs angle or acro}"
+            shift
+            ;;
+        --trajectory-mode)
+            TRAJ_MODE="${2:?--trajectory-mode needs hover|line|square}"
+            shift
+            ;;
+        --trajectory-span)
+            TRAJ_SPAN="${2:?--trajectory-span needs metres}"
+            shift
+            ;;
+        --acro-max-rate-dps)
+            ACRO_MAX_RATE="${2:?--acro-max-rate-dps needs dps}"
+            shift
+            ;;
+        --control-rate)
+            RATE="${2:?--control-rate needs Hz}"
+            shift
+            ;;
+        --control-dry-run)
+            CONTROL_DRY_RUN=1
+            ;;
         --record)
             RECORD="${2:?--record needs 0 or 1}"
             shift
@@ -75,6 +117,25 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+case "${CONTROL_MODE}" in
+    angle|acro) ;;
+    *) echo "error: --control-mode must be angle or acro" >&2; exit 2 ;;
+esac
+case "${TRAJ_MODE}" in
+    hover|line|square) ;;
+    *) echo "error: --trajectory-mode must be hover, line or square" >&2; exit 2 ;;
+esac
+case "${CONTROL_DRY_RUN}" in
+    0|1) ;;
+    *) echo "error: FLYRAT_CONTROL_DRY_RUN must be 0 or 1" >&2; exit 2 ;;
+esac
+if [ -z "${RATE}" ]; then
+    if [ "${CONTROL_MODE}" = "acro" ]; then
+        RATE=100
+    else
+        RATE=50
+    fi
+fi
 case "${STAGE}" in
     alt|forward|full) ;;
     *) echo "error: --stage must be alt, forward or full" >&2; exit 2 ;;
@@ -112,7 +173,14 @@ trap 'rm -rf "${TMP}"' EXIT
 cat >"${TMP}/pilot.env" <<EOF
 # Managed by .script/deploy_a7z.sh
 FLYRAT_CONTROL=${CONTROL}
+FLYRAT_CONTROL_MODE=${CONTROL_MODE}
 FLYRAT_STAGE=${STAGE}
+FLYRAT_TRAJECTORY_MODE=${TRAJ_MODE}
+FLYRAT_TRAJECTORY_SPAN=${TRAJ_SPAN}
+FLYRAT_ACRO_MAX_RATE_DPS=${ACRO_MAX_RATE}
+FLYRAT_ESDF_D_SLOW=${ESDF_D_SLOW}
+FLYRAT_ESDF_D_STOP=${ESDF_D_STOP}
+FLYRAT_CONTROL_DRY_RUN=${CONTROL_DRY_RUN}
 FLYRAT_HOVER_THROTTLE=${HOVER}
 FLYRAT_VBAT_REF=${VBAT_REF}
 FLYRAT_CONTROL_RATE=${RATE}
@@ -135,7 +203,14 @@ I2C="/dev/i2c-7"
 GPIO_CHIP="/dev/gpiochip0"
 
 CONTROL="\${FLYRAT_CONTROL:-${CONTROL}}"
+CONTROL_MODE="\${FLYRAT_CONTROL_MODE:-${CONTROL_MODE}}"
 STAGE="\${FLYRAT_STAGE:-${STAGE}}"
+TRAJ_MODE="\${FLYRAT_TRAJECTORY_MODE:-${TRAJ_MODE}}"
+TRAJ_SPAN="\${FLYRAT_TRAJECTORY_SPAN:-${TRAJ_SPAN}}"
+ACRO_MAX_RATE="\${FLYRAT_ACRO_MAX_RATE_DPS:-${ACRO_MAX_RATE}}"
+ESDF_D_SLOW="\${FLYRAT_ESDF_D_SLOW:-${ESDF_D_SLOW}}"
+ESDF_D_STOP="\${FLYRAT_ESDF_D_STOP:-${ESDF_D_STOP}}"
+CONTROL_DRY_RUN="\${FLYRAT_CONTROL_DRY_RUN:-${CONTROL_DRY_RUN}}"
 HOVER="\${FLYRAT_HOVER_THROTTLE:-${HOVER}}"
 VBAT_REF="\${FLYRAT_VBAT_REF:-${VBAT_REF}}"
 RATE="\${FLYRAT_CONTROL_RATE:-${RATE}}"
@@ -192,12 +267,26 @@ while [ "\$attempt" -le 3 ]; do
     if [ "\$CONTROL" = "1" ]; then
         extra_args+=(
             --control
-            --control-stage "\$STAGE"
+            --control-mode "\$CONTROL_MODE"
             --hover-throttle "\$HOVER"
             --vbat-ref "\$VBAT_REF"
             --control-rate "\$RATE"
             --control-log "\${BASE}/data/control/control_\${name}.csv"
         )
+        if [ "\$CONTROL_MODE" = "acro" ]; then
+            extra_args+=(
+                --trajectory-mode "\$TRAJ_MODE"
+                --trajectory-span "\$TRAJ_SPAN"
+                --acro-max-rate-dps "\$ACRO_MAX_RATE"
+                --esdf-d-slow "\$ESDF_D_SLOW"
+                --esdf-d-stop "\$ESDF_D_STOP"
+            )
+        else
+            extra_args+=(--control-stage "\$STAGE")
+        fi
+        if [ "\$CONTROL_DRY_RUN" = "1" ]; then
+            extra_args+=(--control-dry-run)
+        fi
     fi
 
     start_s=\$(date +%s)
