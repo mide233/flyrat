@@ -318,6 +318,7 @@ struct OpenvinsBackend::Impl {
         consecutive_blind_frames = 0;
         tof_ground_anchored = false;
         tof_ground_ref_z = 0.0;
+        tof_saw_step_jump = false;
         tof_consecutive_rejects = 0;
         tof_new_plane_confirm = 0;
         last_tof_update_ts = -std::numeric_limits<double>::infinity();
@@ -368,6 +369,7 @@ struct OpenvinsBackend::Impl {
             // without introducing an artificial step on the first ToF sample.
             tof_ground_ref_z = est_z - tof.height_m;
             tof_ground_anchored = true;
+            tof_saw_step_jump = false;
             tof_consecutive_rejects = 0;
             tof_new_plane_confirm = 0;
             last_tof_update_ts = tof.timestamp;
@@ -398,6 +400,7 @@ struct OpenvinsBackend::Impl {
 
         if (have_step && step_diff > tuning.tof_max_step_diff_m) {
             // Sharp step underneath (hand, chair, table edge): reject immediately.
+            tof_saw_step_jump = true;
             ++tof_consecutive_rejects;
             tof_new_plane_confirm = 0;
             return false;
@@ -425,25 +428,37 @@ struct OpenvinsBackend::Impl {
         }
         const double chi2 = (res(0) * res(0)) / S;
         if (chi2 > tuning.tof_chi2_threshold) {
-            // Over an obstacle or a different floor elevation: never yank est_z.
-            // If the new flat surface stays kinematically consistent with VIO for
-            // tof_reanchor_confirm_count ticks (~1.5 s), silently shift the floor
-            // reference plane with zero discontinuity in est_z.
+            // Only silently re-anchor the floor plane after observing a real
+            // step discontinuity underneath followed by a stable flat surface.
+            // Smooth drift/scale compression over the SAME flat floor must NOT
+            // shift tof_ground_ref_z; instead apply a gentle inflated-sigma
+            // (Huber-like) pull toward the anchored floor plane.
             ++tof_consecutive_rejects;
             if (have_step && step_diff < 0.04) {
-                ++tof_new_plane_confirm;
-                if (tof_new_plane_confirm >= tuning.tof_reanchor_confirm_count) {
-                    tof_ground_ref_z = est_z - tof.height_m;
-                    tof_new_plane_confirm = 0;
-                    tof_consecutive_rejects = 0;
+                if (tof_saw_step_jump) {
+                    ++tof_new_plane_confirm;
+                    if (tof_new_plane_confirm >= tuning.tof_reanchor_confirm_count) {
+                        tof_ground_ref_z = est_z - tof.height_m;
+                        tof_saw_step_jump = false;
+                        tof_new_plane_confirm = 0;
+                        tof_consecutive_rejects = 0;
+                    }
+                    return false;
                 }
-            } else {
+                const double sigma_eff = std::max(sigma, std::abs(res(0)) / 2.0);
+                R(0, 0) = sigma_eff * sigma_eff;
+                ov_msckf::StateHelper::EKFUpdate(state, H_order, H, res, R);
+                tof_consecutive_rejects = 0;
                 tof_new_plane_confirm = 0;
+                last_tof_update_ts = tof.timestamp;
+                return true;
             }
+            tof_new_plane_confirm = 0;
             return false;
         }
 
         ov_msckf::StateHelper::EKFUpdate(state, H_order, H, res, R);
+        tof_saw_step_jump = false;
         tof_consecutive_rejects = 0;
         tof_new_plane_confirm = 0;
         last_tof_update_ts = tof.timestamp;
@@ -984,6 +999,7 @@ struct OpenvinsBackend::Impl {
     int consecutive_blind_frames = 0;
     bool tof_ground_anchored = false;
     double tof_ground_ref_z = 0.0;
+    bool tof_saw_step_jump = false;
     int tof_consecutive_rejects = 0;
     int tof_new_plane_confirm = 0;
     double last_tof_update_ts = -std::numeric_limits<double>::infinity();

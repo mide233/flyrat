@@ -171,10 +171,10 @@ struct Tuning {
     // remains primary Z/Vz so brief objects underneath and 360-deg rolls never
     // corrupt vertical state).
     bool enable_tof_fusion = true;
-    double tof_sigma_m = 0.10;
+    double tof_sigma_m = 0.05;
     // Chi-squared gate (1 DoF: 3.841 = 95%, 6.635 = 99%). Rejects step jumps
     // over tables/chairs/hands without corrupting the filter.
-    double tof_chi2_threshold = 3.841;
+    double tof_chi2_threshold = 6.635;
     // Maximum allowed |delta(h_tof) - delta(z_vio)| between consecutive ToF ticks.
     double tof_max_step_diff_m = 0.08;
     // Skip ToF aiding when body angular rate exceeds this threshold (rolls/flips).
