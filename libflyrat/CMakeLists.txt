@@ -227,7 +227,9 @@ if(FLYRAT_WITH_MAPPING)
   target_compile_options(flyrat_dbow2_brief PRIVATE -w)
   target_link_libraries(flyrat_dbow2_brief PUBLIC ${OpenCV_LIBS})
 
-  add_library(flyrat_mapping src/mapping/loop_mapper.cpp)
+  add_library(flyrat_mapping
+    src/mapping/local_occupancy_grid.cpp
+    src/mapping/loop_mapper.cpp)
   add_library(flyrat::mapping ALIAS flyrat_mapping)
   target_include_directories(flyrat_mapping PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -433,5 +435,10 @@ if(FLYRAT_BUILD_TESTS)
     target_include_directories(test_loop_mapper PRIVATE ${OpenCV_INCLUDE_DIRS})
     target_compile_options(test_loop_mapper PRIVATE -Wall -Wextra)
     add_test(NAME test_loop_mapper COMMAND test_loop_mapper)
+
+    add_executable(test_local_occupancy_grid tests/test_local_occupancy_grid.cpp)
+    target_link_libraries(test_local_occupancy_grid PRIVATE flyrat_mapping)
+    target_compile_options(test_local_occupancy_grid PRIVATE -Wall -Wextra)
+    add_test(NAME test_local_occupancy_grid COMMAND test_local_occupancy_grid)
   endif()
 endif()

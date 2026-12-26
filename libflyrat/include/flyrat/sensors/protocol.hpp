@@ -30,6 +30,7 @@ enum class MessageType : std::uint16_t {
     kMapPoints = 8,
     kElevationGrid = 9,
     kLoopGraph = 10,
+    kOccupancyGrid = 11,
 };
 
 struct Header {
@@ -569,6 +570,54 @@ inline bool decode_loop_graph(const std::uint8_t* data, std::size_t size,
     for (std::size_t i = 0; i < ne; ++i, off += 8) {
         graph.edges[i].from_id = get_u32(data + off);
         graph.edges[i].to_id = get_u32(data + off + 4);
+    }
+    return true;
+}
+
+// Sparse 3D rolling-window occupancy grid occupied voxels in the `odom` frame.
+struct OccupancyVoxelWire {
+    std::int16_t gx = 0;
+    std::int16_t gy = 0;
+    std::int16_t gz = 0;
+};
+
+struct OccupancyGridPayload {
+    float resolution_m = 0.10f;
+    std::vector<OccupancyVoxelWire> voxels;
+};
+
+inline std::vector<std::uint8_t> encode_occupancy_grid(
+    const OccupancyGridPayload& grid)
+{
+    std::vector<std::uint8_t> out;
+    out.reserve(8 + grid.voxels.size() * 6);
+    put_f32(out, grid.resolution_m);
+    put_u32(out, static_cast<std::uint32_t>(grid.voxels.size()));
+    for (const auto& v : grid.voxels) {
+        put_i16(out, v.gx);
+        put_i16(out, v.gy);
+        put_i16(out, v.gz);
+    }
+    return out;
+}
+
+inline bool decode_occupancy_grid(const std::uint8_t* data, std::size_t size,
+    OccupancyGridPayload& grid)
+{
+    if (size < 8) {
+        return false;
+    }
+    grid.resolution_m = get_f32(data);
+    const std::uint32_t count = get_u32(data + 4);
+    if (size != 8U + static_cast<std::size_t>(count) * 6U) {
+        return false;
+    }
+    grid.voxels.resize(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::uint8_t* p = data + 8 + i * 6;
+        grid.voxels[i].gx = get_i16(p);
+        grid.voxels[i].gy = get_i16(p + 2);
+        grid.voxels[i].gz = get_i16(p + 4);
     }
     return true;
 }

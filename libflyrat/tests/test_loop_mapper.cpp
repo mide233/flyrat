@@ -247,10 +247,47 @@ void run_high_altitude_no_tof_test()
     check(end_err < 0.12, "high-altitude no-ToF PGO closed drift to < 12 cm");
 }
 
+void run_low_alt_no_tof_reject_test()
+{
+    using namespace flyrat::mapping;
+
+    LoopMapperConfig cfg;
+    cfg.async_worker = false;
+    cfg.min_kf_gap = 10;
+    cfg.min_inliers = 15;
+    cfg.grid_resolution_m = 0.10;
+    cfg.T_body_camera = Eigen::Isometry3d::Identity();
+    cfg.T_body_camera.linear() << 0.0, -1.0, 0.0,
+                                 -1.0,  0.0, 0.0,
+                                  0.0,  0.0, -1.0;
+    cfg.T_body_camera.translation() = Eigen::Vector3d(0.0, 0.0, -0.02);
+
+    LoopMapper mapper(cfg);
+    const cv::Mat floor_tex = make_floor_texture();
+
+    for (int i = 0; i <= 20; ++i) {
+        const cv::Mat img = render_downward(floor_tex, 0.0, 0.0, 0.25, 0.0);
+        KeyframeInput kf;
+        kf.timestamp = 200.0 + i * 0.5;
+        kf.T_odom_body = Eigen::Isometry3d::Identity();
+        kf.T_odom_body.translation() = Eigen::Vector3d(0.0, 0.0, 0.20);
+        kf.width = img.cols;
+        kf.height = img.rows;
+        kf.gray_image.assign(img.data, img.data + img.total());
+        kf.tof_height_m = 0.0;
+        kf.tof_valid = false;
+        mapper.addKeyframe(std::move(kf));
+    }
+    const MappingStats st = mapper.stats();
+    std::printf("[low-alt-no-tof-reject] kfs=%u loops=%u\n", st.keyframes, st.loop_closures);
+    check(st.loop_closures == 0, "low-altitude no-ToF desk clutter rejects planar loops");
+}
+
 int main()
 {
     run_square_test("ORB-fallback", "", "", false);
     run_high_altitude_no_tof_test();
+    run_low_alt_no_tof_reject_test();
 
     const std::string vocab = "/workspaces/flyrat/build/vocab/brief_k10L6.bin";
     const std::string pattern = "/workspaces/flyrat/libflyrat/configs/vocab/brief_pattern.yml";

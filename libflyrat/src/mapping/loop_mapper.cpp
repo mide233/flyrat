@@ -479,14 +479,21 @@ struct LoopMapper::Impl {
         const Eigen::Matrix3d R_w_b_old = ypr_to_rot(0.0, old.pitch_imu, old.roll_imu);
         const Eigen::Matrix3d R_w_c_old = R_w_b_old * R_b_c;
         const Eigen::Vector3d p_c_in_b_z = R_w_b_old * p_b_c;
-        double body_height_old = 1.0;
-        if (old.tof_valid && old.tof_height_m > 0.05) {
+        double body_height_old = 0.0;
+        if (old.tof_valid && old.tof_height_m >= 0.25) {
             body_height_old = old.tof_height_m;
-        } else {
+        } else if (!old.tof_valid) {
+            // Only fall back to VIO altitude for high-altitude flight beyond
+            // VL53L5CX range; never project low-altitude desk/clutter onto a
+            // fake 1.0 m plane.
             const double z_vio = old.T_map_body.translation().z();
-            if (std::isfinite(z_vio) && z_vio > 0.15) {
-                body_height_old = std::clamp(z_vio, 0.15, 12.0);
+            if (std::isfinite(z_vio) && z_vio >= 2.0) {
+                body_height_old = std::clamp(z_vio, 2.0, 12.0);
+            } else {
+                return false;
             }
+        } else {
+            return false;
         }
         const double cam_height_old = std::max(0.08, body_height_old + p_c_in_b_z.z());
         const double max_depth = std::max(8.0, cam_height_old * 2.5);
@@ -527,8 +534,9 @@ struct LoopMapper::Impl {
         cv::Mat rvec, tvec, inliers;
         const bool pnp_ok = cv::solvePnPRansac(
             pts3d_old_cam, pts2d_cur, K, cv::Mat(), rvec, tvec, false,
-            120, 4.0, 0.99, inliers, cv::SOLVEPNP_EPNP);
-        if (!pnp_ok || inliers.rows < config.min_inliers) {
+            120, 3.0, 0.99, inliers, cv::SOLVEPNP_EPNP);
+        if (!pnp_ok || inliers.rows < config.min_inliers
+            || inliers.rows * 100 < static_cast<int>(pts3d_old_cam.size()) * 35) {
             return false;
         }
 
@@ -558,7 +566,19 @@ struct LoopMapper::Impl {
         }
         double rel_yaw = 0.0, rel_pitch = 0.0, rel_roll = 0.0;
         rot_to_ypr(T_old_cur_body.linear(), rel_yaw, rel_pitch, rel_roll);
-        if (std::abs(rel_pitch) * kRadToDeg > 20.0 || std::abs(rel_roll) * kRadToDeg > 20.0) {
+        if (std::abs(rel_pitch) * kRadToDeg > 12.0 || std::abs(rel_roll) * kRadToDeg > 12.0) {
+            return false;
+        }
+
+        // Cross-check PnP relative pose against current odometry estimate so
+        // repetitive floor textures or bad depth hypotheses cannot poison PGO.
+        const Eigen::Isometry3d T_old_cur_odom = old.T_map_body.inverse() * cur.T_map_body;
+        const Eigen::Vector3d d_trans = T_old_cur_body.translation() - T_old_cur_odom.translation();
+        const double odom_rel_yaw = normalize_angle(cur.yaw_map - old.yaw_map);
+        const double d_yaw_deg = std::abs(normalize_angle(rel_yaw - odom_rel_yaw)) * kRadToDeg;
+        if (std::abs(d_trans.z()) > 0.35
+            || std::hypot(d_trans.x(), d_trans.y()) > 1.5
+            || d_yaw_deg > 25.0) {
             return false;
         }
 

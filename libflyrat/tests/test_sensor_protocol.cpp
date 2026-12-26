@@ -221,6 +221,22 @@ int main()
             && graph_dec.edges[0].from_id == 10 && graph_dec.edges[0].to_id == 1,
         "loop graph values");
 
+    OccupancyGridPayload occ;
+    occ.resolution_m = 0.10f;
+    occ.voxels.push_back({ -5, 12, 10 });
+    occ.voxels.push_back({ 90, -3, 15 });
+    const auto occ_bytes = encode_occupancy_grid(occ);
+    check(occ_bytes.size() == 8 + 2 * 6, "occupancy payload size");
+    OccupancyGridPayload occ_dec;
+    check(decode_occupancy_grid(occ_bytes.data(), occ_bytes.size(), occ_dec),
+        "decode occupancy grid");
+    check(occ_dec.voxels.size() == 2 && occ_dec.voxels[0].gx == -5
+            && occ_dec.voxels[0].gy == 12 && occ_dec.voxels[1].gx == 90
+            && occ_dec.voxels[1].gz == 15,
+        "occupancy voxel values");
+    check(!decode_occupancy_grid(occ_bytes.data(), occ_bytes.size() - 1, occ_dec),
+        "reject short occupancy grid");
+
     if (g_failures != 0) {
         std::printf("%d sensor protocol check(s) failed\n", g_failures);
         return 1;
