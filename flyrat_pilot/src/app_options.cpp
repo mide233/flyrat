@@ -40,7 +40,7 @@ void printUsage(const char* program)
         << "  --acro-max-rate-dps D  Betaflight linear ACRO rate at full stick (default 400)\n"
         << "  --esdf-d-slow M        ESDF slowdown distance (default 1.00)\n"
         << "  --esdf-d-stop M        ESDF hard-stop distance (default 0.45)\n"
-        << "  --use-vertical-kalman  use legacy external 1D vertical filter (default off)\n"
+        << "  --no-vertical-kalman   disable decoupled 1D VerticalKalmanFilter Z/Vz aiding\n"
         << "  --hover-throttle X     hover throttle 0..1 (default 0.35)\n"
         << "  --vbat-ref V           3S ref voltage for thrust FF, 0 disables (default 11.4)\n"
         << "  --no-reset-map-on-arm  keep pre-arm LoopMapper/vertical state on arming\n"
@@ -168,6 +168,8 @@ Options parseOptions(int argc, char** argv)
             options.esdf_d_stop_m = std::stod(value("--esdf-d-stop"));
         } else if (arg == "--use-vertical-kalman") {
             options.use_vertical_kalman = true;
+        } else if (arg == "--no-vertical-kalman") {
+            options.use_vertical_kalman = false;
         } else if (arg == "--hover-throttle") {
             options.hover_throttle = std::stod(value("--hover-throttle"));
         } else if (arg == "--vbat-ref") {

@@ -59,21 +59,21 @@ AcroControllerConfig AcroTrajectoryController::defaultIndoorConfig()
 {
     AcroControllerConfig cfg;
     cfg.mpc.horizon = 15;
-    cfg.mpc.step = 0.02;
+    cfg.mpc.step = 0.025;
     cfg.mpc.gravity = 9.80665;
-    cfg.mpc.q_position_xy = 800.0;
-    cfg.mpc.q_position_z = 900.0;
-    cfg.mpc.q_velocity = 50.0;
-    cfg.mpc.q_attitude_roll_pitch = 35.0;
-    cfg.mpc.q_attitude_yaw = 30.0;
-    cfg.mpc.r_thrust = 0.4;
-    cfg.mpc.r_body_rate_xy = 1.0;
-    cfg.mpc.r_body_rate_z = 0.6;
-    cfg.mpc.weight_decay = 0.5;
-    cfg.mpc.max_body_rate_xy = 4.0;
-    cfg.mpc.max_body_rate_z = 2.5;
-    cfg.mpc.min_thrust_accel = 2.0;
-    cfg.mpc.max_thrust_accel = 24.0;
+    cfg.mpc.q_position_xy = 220.0;
+    cfg.mpc.q_position_z = 200.0;
+    cfg.mpc.q_velocity = 45.0;
+    cfg.mpc.q_attitude_roll_pitch = 30.0;
+    cfg.mpc.q_attitude_yaw = 25.0;
+    cfg.mpc.r_thrust = 3.0;
+    cfg.mpc.r_body_rate_xy = 4.0;
+    cfg.mpc.r_body_rate_z = 1.5;
+    cfg.mpc.weight_decay = 0.35;
+    cfg.mpc.max_body_rate_xy = 3.0;
+    cfg.mpc.max_body_rate_z = 2.0;
+    cfg.mpc.min_thrust_accel = 5.5;
+    cfg.mpc.max_thrust_accel = 18.0;
     cfg.mpc.max_iterations = 200;
     cfg.mpc.eps_abs = 1e-3;
     cfg.mpc.eps_rel = 1e-3;
@@ -201,9 +201,15 @@ void AcroTrajectoryController::enterManual()
     latched_ = false;
     throttle_permit_ = false;
     stick_override_ = false;
+    carrot_locked_ = true;
     traj_t_ = 0.0;
     settle_timer_s_ = 0.0;
     last_rates_.setZero();
+    have_last_throttle_ = false;
+    have_z_source_ = false;
+    prev_z_source_kalman_ = false;
+    prev_pos_z_ = 0.0;
+    z_source_offset_ = 0.0;
     accel_z_trim_ = 0.0;
     bumpless_trim_thr_ = 0.0;
     have_hold_tof_ = false;
@@ -231,8 +237,14 @@ void AcroTrajectoryController::anchorTrajectory(const AcroControllerInput& input
     carrot_yaw_ = yawFromQuat(input.attitude_world_body);
     traj_t_ = 0.0;
     stick_override_ = false;
+    carrot_locked_ = true;
     settle_timer_s_ = 0.0;
     last_rates_ = input.body_rates_flu;
+    have_last_throttle_ = false;
+    have_z_source_ = false;
+    prev_z_source_kalman_ = false;
+    prev_pos_z_ = 0.0;
+    z_source_offset_ = 0.0;
 
     if (has_custom_traj_) {
         return;
@@ -266,6 +278,16 @@ std::array<std::uint16_t, 16> AcroTrajectoryController::mapCommandToChannels(
     }
     last_rates_ = rates;
 
+    double thr = std::clamp(cmd.thrust, 0.0, 1.0);
+    if (apply_slew && config_.max_throttle_slew_per_s > 0.0 && dt > 0.0
+        && have_last_throttle_) {
+        const double max_thr_step = config_.max_throttle_slew_per_s * dt;
+        thr = std::clamp(thr,
+            last_throttle_ - max_thr_step, last_throttle_ + max_thr_step);
+    }
+    last_throttle_ = thr;
+    have_last_throttle_ = true;
+
     const double roll_rate = config_.invert_roll ? -rates.x() : rates.x();
     const double pitch_rate = config_.invert_pitch ? -rates.y() : rates.y();
     const double yaw_rate = config_.invert_yaw ? -rates.z() : rates.z();
@@ -276,7 +298,7 @@ std::array<std::uint16_t, 16> AcroTrajectoryController::mapCommandToChannels(
     out[1] = sanitizePulse(static_cast<std::uint16_t>(
         std::llround(rc_.pulse_from_stick(rc_.stick_from_rate(pitch_rate)))));
     out[2] = sanitizePulse(static_cast<std::uint16_t>(
-        std::llround(rc_.pulse_from_throttle(cmd.thrust))));
+        std::llround(rc_.pulse_from_throttle(thr))));
     out[3] = sanitizePulse(static_cast<std::uint16_t>(
         std::llround(rc_.pulse_from_stick(rc_.stick_from_rate(yaw_rate)))));
     return out;
@@ -399,6 +421,8 @@ AcroControllerOutput AcroTrajectoryController::update(
                 output.thrust_to_accel = t2a;
             }
             anchorTrajectory(eff);
+            last_throttle_ = effectiveHoverThrottle();
+            have_last_throttle_ = true;
         }
         break;
     }
@@ -448,11 +472,14 @@ AcroControllerOutput AcroTrajectoryController::update(
         return output;
     }
 
-    // Check RC stick override (Roll/Pitch/Throttle/Yaw).
-    const double roll_stick = conditionStick(eff.raw_rc[0]);
-    const double pitch_stick = conditionStick(eff.raw_rc[1]);
-    const double thr_stick = conditionStick(eff.raw_rc[2]);
-    const double yaw_stick = conditionStick(eff.raw_rc[3]);
+    // Check RC stick override (Roll/Pitch/Throttle/Yaw). Only allow stick
+    // override in kVelocity so residual handover sticks during kRamp cannot
+    // latch stick_override_ and unlock the hover anchor prematurely.
+    const bool allow_stick = (mode_ == ControlMode::kVelocity);
+    const double roll_stick = allow_stick ? conditionStick(eff.raw_rc[0]) : 0.0;
+    const double pitch_stick = allow_stick ? conditionStick(eff.raw_rc[1]) : 0.0;
+    const double thr_stick = allow_stick ? conditionStick(eff.raw_rc[2]) : 0.0;
+    const double yaw_stick = allow_stick ? conditionStick(eff.raw_rc[3]) : 0.0;
     const bool any_xyz_stick = (roll_stick != 0.0 || pitch_stick != 0.0 || thr_stick != 0.0);
 
     const double yaw_now = yawFromQuat(eff.attitude_world_body);
@@ -462,8 +489,20 @@ AcroControllerOutput AcroTrajectoryController::update(
             carrot_pos_ = eff.position_world;
             carrot_yaw_ = yaw_now;
         }
+        carrot_locked_ = false;
         settle_timer_s_ = 0.0;
     }
+
+    // Bumpless Z-source handoff when switching between VerticalKalmanFilter
+    // and raw OpenVINS Z (e.g., during downward ToF dropout).
+    if (have_z_source_ && prev_z_source_kalman_ != eff.use_vertical_kalman) {
+        const double dz_switch = eff.position_world.z() - prev_pos_z_;
+        carrot_pos_.z() += dz_switch;
+        z_source_offset_ += dz_switch;
+    }
+    have_z_source_ = true;
+    prev_z_source_kalman_ = eff.use_vertical_kalman;
+    prev_pos_z_ = eff.position_world.z();
 
     MpcState mpc_state;
     mpc_state.position = eff.position_world;
@@ -498,11 +537,13 @@ AcroControllerOutput AcroTrajectoryController::update(
             if (lead.norm() > config_.pause_error_m) {
                 carrot_pos_ = eff.position_world + lead.normalized() * config_.pause_error_m;
             }
-        } else {
+        } else if (!carrot_locked_) {
             settle_timer_s_ += dt;
             if (eff.velocity_world.norm() <= 0.12 || settle_timer_s_ >= 0.40) {
-                // Re-anchor 3D hover cleanly at current position after settling.
+                // Re-anchor 3D hover ONCE after settling; never re-anchor again
+                // until the pilot moves a stick so drift cannot drag the target.
                 carrot_pos_ = eff.position_world;
+                carrot_locked_ = true;
                 settle_timer_s_ = 0.0;
             }
         }
@@ -521,7 +562,8 @@ AcroControllerOutput AcroTrajectoryController::update(
         refs.assign(static_cast<std::size_t>(config_.mpc.horizon), r);
     } else {
         // Autonomous SmoothTrajectory tracking with SafetyShield + time-freeze.
-        const auto cur_ref = trajectory_.sample(traj_t_);
+        auto cur_ref = trajectory_.sample(traj_t_);
+        cur_ref.position.z() += z_source_offset_;
         const auto sh = shield_.filter(
             eff.position_world, cur_ref.velocity, yaw_now,
             eff.occ_grid, eff.front_tof_min_m);
@@ -540,6 +582,9 @@ AcroControllerOutput AcroTrajectoryController::update(
         }
 
         refs = trajectory_.sampleHorizon(traj_t_, config_.mpc.horizon, config_.mpc.step);
+        for (auto& r : refs) {
+            r.position.z() += z_source_offset_;
+        }
         if (shield_braking) {
             const Eigen::Vector3d safe_pos = eff.position_world
                 + sh.velocity_world * config_.mpc.step;
@@ -579,8 +624,7 @@ AcroControllerOutput AcroTrajectoryController::update(
     }
 
     auto channels = mapCommandToChannels(eff.raw_rc, cmd, dt, true);
-    Eigen::Vector3d out_rates = cmd.body_rates;
-    double out_throttle = cmd.thrust;
+    Eigen::Vector3d out_rates = last_rates_;
     if (mode_ == ControlMode::kRamp) {
         const double alpha = config_.ramp_s > 0.0
             ? std::clamp((input.now_s - ramp_start_s_) / config_.ramp_s, 0.0, 1.0)
@@ -591,9 +635,9 @@ AcroControllerOutput AcroTrajectoryController::update(
         channels[1] = blendPulse(1500, channels[1], alpha);
         channels[2] = blendPulse(hover_pulse, channels[2], alpha);
         channels[3] = blendPulse(1500, channels[3], alpha);
-        out_rates = cmd.body_rates * alpha;
-        out_throttle = throttleFromPulse(channels[2]);
+        out_rates = last_rates_ * alpha;
     }
+    const double out_throttle = throttleFromPulse(channels[2]);
 
     output.send_rc = true;
     output.using_fallback = using_fallback;

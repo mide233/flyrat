@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <vector>
 
 #include "control/acro_controller.hpp"
@@ -449,12 +450,225 @@ void testRampBumplessNoThrottleSurge()
     check(max_z_err < 0.06, "kRamp + kVelocity holds z within 6 cm without throttle surge");
 }
 
+void testStickOverrideLocksOnceAndDelayedHover()
+{
+    auto cfg = flyrat::pilot::AcroTrajectoryController::defaultIndoorConfig();
+    cfg.trajectory_mode = "hover";
+    flyrat::pilot::AcroTrajectoryController ctrl(cfg);
+
+    QuadSim sim;
+    sim.pos = Eigen::Vector3d(0.0, 0.0, 1.0);
+    double now_s = 1.0;
+    constexpr double dt = 0.01;
+    const Eigen::Vector3d anchor = sim.pos;
+
+    // 1) Deflected pitch stick during kRamp must NOT trigger stick_override_.
+    int wait_ticks = 0;
+    int ramp_ticks = 0;
+    for (int i = 0; i < 140; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = (i >= 5);
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = sim.pos;
+        in.velocity_world = sim.vel;
+        in.attitude_world_body = sim.att;
+        in.body_rates_flu = sim.omega;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        if (i < 58) {
+            in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
+        } else if (ramp_ticks < 10) {
+            in.raw_rc = makeRawRc(1500, 1680, 1500, 1500);
+        } else {
+            in.raw_rc = makeRawRc(1500, 1500, 1500, 1500);
+        }
+        const auto out = ctrl.update(in);
+        if (out.mode == flyrat::pilot::ControlMode::kWait) {
+            ++wait_ticks;
+        } else if (out.mode == flyrat::pilot::ControlMode::kRamp) {
+            ++ramp_ticks;
+            check(!out.stick_override, "kRamp ignores pitch stick deflection");
+            check((out.pos_ref - anchor).norm() < 1e-6, "kRamp keeps anchor fixed");
+        }
+        now_s += dt;
+        if (out.mode == flyrat::pilot::ControlMode::kVelocity) {
+            break;
+        }
+    }
+    check(wait_ticks > 0 && ramp_ticks > 0, "transitioned through kWait and kRamp");
+
+    // 2) In kVelocity, deflect pitch stick to enter stick_override_, then release
+    //    until settled, then perturb position -> locked carrot must NEVER move!
+    bool saw_override = false;
+    Eigen::Vector3d locked_ref = Eigen::Vector3d::Zero();
+    for (int i = 0; i < 80; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = true;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = sim.pos;
+        in.velocity_world = sim.vel;
+        in.attitude_world_body = sim.att;
+        in.body_rates_flu = sim.omega;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = (i < 30)
+            ? makeRawRc(1500, 1700, 1500, 1500)
+            : makeRawRc(1500, 1500, 1500, 1500);
+        const auto out = ctrl.update(in);
+        saw_override |= out.stick_override;
+        locked_ref = out.pos_ref;
+        now_s += dt;
+    }
+    check(saw_override, "kVelocity pitch stick enters stick_override");
+
+    bool ref_moved_after_lock = false;
+    for (int i = 0; i < 100; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = true;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = locked_ref + Eigen::Vector3d(0.15, -0.10, 0.12);
+        in.velocity_world = Eigen::Vector3d::Zero();
+        in.attitude_world_body = Eigen::Quaterniond::Identity();
+        in.body_rates_flu = Eigen::Vector3d::Zero();
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, 1500, 1500);
+        const auto out = ctrl.update(in);
+        if ((out.pos_ref - locked_ref).norm() >= 1e-6) {
+            ref_moved_after_lock = true;
+        }
+        now_s += dt;
+    }
+    check(!ref_moved_after_lock, "carrot_pos stays locked once after stick release");
+
+    // 2b) Bumpless Z-source switch: toggling use_vertical_kalman with a +0.20 m
+    //     step in measured Z shifts pos_ref.z by +0.20 m so error stays continuous.
+    {
+        flyrat::pilot::AcroControllerInput sw;
+        sw.now_s = now_s;
+        sw.dt_s = dt;
+        sw.msp_active = true;
+        sw.msp_valid = true;
+        sw.armed = true;
+        sw.vio_valid = true;
+        sw.use_vertical_kalman = true;
+        sw.position_world = locked_ref;
+        sw.velocity_world = Eigen::Vector3d::Zero();
+        sw.attitude_world_body = Eigen::Quaterniond::Identity();
+        sw.body_rates_flu = Eigen::Vector3d::Zero();
+        sw.vbat_valid = true;
+        sw.vbat_v = sim.vbat;
+        sw.raw_rc = makeRawRc(1500, 1500, 1500, 1500);
+        // Set baseline while use_vertical_kalman=true (first switch from default false).
+        const auto out_kal = ctrl.update(sw);
+        const double err_before = out_kal.pos_ref.z() - sw.position_world.z();
+
+        sw.now_s += dt;
+        sw.use_vertical_kalman = false;
+        sw.position_world.z() += 0.20;
+        const auto out_raw = ctrl.update(sw);
+        const double err_after = out_raw.pos_ref.z() - sw.position_world.z();
+        check(std::fabs(err_after - err_before) < 1e-6,
+            "Z-source switch shifts pos_ref.z bumplessly with zero Z error step");
+        now_s = sw.now_s + dt;
+    }
+
+    // 3) 60 ms delayed-loop hover stability with slower motor lag (tau_t = 0.045 s).
+    flyrat::pilot::AcroTrajectoryController dctrl(cfg);
+    QuadSim dsim;
+    dsim.pos = Eigen::Vector3d(0.0, 0.0, 1.0);
+    double dnow = 1.0;
+    armAndEngage(dctrl, dsim, dnow);
+
+    // Inject 15 cm offset in X and Z after anchor is locked at (0, 0, 1.0).
+    dsim.pos = Eigen::Vector3d(0.15, 0.0, 1.15);
+    struct StateSnap {
+        Eigen::Vector3d pos;
+        Eigen::Vector3d vel;
+        Eigen::Quaterniond att;
+        Eigen::Vector3d omega;
+    };
+    std::deque<StateSnap> delay_q;
+    for (int k = 0; k < 6; ++k) {
+        delay_q.push_back(StateSnap { dsim.pos, dsim.vel, dsim.att, dsim.omega });
+    }
+
+    double tail_vz_sq = 0.0;
+    double tail_om_sq = 0.0;
+    int tail_n = 0;
+    std::uint16_t min_thr_pulse = 2000;
+    for (int i = 0; i < 400; ++i) {
+        const auto& snap = delay_q.front();
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = dnow;
+        in.dt_s = dt;
+        in.msp_active = true;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = snap.pos;
+        in.velocity_world = snap.vel;
+        in.attitude_world_body = snap.att;
+        in.body_rates_flu = snap.omega;
+        in.vbat_valid = true;
+        in.vbat_v = dsim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, 1500, 1500);
+        const auto out = dctrl.update(in);
+        min_thr_pulse = std::min(min_thr_pulse, out.channels[2]);
+
+        // Step plant with slower thrust lag (tau_t = 0.045 s) matching real motors.
+        const double alpha_w = dt / (0.025 + dt);
+        dsim.omega += alpha_w * (out.body_rates_cmd - dsim.omega);
+        const double thr_eff = std::clamp(out.throttle, 0.0, 1.0) * (dsim.vbat / 11.4);
+        const double target_a = thr_eff * (dsim.g / dsim.hover_thr_true);
+        const double alpha_t = dt / (0.045 + dt);
+        dsim.thrust_accel += alpha_t * (target_a - dsim.thrust_accel);
+        const Eigen::Matrix3d R = dsim.att.toRotationMatrix();
+        const Eigen::Vector3d acc = R.col(2) * dsim.thrust_accel - Eigen::Vector3d(0.0, 0.0, dsim.g);
+        dsim.pos += dsim.vel * dt + 0.5 * acc * dt * dt;
+        dsim.vel += acc * dt;
+        dsim.att = (dsim.att * Eigen::Quaterniond(flyrat::so3::exp(dsim.omega * dt))).normalized();
+
+        delay_q.pop_front();
+        delay_q.push_back(StateSnap { dsim.pos, dsim.vel, dsim.att, dsim.omega });
+
+        if (i >= 200) {
+            tail_vz_sq += dsim.vel.z() * dsim.vel.z();
+            tail_om_sq += dsim.omega.x() * dsim.omega.x() + dsim.omega.y() * dsim.omega.y();
+            ++tail_n;
+        }
+        dnow += dt;
+    }
+    const double tail_vz_rms = std::sqrt(tail_vz_sq / tail_n);
+    const double tail_om_rms = std::sqrt(tail_om_sq / (2.0 * tail_n));
+    const double final_pos_err = (dsim.pos - Eigen::Vector3d(0.0, 0.0, 1.0)).norm();
+    std::printf("[stick-lock+60ms-delay] tail_vz_rms=%.4f m/s, tail_om_rms=%.4f rad/s, final_err=%.4f m, min_thr=%u us\n",
+        tail_vz_rms, tail_om_rms, final_pos_err, static_cast<unsigned>(min_thr_pulse));
+    check(tail_vz_rms < 0.08, "60 ms delayed hover tail vz_rms < 0.08 m/s");
+    check(tail_om_rms < 0.15, "60 ms delayed hover tail omega_rms < 0.15 rad/s");
+    check(final_pos_err < 0.05, "60 ms delayed hover converges within 5 cm");
+    check(min_thr_pulse >= 1180, "60 ms delayed hover never cuts throttle near idle");
+}
+
 } // namespace
 
 int main()
 {
     testHoverAndBatterySag();
     testRampBumplessNoThrottleSurge();
+    testStickOverrideLocksOnceAndDelayedHover();
     testSquareOmmpcTracking();
     testEsdfWallBraking();
     testFallbackAndVioLossLeveling();

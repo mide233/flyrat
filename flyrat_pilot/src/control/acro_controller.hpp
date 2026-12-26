@@ -46,7 +46,8 @@ struct AcroControllerConfig {
 
     // Betaflight linear ACRO rate curve (degrees/s at full stick).
     double full_stick_rate_dps = 400.0;
-    double max_rate_slew_rad_s2 = 35.0;
+    double max_rate_slew_rad_s2 = 20.0;
+    double max_throttle_slew_per_s = 1.5;
 
     // Hover thrust, voltage feedforward & vertical acceleration integral trim.
     double hover_throttle = 0.35;
@@ -96,6 +97,7 @@ struct AcroControllerInput {
     bool armed = false;
 
     bool vio_valid = false;
+    bool use_vertical_kalman = false;
     Eigen::Vector3d position_world = Eigen::Vector3d::Zero();
     Eigen::Vector3d velocity_world = Eigen::Vector3d::Zero();
     Eigen::Quaterniond attitude_world_body = Eigen::Quaterniond::Identity();
@@ -183,12 +185,21 @@ private:
     double traj_t_ = 0.0;
     bool has_custom_traj_ = false;
     bool stick_override_ = false;
+    bool carrot_locked_ = true;
     Eigen::Vector3d carrot_pos_ = Eigen::Vector3d::Zero();
     double carrot_yaw_ = 0.0;
     double settle_timer_s_ = 0.0;
 
-    // Rate slew state (FLU rad/s).
+    // Rate & throttle slew state (FLU rad/s, normalized throttle 0..1).
     Eigen::Vector3d last_rates_ = Eigen::Vector3d::Zero();
+    double last_throttle_ = 0.35;
+    bool have_last_throttle_ = false;
+
+    // Bumpless handoff across VerticalKalman <-> OpenVINS Z switches.
+    bool have_z_source_ = false;
+    bool prev_z_source_kalman_ = false;
+    double prev_pos_z_ = 0.0;
+    double z_source_offset_ = 0.0;
 
     // Vertical acceleration integral trim (m/s^2).
     double accel_z_trim_ = 0.0;

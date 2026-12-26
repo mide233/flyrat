@@ -252,6 +252,11 @@ void run_control_thread(const ControlThreadContext& ctx)
             ain.vio_valid = snap.vio_valid && vio_fresh;
             ain.position_world = pred_pos;
             ain.velocity_world = pred_vel;
+            if (input.use_vertical_kalman) {
+                ain.position_world.z() = input.position_z;
+                ain.velocity_world.z() = input.velocity_world.z();
+            }
+            ain.use_vertical_kalman = input.use_vertical_kalman;
             ain.attitude_world_body = pred_att;
             ain.body_rates_flu = pred_body_rates;
             ain.fc_attitude_valid = snap.fc_attitude_valid && attitude_fresh;
@@ -291,14 +296,14 @@ void run_control_thread(const ControlThreadContext& ctx)
                     << pred_vel.x() << ',' << pred_vel.y() << ','
                     << aout.vel_ref.x() << ',' << aout.vel_ref.y() << ','
                     << aout.pos_ref.x() << ',' << aout.pos_ref.y() << ','
-                    << aout.pos_ref.z() << ',' << pred_vel.z() << ','
+                    << aout.pos_ref.z() << ',' << ain.velocity_world.z() << ','
                     << aout.body_rates_cmd.x() << ',' << aout.body_rates_cmd.y() << ','
                     << aout.body_rates_cmd.z() << ',' << aout.thrust_accel << ','
                     << aout.throttle << ',' << aout.channels[3] << ','
                     << (tof_valid ? 1 : 0) << ',' << tof_height << ','
                     << (aout.shield_braking ? 1 : 0) << ','
                     << aout.channels[0] << ',' << aout.channels[1] << ','
-                    << aout.channels[2] << ',' << pred_pos.z() << ','
+                    << aout.channels[2] << ',' << ain.position_world.z() << ','
                     << aout.esdf_dist_m << ',' << aout.solve_time_ms << ','
                     << aout.vbat_v << ',' << aout.vbat_scale << '\n';
                 if (++log_counter % 10 == 0) {
