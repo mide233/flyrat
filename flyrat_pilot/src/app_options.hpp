@@ -76,8 +76,15 @@ struct Options {
     std::string velocity_log;
     bool control = false;
     bool control_dry_run = false;
+    std::string control_mode = "angle"; // angle or acro (Ommpc + SE3 fallback)
     std::string control_stage = "alt";
-    double hover_throttle = 0.36;
+    std::string trajectory_mode = "hover"; // hover, line, square
+    double trajectory_span_m = 1.0;
+    double acro_max_rate_dps = 400.0;
+    double esdf_d_slow_m = 1.00;
+    double esdf_d_stop_m = 0.45;
+    bool use_vertical_kalman = false;
+    double hover_throttle = 0.35;
     double vbat_ref_v = 11.4;
     bool reset_map_on_arm = true;
     double control_max_speed = 1.0;

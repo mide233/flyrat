@@ -19,12 +19,14 @@
 #include <Eigen/Geometry>
 
 #include "app_options.hpp"
+#include "control/acro_controller.hpp"
+#include "control/velocity_controller.hpp"
 #include "core/clock_mapper.hpp"
 #include "core/imu_buffer.hpp"
 #include "flyrat/estimation/tof_height.hpp"
 #include "flyrat/hardware/tof.hpp"
+#include "flyrat/mapping/local_occupancy_grid.hpp"
 #include "flyrat/msp_interact.hpp"
-#include "control/velocity_controller.hpp"
 
 namespace flyrat::pilot {
 
@@ -61,6 +63,7 @@ struct ControlState {
     double vbat_v = 0.0;
     bool vbat_valid = false;
     double vbat_stamp_s = 0.0;
+    double front_tof_min_m = -1.0;
 };
 
 struct ControlSnapshot {
@@ -79,6 +82,9 @@ struct ControlThreadContext {
     const flyrat::estimation::TofHeightConfig* tof_height_config = nullptr;
     flyrat::MspInteract* msp = nullptr;
     VelocityController* controller = nullptr;
+    AcroTrajectoryController* acro_controller = nullptr;
+    std::mutex* occ_mutex = nullptr;
+    const flyrat::mapping::LocalOccupancyGrid* occ_grid = nullptr;
     std::ofstream* control_log = nullptr;
     std::atomic<bool>* stop = nullptr;
     std::atomic<bool>* control_stop = nullptr;

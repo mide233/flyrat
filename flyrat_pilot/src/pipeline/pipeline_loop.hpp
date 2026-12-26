@@ -26,6 +26,7 @@ class Odometry;
 }
 
 namespace flyrat::mapping {
+class LocalOccupancyGrid;
 class LoopMapper;
 }
 
@@ -64,6 +65,8 @@ struct PipelineContext {
     double* latest_down_tof_stamp_s = nullptr;
     std::optional<flyrat::hardware::TofFrame>* latest_front_tof = nullptr;
     double* latest_front_tof_stamp_s = nullptr;
+    std::mutex* occ_mutex = nullptr;
+    flyrat::mapping::LocalOccupancyGrid* occ_grid = nullptr;
     const std::atomic<std::uint64_t>* tof_frames = nullptr;
     const std::atomic<std::uint64_t>* replay_frames = nullptr;
     const std::atomic<bool>* replay_finished = nullptr;

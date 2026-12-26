@@ -34,8 +34,10 @@
 #include "capture/camera_source.hpp"
 #include "capture/frame_decoder.hpp"
 #include "capture/replay_source.hpp"
+#include "control/acro_controller.hpp"
 #include "control/control_thread.hpp"
 #include "control/velocity_controller.hpp"
+#include "flyrat/mapping/local_occupancy_grid.hpp"
 #include "core/body_camera.hpp"
 #include "core/clock_mapper.hpp"
 #include "core/frame_buffer.hpp"
@@ -251,6 +253,8 @@ int main(int argc, char** argv)
         double latest_down_tof_stamp_s = 0.0;
         std::optional<flyrat::hardware::TofFrame> latest_front_tof;
         double latest_front_tof_stamp_s = 0.0;
+        std::mutex occ_mutex;
+        flyrat::mapping::LocalOccupancyGrid occ_grid;
 
         flyrat::estimation::VerticalKalmanConfig vertical_filter_config;
         vertical_filter_config.accel_noise = options.vertical_accel_noise;
@@ -377,38 +381,59 @@ int main(int argc, char** argv)
 
         std::ofstream control_log;
         std::unique_ptr<flyrat::pilot::VelocityController> controller;
+        std::unique_ptr<flyrat::pilot::AcroTrajectoryController> acro_controller;
         if (options.control) {
-            flyrat::pilot::VelocityControllerConfig control_config;
-            if (options.control_stage == "forward") {
-                control_config.stage = flyrat::pilot::ControlStage::kForward;
-            } else if (options.control_stage == "full") {
-                control_config.stage = flyrat::pilot::ControlStage::kFull;
+            if (options.control_mode == "acro") {
+                auto acro_cfg = flyrat::pilot::AcroTrajectoryController::defaultIndoorConfig();
+                acro_cfg.trajectory_mode = options.trajectory_mode;
+                acro_cfg.trajectory_span_m = options.trajectory_span_m;
+                acro_cfg.full_stick_rate_dps = options.acro_max_rate_dps;
+                acro_cfg.shield.d_slow_m = options.esdf_d_slow_m;
+                acro_cfg.shield.d_stop_m = options.esdf_d_stop_m;
+                acro_cfg.hover_throttle = options.hover_throttle;
+                acro_cfg.vbat_ref_v = options.vbat_ref_v;
+                acro_cfg.vbat_comp = options.vbat_ref_v > 0.0;
+                acro_cfg.stick_deadband_us = options.control_stick_deadband_us;
+                acro_cfg.stick_half_range_us = options.control_stick_half_range_us;
+                acro_cfg.min_height_m = options.control_min_height;
+                acro_cfg.invert_pitch = options.control_pitch_sign < 0.0;
+                acro_cfg.invert_roll = options.control_roll_sign < 0.0;
+                acro_cfg.ignore_armed = options.control_ignore_armed;
+                acro_controller
+                    = std::make_unique<flyrat::pilot::AcroTrajectoryController>(acro_cfg);
             } else {
-                control_config.stage = flyrat::pilot::ControlStage::kAlt;
+                flyrat::pilot::VelocityControllerConfig control_config;
+                if (options.control_stage == "forward") {
+                    control_config.stage = flyrat::pilot::ControlStage::kForward;
+                } else if (options.control_stage == "full") {
+                    control_config.stage = flyrat::pilot::ControlStage::kFull;
+                } else {
+                    control_config.stage = flyrat::pilot::ControlStage::kAlt;
+                }
+                control_config.max_speed_mps = options.control_max_speed;
+                control_config.max_climb_mps = options.control_max_climb;
+                control_config.max_tilt_deg = options.control_max_tilt;
+                control_config.max_accel_mps2 = options.control_max_accel;
+                control_config.pulse_tilt_deg = options.control_pulse_tilt;
+                control_config.min_height_m = options.control_min_height;
+                control_config.hover_throttle = options.hover_throttle;
+                control_config.vbat_ref_v = options.vbat_ref_v;
+                control_config.vbat_comp = options.vbat_ref_v > 0.0;
+                control_config.kp_horizontal = options.control_kp_horizontal;
+                control_config.ki_horizontal = options.control_ki_horizontal;
+                control_config.kd_horizontal = options.control_kd_horizontal;
+                control_config.kp_vertical = options.control_kp_vertical;
+                control_config.ki_vertical = options.control_ki_vertical;
+                control_config.kd_vertical = options.control_kd_vertical;
+                control_config.stick_deadband_us = options.control_stick_deadband_us;
+                control_config.stick_half_range_us = options.control_stick_half_range_us;
+                control_config.full_auto_alt_hold = options.control_full_auto_alt_hold;
+                control_config.invert_pitch = options.control_pitch_sign < 0.0;
+                control_config.invert_roll = options.control_roll_sign < 0.0;
+                control_config.ignore_armed = options.control_ignore_armed;
+                controller
+                    = std::make_unique<flyrat::pilot::VelocityController>(control_config);
             }
-            control_config.max_speed_mps = options.control_max_speed;
-            control_config.max_climb_mps = options.control_max_climb;
-            control_config.max_tilt_deg = options.control_max_tilt;
-            control_config.max_accel_mps2 = options.control_max_accel;
-            control_config.pulse_tilt_deg = options.control_pulse_tilt;
-            control_config.min_height_m = options.control_min_height;
-            control_config.hover_throttle = options.hover_throttle;
-            control_config.vbat_ref_v = options.vbat_ref_v;
-            control_config.vbat_comp = options.vbat_ref_v > 0.0;
-            control_config.kp_horizontal = options.control_kp_horizontal;
-            control_config.ki_horizontal = options.control_ki_horizontal;
-            control_config.kd_horizontal = options.control_kd_horizontal;
-            control_config.kp_vertical = options.control_kp_vertical;
-            control_config.ki_vertical = options.control_ki_vertical;
-            control_config.kd_vertical = options.control_kd_vertical;
-            control_config.stick_deadband_us = options.control_stick_deadband_us;
-            control_config.stick_half_range_us = options.control_stick_half_range_us;
-            control_config.full_auto_alt_hold = options.control_full_auto_alt_hold;
-            control_config.invert_pitch = options.control_pitch_sign < 0.0;
-            control_config.invert_roll = options.control_roll_sign < 0.0;
-            control_config.ignore_armed = options.control_ignore_armed;
-            controller
-                = std::make_unique<flyrat::pilot::VelocityController>(control_config);
 
             if (!options.control_log.empty()) {
                 control_log.open(options.control_log, std::ios::trunc);
@@ -416,15 +441,27 @@ int main(int argc, char** argv)
                     throw std::runtime_error(
                         "cannot open control log " + options.control_log);
                 }
-                control_log << std::setprecision(17)
-                            << "time,mode,latched,msp_active,msp_valid,armed,"
-                               "vio_valid,yaw,vx_world,vy_world,vx_heading,"
-                               "vy_heading,vx_desired,vy_desired,vz_desired,"
-                               "vz_measured,ax,ay,pitch_deg,roll_deg,throttle,"
-                               "yaw_pulse,tof_valid,tof_height,hold_height,"
-                               "roll_pulse,pitch_pulse,throttle_pulse,z_odom,"
-                               "hold_z,pred_horizon_ms,vbat_v,vbat_scale\n"
-                            << std::flush;
+                if (options.control_mode == "acro") {
+                    control_log << std::setprecision(17)
+                                << "time,mode,latched,msp_active,msp_valid,armed,"
+                                   "vio_valid,yaw,vx_world,vy_world,vx_ref,vy_ref,"
+                                   "x_ref,y_ref,z_ref,vz_world,wx_cmd,wy_cmd,wz_cmd,"
+                                   "thrust_accel,throttle,yaw_pulse,tof_valid,"
+                                   "tof_height,shield_braking,roll_pulse,pitch_pulse,"
+                                   "throttle_pulse,z_odom,esdf_dist_m,solve_ms,"
+                                   "vbat_v,vbat_scale\n"
+                                << std::flush;
+                } else {
+                    control_log << std::setprecision(17)
+                                << "time,mode,latched,msp_active,msp_valid,armed,"
+                                   "vio_valid,yaw,vx_world,vy_world,vx_heading,"
+                                   "vy_heading,vx_desired,vy_desired,vz_desired,"
+                                   "vz_measured,ax,ay,pitch_deg,roll_deg,throttle,"
+                                   "yaw_pulse,tof_valid,tof_height,hold_height,"
+                                   "roll_pulse,pitch_pulse,throttle_pulse,z_odom,"
+                                   "hold_z,pred_horizon_ms,vbat_v,vbat_scale\n"
+                                << std::flush;
+                }
             }
 
             ControlThreadContext control_ctx;
@@ -438,6 +475,9 @@ int main(int argc, char** argv)
             control_ctx.tof_height_config = &vertical_pipeline.tof_config();
             control_ctx.msp = msp.get();
             control_ctx.controller = controller.get();
+            control_ctx.acro_controller = acro_controller.get();
+            control_ctx.occ_mutex = &occ_mutex;
+            control_ctx.occ_grid = &occ_grid;
             control_ctx.control_log = &control_log;
             control_ctx.stop = &g_stop;
             control_ctx.control_stop = &control_stop;
@@ -533,6 +573,8 @@ int main(int argc, char** argv)
         pipeline_context.latest_down_tof_stamp_s = &latest_down_tof_stamp_s;
         pipeline_context.latest_front_tof = &latest_front_tof;
         pipeline_context.latest_front_tof_stamp_s = &latest_front_tof_stamp_s;
+        pipeline_context.occ_mutex = &occ_mutex;
+        pipeline_context.occ_grid = &occ_grid;
         pipeline_context.tof_frames = &tof_frames;
         pipeline_context.replay_frames = &replay_frames;
         pipeline_context.replay_finished = &replay_finished;

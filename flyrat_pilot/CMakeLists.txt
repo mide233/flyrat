@@ -11,9 +11,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# The pilot does not use the MPC/attitude core and cross builds should not need
-# OSQP, tests or tools.
-set(FLYRAT_BUILD_CORE OFF CACHE BOOL "" FORCE)
+# Build the attitude/MPC core (Ommpc + Se3GeometricController + SmoothTrajectory
+# + SafetyShield) with OSQP for both host and ARM64 cross builds.
+set(FLYRAT_BUILD_CORE ON CACHE BOOL "" FORCE)
 set(FLYRAT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(FLYRAT_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 option(FLYRAT_STATIC_DEPS
@@ -53,6 +53,7 @@ find_package(Threads REQUIRED)
 
 add_executable(flyrat_pilot
   src/main.cpp
+  src/control/acro_controller.cpp
   src/control/velocity_controller.cpp
   src/app_options.cpp
   src/capture/camera_source.cpp
@@ -71,6 +72,7 @@ add_executable(flyrat_pilot
   src/slam/pose_stream.cpp)
 target_include_directories(flyrat_pilot PRIVATE src ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(flyrat_pilot PRIVATE
+  flyrat::flyrat
   flyrat::odometry
   flyrat::mapping
   flyrat::estimation
@@ -80,6 +82,11 @@ target_link_libraries(flyrat_pilot PRIVATE
   yaml-cpp
   Threads::Threads)
 target_compile_options(flyrat_pilot PRIVATE -Wall -Wextra)
+if(FLYRAT_STATIC_DEPS)
+  # libosqp.a vendors SuiteSparse_config.c.o, which duplicates the same
+  # symbols already linked from static libsuitesparseconfig.a (Ceres).
+  target_link_options(flyrat_pilot PRIVATE -Wl,--allow-multiple-definition)
+endif()
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64" AND _flyrat_arm_flags)
   target_compile_options(flyrat_pilot PRIVATE ${_flyrat_arm_flags})
 endif()
@@ -149,4 +156,15 @@ if(NOT CMAKE_CROSSCOMPILING)
     Eigen3::Eigen)
   target_compile_options(test_velocity_controller PRIVATE -Wall -Wextra)
   add_test(NAME test_velocity_controller COMMAND test_velocity_controller)
+
+  add_executable(test_acro_controller
+    tests/test_acro_controller.cpp
+    src/control/acro_controller.cpp)
+  target_include_directories(test_acro_controller PRIVATE src)
+  target_link_libraries(test_acro_controller PRIVATE
+    flyrat::flyrat
+    flyrat::estimation
+    Eigen3::Eigen)
+  target_compile_options(test_acro_controller PRIVATE -Wall -Wextra)
+  add_test(NAME test_acro_controller COMMAND test_acro_controller)
 endif()

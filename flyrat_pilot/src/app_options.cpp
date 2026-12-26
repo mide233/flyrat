@@ -33,8 +33,15 @@ void printUsage(const char* program)
         << "  --velocity-log PATH    write per-frame velocity CSV\n"
         << "  --control              enable VIO/ToF velocity hold (default off)\n"
         << "  --control-dry-run      compute control but do not send MSP RC\n"
+        << "  --control-mode MODE    angle (legacy PID) or acro (Ommpc+SE3, default angle)\n"
         << "  --control-stage MODE   alt, forward, or full (default alt)\n"
-        << "  --hover-throttle X     hover throttle 0..1 (default 0.36)\n"
+        << "  --trajectory-mode MODE hover, line, or square (acro mode, default hover)\n"
+        << "  --trajectory-span M    line/square span in metres (default 1.0)\n"
+        << "  --acro-max-rate-dps D  Betaflight linear ACRO rate at full stick (default 400)\n"
+        << "  --esdf-d-slow M        ESDF slowdown distance (default 1.00)\n"
+        << "  --esdf-d-stop M        ESDF hard-stop distance (default 0.45)\n"
+        << "  --use-vertical-kalman  use legacy external 1D vertical filter (default off)\n"
+        << "  --hover-throttle X     hover throttle 0..1 (default 0.35)\n"
         << "  --vbat-ref V           3S ref voltage for thrust FF, 0 disables (default 11.4)\n"
         << "  --no-reset-map-on-arm  keep pre-arm LoopMapper/vertical state on arming\n"
         << "  --max-speed MPS        horizontal speed limit (default 1.0)\n"
@@ -145,8 +152,22 @@ Options parseOptions(int argc, char** argv)
             options.control = true;
         } else if (arg == "--control-dry-run") {
             options.control_dry_run = true;
+        } else if (arg == "--control-mode") {
+            options.control_mode = value("--control-mode");
         } else if (arg == "--control-stage") {
             options.control_stage = value("--control-stage");
+        } else if (arg == "--trajectory-mode") {
+            options.trajectory_mode = value("--trajectory-mode");
+        } else if (arg == "--trajectory-span") {
+            options.trajectory_span_m = std::stod(value("--trajectory-span"));
+        } else if (arg == "--acro-max-rate-dps") {
+            options.acro_max_rate_dps = std::stod(value("--acro-max-rate-dps"));
+        } else if (arg == "--esdf-d-slow") {
+            options.esdf_d_slow_m = std::stod(value("--esdf-d-slow"));
+        } else if (arg == "--esdf-d-stop") {
+            options.esdf_d_stop_m = std::stod(value("--esdf-d-stop"));
+        } else if (arg == "--use-vertical-kalman") {
+            options.use_vertical_kalman = true;
         } else if (arg == "--hover-throttle") {
             options.hover_throttle = std::stod(value("--hover-throttle"));
         } else if (arg == "--vbat-ref") {
@@ -321,6 +342,17 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.map_grid_resolution_m <= 0.01 || options.map_publish_hz <= 0.0) {
         throw std::runtime_error("invalid mapping parameters");
+    }
+    if (options.control_mode != "angle" && options.control_mode != "acro") {
+        throw std::runtime_error("control mode must be angle or acro");
+    }
+    if (options.trajectory_mode != "hover" && options.trajectory_mode != "line"
+        && options.trajectory_mode != "square") {
+        throw std::runtime_error("trajectory mode must be hover, line, or square");
+    }
+    if (options.trajectory_span_m <= 0.1 || options.acro_max_rate_dps < 50.0
+        || options.esdf_d_stop_m < 0.1 || options.esdf_d_slow_m <= options.esdf_d_stop_m) {
+        throw std::runtime_error("invalid acro/trajectory/esdf parameters");
     }
     if (options.control_stage != "alt" && options.control_stage != "forward" &&
         options.control_stage != "full") {

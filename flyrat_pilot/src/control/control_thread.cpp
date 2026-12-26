@@ -66,11 +66,13 @@ void run_control_thread(const ControlThreadContext& ctx)
         // 200 Hz IMU forward state prediction from the latest 25 Hz VIO anchor
         // to compensate ~40-70 ms camera/OpenVINS + sample-and-hold latency.
         double pred_z = snap.position_z;
+        Eigen::Vector3d pred_pos = snap.position_world;
         Eigen::Vector3d pred_vel = snap.velocity_world;
         Eigen::Vector3d pred_accel = Eigen::Vector3d::Zero();
         bool pred_accel_valid = false;
         double pred_yaw = snap.yaw_rad;
         Eigen::Quaterniond pred_att = snap.body_to_world;
+        Eigen::Vector3d pred_body_rates = Eigen::Vector3d::Zero();
         double pred_vio_stamp_s
             = snap.vio_epoch_s > 0.0 ? snap.vio_epoch_s : snap.vio_stamp_s;
         double pred_horizon_ms = 0.0;
@@ -105,12 +107,14 @@ void run_control_thread(const ControlThreadContext& ctx)
                 const auto pred
                     = flyrat::estimation::predict_state_from_imu(anchor, samples);
                 if (pred.valid && pred.samples_used > 0) {
+                    pred_pos = pred.position;
                     pred_z = pred.position.z();
                     pred_vel = pred.velocity;
                     pred_accel = pred.world_accel;
                     pred_accel_valid = pred.world_accel.allFinite();
                     pred_yaw = pred.yaw_rad;
                     pred_att = pred.orientation;
+                    pred_body_rates = pred.body_rate;
                     pred_vio_stamp_s = pred.timestamp;
                     pred_horizon_s = pred.horizon_s;
                     pred_horizon_ms = pred.horizon_s * 1000.0;
@@ -235,6 +239,80 @@ void run_control_thread(const ControlThreadContext& ctx)
         }
         const bool vbat_fresh = snap.vbat_stamp_s > 0.0
             && (now_s - snap.vbat_stamp_s) <= 2.0;
+
+        if (ctx.acro_controller != nullptr) {
+            flyrat::pilot::AcroControllerInput ain;
+            ain.now_s = now_s;
+            ain.dt_s = dt;
+            ain.msp_active = snap.msp_active && aux_clear_since_start;
+            ain.msp_valid = snap.msp_valid && raw_fresh;
+            ain.armed = snap.armed && status_fresh;
+            ain.vio_valid = snap.vio_valid && vio_fresh;
+            ain.position_world = pred_pos;
+            ain.velocity_world = pred_vel;
+            ain.attitude_world_body = pred_att;
+            ain.body_rates_flu = pred_body_rates;
+            ain.fc_attitude_valid = snap.fc_attitude_valid && attitude_fresh;
+            ain.fc_attitude_world_body
+                = Eigen::AngleAxisd(-snap.fc_yaw_rad, Eigen::Vector3d::UnitZ())
+                * Eigen::AngleAxisd(snap.fc_pitch_rad, Eigen::Vector3d::UnitY())
+                * Eigen::AngleAxisd(snap.fc_roll_rad, Eigen::Vector3d::UnitX());
+            ain.tof_valid = tof_valid;
+            ain.tof_stamp_s = tof_stamp_s;
+            ain.tof_height_m = tof_height;
+            ain.front_tof_min_m = snap.front_tof_min_m;
+            ain.vbat_valid = snap.vbat_valid && vbat_fresh;
+            ain.vbat_v = snap.vbat_v;
+            ain.raw_rc = snap.raw_rc;
+
+            flyrat::pilot::AcroControllerOutput aout;
+            if (ctx.occ_mutex && ctx.occ_grid) {
+                std::lock_guard<std::mutex> lock(*ctx.occ_mutex);
+                ain.occ_grid = ctx.occ_grid;
+                aout = ctx.acro_controller->update(ain);
+            } else {
+                aout = ctx.acro_controller->update(ain);
+            }
+            if (!ctx.options->control_dry_run && aout.send_rc) {
+                ctx.msp->send_rc(std::vector<std::uint16_t>(
+                    aout.channels.begin(), aout.channels.end()));
+            }
+            if ((*ctx.control_log)) {
+                (*ctx.control_log) << now_s << ','
+                    << flyrat::pilot::controlModeName(aout.mode) << ','
+                    << (ctx.acro_controller->latched() ? 1 : 0) << ','
+                    << (ain.msp_active ? 1 : 0) << ','
+                    << (ain.msp_valid ? 1 : 0) << ','
+                    << (ain.armed ? 1 : 0) << ','
+                    << (ain.vio_valid ? 1 : 0) << ','
+                    << pred_yaw << ','
+                    << pred_vel.x() << ',' << pred_vel.y() << ','
+                    << aout.vel_ref.x() << ',' << aout.vel_ref.y() << ','
+                    << aout.pos_ref.x() << ',' << aout.pos_ref.y() << ','
+                    << aout.pos_ref.z() << ',' << pred_vel.z() << ','
+                    << aout.body_rates_cmd.x() << ',' << aout.body_rates_cmd.y() << ','
+                    << aout.body_rates_cmd.z() << ',' << aout.thrust_accel << ','
+                    << aout.throttle << ',' << aout.channels[3] << ','
+                    << (tof_valid ? 1 : 0) << ',' << tof_height << ','
+                    << (aout.shield_braking ? 1 : 0) << ','
+                    << aout.channels[0] << ',' << aout.channels[1] << ','
+                    << aout.channels[2] << ',' << pred_pos.z() << ','
+                    << aout.esdf_dist_m << ',' << aout.solve_time_ms << ','
+                    << aout.vbat_v << ',' << aout.vbat_scale << '\n';
+                if (++log_counter % 10 == 0) {
+                    (*ctx.control_log).flush();
+                }
+            }
+
+            next += period;
+            const auto after = Clock::now();
+            if (next < after - period) {
+                next = after;
+            }
+            std::this_thread::sleep_until(next);
+            continue;
+        }
+
         input.vbat_valid = snap.vbat_valid && vbat_fresh;
         input.vbat_v = snap.vbat_v;
         input.raw_rc = snap.raw_rc;

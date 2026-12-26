@@ -106,7 +106,10 @@ PipelineResult run_pipeline(PipelineContext& context)
     vertical_pipeline.tof_config_mut().fov_deg = tof_fov_deg;
     vertical_pipeline.tof_config_mut().min_range_m = tof_min_range_m;
 
-    flyrat::mapping::LocalOccupancyGrid occupancy_grid;
+    flyrat::mapping::LocalOccupancyGrid local_occupancy_grid;
+    flyrat::mapping::LocalOccupancyGrid& occupancy_grid
+        = context.occ_grid ? *context.occ_grid : local_occupancy_grid;
+    std::mutex* occ_mutex = context.occ_mutex;
     double last_occ_down_stamp_s = -1.0;
     double last_occ_front_stamp_s = -1.0;
     auto last_occ_publish = Clock::now();
@@ -173,7 +176,12 @@ PipelineResult run_pipeline(PipelineContext& context)
                             if (mapper) {
                                 mapper->reset();
                             }
-                            occupancy_grid.reset();
+                            if (occ_mutex) {
+                                std::lock_guard<std::mutex> lock(*occ_mutex);
+                                occupancy_grid.reset();
+                            } else {
+                                occupancy_grid.reset();
+                            }
                             last_occ_down_stamp_s = -1.0;
                             last_occ_front_stamp_s = -1.0;
                             vertical_pipeline.reset();
@@ -193,7 +201,12 @@ PipelineResult run_pipeline(PipelineContext& context)
         if (reset.exchange(false)) {
             odometry.reset();
             vertical_pipeline.reset();
-            occupancy_grid.reset();
+            if (occ_mutex) {
+                std::lock_guard<std::mutex> lock(*occ_mutex);
+                occupancy_grid.reset();
+            } else {
+                occupancy_grid.reset();
+            }
             last_occ_down_stamp_s = -1.0;
             last_occ_front_stamp_s = -1.0;
             if (mapper) {
@@ -418,8 +431,9 @@ PipelineResult run_pipeline(PipelineContext& context)
                 state.have_body_attitude = true;
                 state.corrected_vz = fused_vz;
                 state.vertical_valid = vio_healthy;
-                state.vertical_kalman_valid = vertical.vertical_valid
-                    && !vertical.degraded && (max_gyro_rad_s <= 1.5);
+                state.vertical_kalman_valid = options.use_vertical_kalman
+                    && vertical.vertical_valid && !vertical.degraded
+                    && (max_gyro_rad_s <= 1.5);
                 state.vertical_kalman_z = vertical.z;
                 state.vertical_kalman_vz = vertical.vz;
                 state.vio_epoch_s = result.timestamp;
@@ -532,8 +546,14 @@ PipelineResult run_pipeline(PipelineContext& context)
                     }
                     const auto frees = collectFreeRays(*tof_frame, T_odom_tof, 2.5);
                     if (!hits.empty() || !frees.empty()) {
-                        occupancy_grid.integrateScan(
-                            T_odom_tof.translation(), hits, frees);
+                        if (occ_mutex) {
+                            std::lock_guard<std::mutex> lock(*occ_mutex);
+                            occupancy_grid.integrateScan(
+                                T_odom_tof.translation(), hits, frees);
+                        } else {
+                            occupancy_grid.integrateScan(
+                                T_odom_tof.translation(), hits, frees);
+                        }
                     }
                     last_occ_down_stamp_s = tof_stamp_s;
                 }
@@ -546,13 +566,27 @@ PipelineResult run_pipeline(PipelineContext& context)
                         *front_tof_frame, tof_fov_deg, tof_min_range_m);
                     std::vector<Eigen::Vector3d> hits;
                     hits.reserve(pts_s.size());
+                    double min_front_m = -1.0;
                     for (const auto& pt : pts_s) {
+                        if (min_front_m < 0.0 || pt.z < min_front_m) {
+                            min_front_m = pt.z;
+                        }
                         hits.push_back(T_odom_front * Eigen::Vector3d(pt.x, pt.y, pt.z));
+                    }
+                    {
+                        std::lock_guard<std::mutex> lock(control_snapshot.mutex);
+                        control_snapshot.state.front_tof_min_m = min_front_m;
                     }
                     const auto frees = collectFreeRays(*front_tof_frame, T_odom_front, 2.0);
                     if (!hits.empty() || !frees.empty()) {
-                        occupancy_grid.integrateScan(
-                            T_odom_front.translation(), hits, frees);
+                        if (occ_mutex) {
+                            std::lock_guard<std::mutex> lock(*occ_mutex);
+                            occupancy_grid.integrateScan(
+                                T_odom_front.translation(), hits, frees);
+                        } else {
+                            occupancy_grid.integrateScan(
+                                T_odom_front.translation(), hits, frees);
+                        }
                     }
                     last_occ_front_stamp_s = front_tof_stamp_s;
                 }
@@ -615,13 +649,26 @@ PipelineResult run_pipeline(PipelineContext& context)
             const auto now_occ = Clock::now();
             if (now_occ - last_occ_publish >= kOccPublishPeriod) {
                 ++occ_publish_ticks;
-                if ((occ_publish_ticks % 4U) == 0U) {
-                    occupancy_grid.decay(1);
+                std::vector<Eigen::Vector3i> coords;
+                float res_m = 0.10f;
+                if (occ_mutex) {
+                    std::lock_guard<std::mutex> lock(*occ_mutex);
+                    if ((occ_publish_ticks % 4U) == 0U) {
+                        occupancy_grid.decay(1);
+                    }
+                    occupancy_grid.updateEsdf();
+                    coords = occupancy_grid.occupiedGridCoords(3500);
+                    res_m = static_cast<float>(occupancy_grid.resolution());
+                } else {
+                    if ((occ_publish_ticks % 4U) == 0U) {
+                        occupancy_grid.decay(1);
+                    }
+                    occupancy_grid.updateEsdf();
+                    coords = occupancy_grid.occupiedGridCoords(3500);
+                    res_m = static_cast<float>(occupancy_grid.resolution());
                 }
-                occupancy_grid.updateEsdf();
-                const auto coords = occupancy_grid.occupiedGridCoords(3500);
                 sensors::OccupancyGridPayload occ_payload;
-                occ_payload.resolution_m = static_cast<float>(occupancy_grid.resolution());
+                occ_payload.resolution_m = res_m;
                 occ_payload.voxels.reserve(coords.size());
                 for (const auto& c : coords) {
                     if (c.x() >= -32768 && c.x() <= 32767
