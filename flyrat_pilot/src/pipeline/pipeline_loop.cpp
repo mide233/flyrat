@@ -21,6 +21,7 @@
 #include "diagnostics/trace_writer.hpp"
 #include "flyrat/estimation/tof_height.hpp"
 #include "flyrat/hardware/mono_jpeg_source.hpp"
+#include "flyrat/mapping/local_occupancy_grid.hpp"
 #include "flyrat/mapping/loop_mapper.hpp"
 #include "flyrat/odometry/odometry.hpp"
 #include "flyrat/thread_name.hpp"
@@ -82,6 +83,9 @@ PipelineResult run_pipeline(PipelineContext& context)
     std::optional<flyrat::hardware::TofFrame>& latest_down_tof
         = *context.latest_down_tof;
     double& latest_down_tof_stamp_s = *context.latest_down_tof_stamp_s;
+    std::optional<flyrat::hardware::TofFrame>* latest_front_tof
+        = context.latest_front_tof;
+    double* latest_front_tof_stamp_s = context.latest_front_tof_stamp_s;
     const std::atomic<std::uint64_t>& tof_frames = *context.tof_frames;
     const std::atomic<std::uint64_t>& replay_frames
         = *context.replay_frames;
@@ -89,7 +93,10 @@ PipelineResult run_pipeline(PipelineContext& context)
     std::atomic<bool>& stop = *context.stop;
     std::atomic<bool>& reset = *context.reset;
     const Eigen::Isometry3d& T_body_tof = context.T_body_tof;
+    const Eigen::Isometry3d& T_body_tof_front = context.T_body_tof_front;
+    const bool has_tof_front = context.has_tof_front;
     const float tof_fov_deg = context.tof_fov_deg;
+    const float tof_min_range_m = context.tof_min_range_m;
     const bool replaying = context.replaying;
 
     double last_frame_s = -1.0;
@@ -97,6 +104,14 @@ PipelineResult run_pipeline(PipelineContext& context)
     // tilt projection and planar flatness filtering match the physical rig.
     vertical_pipeline.tof_config_mut().R_body_tof = T_body_tof.linear();
     vertical_pipeline.tof_config_mut().fov_deg = tof_fov_deg;
+    vertical_pipeline.tof_config_mut().min_range_m = tof_min_range_m;
+
+    flyrat::mapping::LocalOccupancyGrid occupancy_grid;
+    double last_occ_down_stamp_s = -1.0;
+    double last_occ_front_stamp_s = -1.0;
+    auto last_occ_publish = Clock::now();
+    constexpr auto kOccPublishPeriod = std::chrono::milliseconds(500);
+    std::uint32_t occ_publish_ticks = 0;
     // Dedicate big cores (A76 on Cubie A7Z) or cores 2-3 (RK3566) to
     // OpenVINS + OpenCV worker threads, isolated from RT I/O and LoopMapper.
     flyrat::pinThreadForRole(flyrat::ThreadRole::kSlamFrontend);
@@ -158,6 +173,9 @@ PipelineResult run_pipeline(PipelineContext& context)
                             if (mapper) {
                                 mapper->reset();
                             }
+                            occupancy_grid.reset();
+                            last_occ_down_stamp_s = -1.0;
+                            last_occ_front_stamp_s = -1.0;
                             vertical_pipeline.reset();
                             last_published_loops = 0;
                             std::cerr << "flyrat_pilot: arm detected after "
@@ -175,6 +193,9 @@ PipelineResult run_pipeline(PipelineContext& context)
         if (reset.exchange(false)) {
             odometry.reset();
             vertical_pipeline.reset();
+            occupancy_grid.reset();
+            last_occ_down_stamp_s = -1.0;
+            last_occ_front_stamp_s = -1.0;
             if (mapper) {
                 mapper->reset();
             }
@@ -236,14 +257,20 @@ PipelineResult run_pipeline(PipelineContext& context)
             continue;
         }
 
-        // Snapshot latest downward ToF frame once for both OpenVINS tightly-
-        // coupled height EKF update and the 1-D vertical filter / mapper.
+        // Snapshot latest downward & forward ToF frames once for OpenVINS,
+        // the 1-D vertical filter, LoopMapper, and 3D rolling occupancy grid.
         std::optional<flyrat::hardware::TofFrame> tof_frame;
         double tof_stamp_s = 0.0;
+        std::optional<flyrat::hardware::TofFrame> front_tof_frame;
+        double front_tof_stamp_s = 0.0;
         {
             std::lock_guard<std::mutex> lock(tof_state_mutex);
             tof_frame = latest_down_tof;
             tof_stamp_s = latest_down_tof_stamp_s;
+            if (latest_front_tof && latest_front_tof_stamp_s) {
+                front_tof_frame = *latest_front_tof;
+                front_tof_stamp_s = *latest_front_tof_stamp_s;
+            }
         }
 
         double max_gyro_rad_s = 0.0;
@@ -432,7 +459,7 @@ PipelineResult run_pipeline(PipelineContext& context)
 
                 if (tof_frame && max_gyro_rad_s <= 2.5) {
                     const auto tof_pts_sensor = flyrat::hardware::project_tof_points(
-                        *tof_frame, tof_fov_deg);
+                        *tof_frame, tof_fov_deg, tof_min_range_m);
                     kf.tof_points_body.reserve(tof_pts_sensor.size());
                     for (const auto& pt : tof_pts_sensor) {
                         const Eigen::Vector3d p_body = T_body_tof
@@ -453,6 +480,82 @@ PipelineResult run_pipeline(PipelineContext& context)
                 }
 
                 mapper->addKeyframe(std::move(kf));
+            }
+
+            // Integrate downward & forward ToF into the 3D rolling occupancy grid
+            // only when VIO is healthy and angular rate is calm.
+            if (vio_healthy && max_gyro_rad_s <= 1.2) {
+                Eigen::Isometry3d T_odom_body = Eigen::Isometry3d::Identity();
+                T_odom_body.linear() = R_odom_body;
+                T_odom_body.translation() = Eigen::Vector3d(
+                    p_odom_body.x(), p_odom_body.y(), fused_z);
+
+                constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+                const double half_tan = std::tan(0.5 * tof_fov_deg * kDegToRad);
+                auto collectFreeRays = [&](const flyrat::hardware::TofFrame& f,
+                                           const Eigen::Isometry3d& T_odom_sensor,
+                                           double free_depth_m) {
+                    std::vector<Eigen::Vector3d> frees;
+                    const int n = f.resolution;
+                    if (n != 4 && n != 8) {
+                        return frees;
+                    }
+                    for (int row = 0; row < n; ++row) {
+                        const double ny = ((static_cast<double>(row) + 0.5)
+                                              / static_cast<double>(n) - 0.5) * 2.0;
+                        for (int col = 0; col < n; ++col) {
+                            const auto& z = f.zones[
+                                static_cast<std::size_t>(row * n + col)];
+                            if (z.target_status == 255) {
+                                const double nx = ((static_cast<double>(col) + 0.5)
+                                                      / static_cast<double>(n) - 0.5) * 2.0;
+                                const Eigen::Vector3d p_s(
+                                    free_depth_m * nx * half_tan,
+                                    free_depth_m * ny * half_tan,
+                                    free_depth_m);
+                                frees.push_back(T_odom_sensor * p_s);
+                            }
+                        }
+                    }
+                    return frees;
+                };
+
+                if (tof_frame && tof_stamp_s > last_occ_down_stamp_s + 1e-4
+                    && std::abs(frame->stamp_s - tof_stamp_s) <= 0.2) {
+                    const Eigen::Isometry3d T_odom_tof = T_odom_body * T_body_tof;
+                    const auto pts_s = flyrat::hardware::project_tof_points(
+                        *tof_frame, tof_fov_deg, tof_min_range_m);
+                    std::vector<Eigen::Vector3d> hits;
+                    hits.reserve(pts_s.size());
+                    for (const auto& pt : pts_s) {
+                        hits.push_back(T_odom_tof * Eigen::Vector3d(pt.x, pt.y, pt.z));
+                    }
+                    const auto frees = collectFreeRays(*tof_frame, T_odom_tof, 2.5);
+                    if (!hits.empty() || !frees.empty()) {
+                        occupancy_grid.integrateScan(
+                            T_odom_tof.translation(), hits, frees);
+                    }
+                    last_occ_down_stamp_s = tof_stamp_s;
+                }
+
+                if (has_tof_front && front_tof_frame
+                    && front_tof_stamp_s > last_occ_front_stamp_s + 1e-4
+                    && std::abs(frame->stamp_s - front_tof_stamp_s) <= 0.2) {
+                    const Eigen::Isometry3d T_odom_front = T_odom_body * T_body_tof_front;
+                    const auto pts_s = flyrat::hardware::project_tof_points(
+                        *front_tof_frame, tof_fov_deg, tof_min_range_m);
+                    std::vector<Eigen::Vector3d> hits;
+                    hits.reserve(pts_s.size());
+                    for (const auto& pt : pts_s) {
+                        hits.push_back(T_odom_front * Eigen::Vector3d(pt.x, pt.y, pt.z));
+                    }
+                    const auto frees = collectFreeRays(*front_tof_frame, T_odom_front, 2.0);
+                    if (!hits.empty() || !frees.empty()) {
+                        occupancy_grid.integrateScan(
+                            T_odom_front.translation(), hits, frees);
+                    }
+                    last_occ_front_stamp_s = front_tof_stamp_s;
+                }
             }
 
             if (bag) {
@@ -503,6 +606,35 @@ PipelineResult run_pipeline(PipelineContext& context)
                 }
                 last_published_loops = mst.loop_closures;
                 last_map_publish = now_pub;
+            }
+        }
+
+        // Broadcast 3D rolling occupancy grid at ~2 Hz (always publish, even
+        // when empty, so Foxglove clears stale cubes after decay/reset).
+        {
+            const auto now_occ = Clock::now();
+            if (now_occ - last_occ_publish >= kOccPublishPeriod) {
+                ++occ_publish_ticks;
+                if ((occ_publish_ticks % 4U) == 0U) {
+                    occupancy_grid.decay(1);
+                }
+                occupancy_grid.updateEsdf();
+                const auto coords = occupancy_grid.occupiedGridCoords(3500);
+                sensors::OccupancyGridPayload occ_payload;
+                occ_payload.resolution_m = static_cast<float>(occupancy_grid.resolution());
+                occ_payload.voxels.reserve(coords.size());
+                for (const auto& c : coords) {
+                    if (c.x() >= -32768 && c.x() <= 32767
+                        && c.y() >= -32768 && c.y() <= 32767
+                        && c.z() >= -32768 && c.z() <= 32767) {
+                        occ_payload.voxels.push_back({
+                            static_cast<std::int16_t>(c.x()),
+                            static_cast<std::int16_t>(c.y()),
+                            static_cast<std::int16_t>(c.z()) });
+                    }
+                }
+                pose_stream.publishOccupancyGrid(occ_payload, publish_ns);
+                last_occ_publish = now_occ;
             }
         }
 

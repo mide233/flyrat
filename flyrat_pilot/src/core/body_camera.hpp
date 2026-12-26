@@ -22,7 +22,10 @@ struct SensorRigCalibration {
     double cy = 200.0;
     Eigen::Isometry3d T_body_camera = Eigen::Isometry3d::Identity();
     Eigen::Isometry3d T_body_tof = Eigen::Isometry3d::Identity();
+    Eigen::Isometry3d T_body_tof_front = Eigen::Isometry3d::Identity();
+    bool has_tof_front = false;
     float tof_fov_deg = 45.0f;
+    float tof_min_range_m = 0.06f;
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 };
 

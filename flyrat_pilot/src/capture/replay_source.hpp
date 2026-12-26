@@ -32,6 +32,8 @@ struct ReplayLoopContext {
     std::mutex* tof_mutex = nullptr;
     std::optional<flyrat::hardware::TofFrame>* latest_down_tof = nullptr;
     double* latest_down_tof_stamp_s = nullptr;
+    std::optional<flyrat::hardware::TofFrame>* latest_front_tof = nullptr;
+    double* latest_front_tof_stamp_s = nullptr;
     std::atomic<bool>* stop = nullptr;
 };
 

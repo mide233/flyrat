@@ -249,6 +249,8 @@ int main(int argc, char** argv)
         std::mutex tof_state_mutex;
         std::optional<flyrat::hardware::TofFrame> latest_down_tof;
         double latest_down_tof_stamp_s = 0.0;
+        std::optional<flyrat::hardware::TofFrame> latest_front_tof;
+        double latest_front_tof_stamp_s = 0.0;
 
         flyrat::estimation::VerticalKalmanConfig vertical_filter_config;
         vertical_filter_config.accel_noise = options.vertical_accel_noise;
@@ -292,6 +294,10 @@ int main(int argc, char** argv)
                     std::lock_guard<std::mutex> lock(tof_state_mutex);
                     latest_down_tof = frame;
                     latest_down_tof_stamp_s = stamp_s;
+                } else if (frame.sensor == 1) {
+                    std::lock_guard<std::mutex> lock(tof_state_mutex);
+                    latest_front_tof = frame;
+                    latest_front_tof_stamp_s = stamp_s;
                 }
             });
             const auto tof_start = Clock::now();
@@ -455,6 +461,8 @@ int main(int argc, char** argv)
             replay_ctx.tof_mutex = &tof_state_mutex;
             replay_ctx.latest_down_tof = &latest_down_tof;
             replay_ctx.latest_down_tof_stamp_s = &latest_down_tof_stamp_s;
+            replay_ctx.latest_front_tof = &latest_front_tof;
+            replay_ctx.latest_front_tof_stamp_s = &latest_front_tof_stamp_s;
             replay_ctx.stop = &g_stop;
             replay_thread = std::thread([&, replay_ctx]() {
                 try {
@@ -523,13 +531,18 @@ int main(int argc, char** argv)
         pipeline_context.tof_mutex = &tof_state_mutex;
         pipeline_context.latest_down_tof = &latest_down_tof;
         pipeline_context.latest_down_tof_stamp_s = &latest_down_tof_stamp_s;
+        pipeline_context.latest_front_tof = &latest_front_tof;
+        pipeline_context.latest_front_tof_stamp_s = &latest_front_tof_stamp_s;
         pipeline_context.tof_frames = &tof_frames;
         pipeline_context.replay_frames = &replay_frames;
         pipeline_context.replay_finished = &replay_finished;
         pipeline_context.stop = &g_stop;
         pipeline_context.reset = &g_reset;
         pipeline_context.T_body_tof = rig_cal.T_body_tof;
+        pipeline_context.T_body_tof_front = rig_cal.T_body_tof_front;
+        pipeline_context.has_tof_front = rig_cal.has_tof_front;
         pipeline_context.tof_fov_deg = rig_cal.tof_fov_deg;
+        pipeline_context.tof_min_range_m = rig_cal.tof_min_range_m;
         pipeline_context.replaying = replaying;
 
         const PipelineResult pipeline_result = run_pipeline(pipeline_context);

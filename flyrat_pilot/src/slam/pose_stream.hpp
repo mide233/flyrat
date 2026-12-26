@@ -47,6 +47,7 @@ public:
     void publishMapPoints(const std::vector<sensors::MapPointWire>& points, std::int64_t device_time_ns);
     void publishElevationGrid(const sensors::ElevationGridPayload& grid, std::int64_t device_time_ns);
     void publishLoopGraph(const sensors::LoopGraphPayload& graph, std::int64_t device_time_ns);
+    void publishOccupancyGrid(const sensors::OccupancyGridPayload& grid, std::int64_t device_time_ns);
 
 private:
     struct Impl;

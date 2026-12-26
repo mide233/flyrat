@@ -133,6 +133,11 @@ void run_replay_loop(const ReplayLoopContext& ctx)
                 std::lock_guard<std::mutex> lock(*ctx.tof_mutex);
                 *ctx.latest_down_tof = tof_frame;
                 *ctx.latest_down_tof_stamp_s = stamp_s;
+            } else if (tof_frame.sensor == 1 && ctx.latest_front_tof
+                && ctx.latest_front_tof_stamp_s) {
+                std::lock_guard<std::mutex> lock(*ctx.tof_mutex);
+                *ctx.latest_front_tof = tof_frame;
+                *ctx.latest_front_tof_stamp_s = stamp_s;
             }
         }
     }

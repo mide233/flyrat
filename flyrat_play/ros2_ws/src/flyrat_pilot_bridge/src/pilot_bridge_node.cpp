@@ -5,12 +5,14 @@
 // Decodes the TCP telemetry stream (default 127.0.0.1:5001 via adb forward)
 // and publishes:
 //   - TF: map -> odom (loop-closure transform), odom -> imu_link, and static
-//         imu_link -> camera_optical_frame / tof_optical_frame
+//         imu_link -> camera_optical_frame / tof_optical_frame / tof_front_optical_frame
 //   - /flyrat/odometry/{odometry,path,status}, /flyrat/velocity{,_body}
-//   - /flyrat/sensors/{imu,tof_0}
+//   - /flyrat/sensors/{imu,tof_0,tof_1,tof_down_points,tof_front_points}
 //   - /flyrat/map/path       (loop-closed keyframe trajectory in `map` frame)
 //   - /flyrat/map/cloud      (PointCloud2 of loop-closed ToF + visual landmarks)
 //   - /flyrat/map/elevation  (PointCloud2 2.5D elevation grid, z=mean, I=max)
+//   - /flyrat/map/elevation_voxels (Marker CUBE_LIST 2.5D elevation cubes)
+//   - /flyrat/map/occupancy  (Marker CUBE_LIST 3D rolling occupancy voxels in `odom`)
 //   - /flyrat/map/loop_edges (Marker LINE_LIST showing verified loop closures)
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -20,6 +22,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -47,6 +50,7 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/msg/point_field.hpp>
+#include <std_msgs/msg/color_rgba.hpp>
 #include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_ros/static_transform_broadcaster.h>
@@ -60,7 +64,12 @@ namespace {
 struct Calibration {
     cv::Matx44d T_body_camera = cv::Matx44d::eye();
     cv::Matx44d T_body_tof = cv::Matx44d::eye();
+    cv::Matx44d T_body_tof_front = cv::Matx44d::eye();
     bool has_tof = false;
+    bool has_tof_front = false;
+    double tof_fov_deg = 45.0;
+    double tof_min_range_m = 0.06;
+    double tof_max_range_m = 3.5;
 };
 
 cv::Matx44d readMatrix(const cv::FileNode& node, const char* name)
@@ -88,10 +97,27 @@ Calibration loadCalibration(const std::string& path)
     Calibration calibration;
     calibration.T_body_camera = readMatrix(
         fs["imu"]["T_body_camera"], "imu.T_body_camera");
-    if (!fs["tof"].empty() && !fs["tof"]["T_body_tof"].empty()) {
-        calibration.T_body_tof = readMatrix(
-            fs["tof"]["T_body_tof"], "tof.T_body_tof");
-        calibration.has_tof = true;
+    if (!fs["tof"].empty()) {
+        const auto tof = fs["tof"];
+        if (!tof["T_body_tof"].empty()) {
+            calibration.T_body_tof = readMatrix(
+                tof["T_body_tof"], "tof.T_body_tof");
+            calibration.has_tof = true;
+        }
+        if (!tof["T_body_tof_front"].empty()) {
+            calibration.T_body_tof_front = readMatrix(
+                tof["T_body_tof_front"], "tof.T_body_tof_front");
+            calibration.has_tof_front = true;
+        }
+        if (!tof["fov_deg"].empty()) {
+            tof["fov_deg"] >> calibration.tof_fov_deg;
+        }
+        if (!tof["min_range_m"].empty()) {
+            tof["min_range_m"] >> calibration.tof_min_range_m;
+        }
+        if (!tof["max_range_m"].empty()) {
+            tof["max_range_m"] >> calibration.tof_max_range_m;
+        }
     }
     return calibration;
 }
@@ -192,6 +218,29 @@ sensor_msgs::msg::PointCloud2 makeXyziCloud(const rclcpp::Time& stamp,
     return msg;
 }
 
+std_msgs::msg::ColorRGBA heightToColor(float z, float z_min, float z_max, float alpha)
+{
+    const float span = std::max(0.05f, z_max - z_min);
+    const float t = std::clamp((z - z_min) / span, 0.0f, 1.0f);
+    std_msgs::msg::ColorRGBA c;
+    c.a = alpha;
+    // Crisp blue -> cyan -> green -> yellow -> red ramp.
+    if (t < 0.25f) {
+        const float u = t * 4.0f;
+        c.r = 0.0f; c.g = u; c.b = 1.0f;
+    } else if (t < 0.5f) {
+        const float u = (t - 0.25f) * 4.0f;
+        c.r = 0.0f; c.g = 1.0f; c.b = 1.0f - u;
+    } else if (t < 0.75f) {
+        const float u = (t - 0.5f) * 4.0f;
+        c.r = u; c.g = 1.0f; c.b = 0.0f;
+    } else {
+        const float u = (t - 0.75f) * 4.0f;
+        c.r = 1.0f; c.g = 1.0f - u; c.b = 0.0f;
+    }
+    return c;
+}
+
 } // namespace
 
 namespace flyrat::pilot_bridge {
@@ -210,6 +259,8 @@ public:
         camera_frame_ = declare_parameter<std::string>(
             "camera_frame", "camera_optical_frame");
         tof_frame_ = declare_parameter<std::string>("tof_frame", "tof_optical_frame");
+        tof_front_frame_ = declare_parameter<std::string>(
+            "tof_front_frame", "tof_front_optical_frame");
         const std::string camera_config_path = declare_parameter<std::string>(
             "camera_config_path", "");
         path_max_poses_ = declare_parameter<int>("path_max_poses", 2000);
@@ -242,6 +293,10 @@ public:
             "/flyrat/map/cloud", rclcpp::QoS(1).transient_local());
         elevation_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
             "/flyrat/map/elevation", rclcpp::QoS(1).transient_local());
+        elevation_voxels_pub_ = create_publisher<visualization_msgs::msg::Marker>(
+            "/flyrat/map/elevation_voxels", rclcpp::QoS(1).transient_local());
+        occupancy_pub_ = create_publisher<visualization_msgs::msg::Marker>(
+            "/flyrat/map/occupancy", rclcpp::QoS(1).transient_local());
         loop_edges_pub_ = create_publisher<visualization_msgs::msg::Marker>(
             "/flyrat/map/loop_edges", rclcpp::QoS(1).transient_local());
         velocity_pub_ = create_publisher<geometry_msgs::msg::Vector3Stamped>(
@@ -254,18 +309,30 @@ public:
             "/flyrat/sensors/imu", rclcpp::QoS(10));
         tof_pub_ = create_publisher<flyrat_sensors_interfaces::msg::TofFrame>(
             "/flyrat/sensors/" + tof_frame_prefix_ + "0", rclcpp::QoS(10));
+        tof_front_pub_ = create_publisher<flyrat_sensors_interfaces::msg::TofFrame>(
+            "/flyrat/sensors/" + tof_frame_prefix_ + "1", rclcpp::QoS(10));
+        tof_down_cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
+            "/flyrat/sensors/tof_down_points", rclcpp::QoS(10));
+        tof_front_cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
+            "/flyrat/sensors/tof_front_points", rclcpp::QoS(10));
 
-        if (publish_tf_) {
+        if (!camera_config_path.empty()) {
+            const Calibration calibration = loadCalibration(camera_config_path);
+            tof_fov_deg_ = calibration.tof_fov_deg;
+            tof_min_range_m_ = calibration.tof_min_range_m;
+            tof_max_range_m_ = calibration.tof_max_range_m;
+            if (publish_tf_) {
+                tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+                static_broadcaster_
+                    = std::make_unique<tf2_ros::StaticTransformBroadcaster>(*this);
+                publishStaticTransforms(calibration);
+            }
+        } else if (publish_tf_) {
             tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
             static_broadcaster_
                 = std::make_unique<tf2_ros::StaticTransformBroadcaster>(*this);
-            if (!camera_config_path.empty()) {
-                const Calibration calibration = loadCalibration(camera_config_path);
-                publishStaticTransforms(calibration);
-            } else {
-                RCLCPP_WARN(get_logger(),
-                    "camera_config_path is empty; camera static TF is not published");
-            }
+            RCLCPP_WARN(get_logger(),
+                "camera_config_path is empty; camera static TF is not published");
         }
 
         reader_thread_ = std::thread([this] { readerLoop(); });
@@ -307,6 +374,15 @@ private:
             tof.child_frame_id = tof_frame_;
             tof.transform = matrixToTransform(calibration.T_body_tof);
             transforms.push_back(tof);
+        }
+
+        if (calibration.has_tof_front && !tof_front_frame_.empty()) {
+            geometry_msgs::msg::TransformStamped tof_front;
+            tof_front.header.stamp = stamp;
+            tof_front.header.frame_id = body_frame_;
+            tof_front.child_frame_id = tof_front_frame_;
+            tof_front.transform = matrixToTransform(calibration.T_body_tof_front);
+            transforms.push_back(tof_front);
         }
 
         static_broadcaster_->sendTransform(transforms);
@@ -409,6 +485,13 @@ private:
                     }
                     break;
                 }
+                case sensors::MessageType::kOccupancyGrid: {
+                    sensors::OccupancyGridPayload grid;
+                    if (sensors::decode_occupancy_grid(payload.data(), payload.size(), grid)) {
+                        publishOccupancyGrid(grid, header.device_time_ns);
+                    }
+                    break;
+                }
                 default:
                     break;
                 }
@@ -453,17 +536,21 @@ private:
 
     void publishTof(const sensors::TofPayload& wire, std::int64_t stamp_ns)
     {
-        if (wire.sensor_id != 0) {
+        if (wire.sensor_id != 0 && wire.sensor_id != 1) {
             return;
         }
+        const rclcpp::Time stamp = sensorStamp(stamp_ns);
+        const std::string optical_frame
+            = (wire.sensor_id == 0) ? tof_frame_ : tof_front_frame_;
+
         flyrat_sensors_interfaces::msg::TofFrame msg;
-        msg.header.stamp = sensorStamp(stamp_ns);
-        msg.header.frame_id = tof_frame_prefix_ + "0";
+        msg.header.stamp = stamp;
+        msg.header.frame_id = tof_frame_prefix_ + std::to_string(wire.sensor_id);
         msg.sensor_id = wire.sensor_id;
         msg.resolution = wire.resolution;
         msg.temperature_c = wire.temperature_c;
-        const int zones = std::min<int>(wire.resolution, 8);
-        for (int i = 0; i < zones * zones; ++i) {
+        const int n = std::min<int>(wire.resolution, 8);
+        for (int i = 0; i < n * n; ++i) {
             auto& zone = msg.zones[static_cast<std::size_t>(i)];
             zone.distance_mm = wire.zones[static_cast<std::size_t>(i)].distance_mm;
             zone.target_status
@@ -471,8 +558,83 @@ private:
             zone.nb_target = wire.zones[static_cast<std::size_t>(i)].nb_target;
             zone.valid = zone.target_status == 5 || zone.target_status == 9;
         }
-        tof_pub_->publish(msg);
+        if (wire.sensor_id == 0) {
+            tof_pub_->publish(msg);
+        } else {
+            tof_front_pub_->publish(msg);
+        }
+
+        // Publish live planar Z-depth PointCloud2 in the sensor optical frame.
+        if (n == 4 || n == 8) {
+            constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+            const double half_tan = std::tan(0.5 * tof_fov_deg_ * kDegToRad);
+            std::vector<std::array<float, 4>> pts;
+            pts.reserve(static_cast<std::size_t>(n * n));
+            for (int r = 0; r < n; ++r) {
+                const double ny = ((static_cast<double>(r) + 0.5) / n - 0.5) * 2.0;
+                const double ty = ny * half_tan;
+                for (int c = 0; c < n; ++c) {
+                    const auto& z = wire.zones[static_cast<std::size_t>(r * n + c)];
+                    if ((z.target_status != 5 && z.target_status != 9) || z.nb_target == 0) {
+                        continue;
+                    }
+                    const double d = static_cast<double>(z.distance_mm) * 1e-3;
+                    if (d < tof_min_range_m_ || d > tof_max_range_m_) {
+                        continue;
+                    }
+                    const double nx = ((static_cast<double>(c) + 0.5) / n - 0.5) * 2.0;
+                    const double tx = nx * half_tan;
+                    pts.push_back({ static_cast<float>(d * tx),
+                        static_cast<float>(d * ty),
+                        static_cast<float>(d),
+                        static_cast<float>(d) });
+                }
+            }
+            auto cloud = makeXyziCloud(stamp, optical_frame, pts.size());
+            for (std::size_t i = 0; i < pts.size(); ++i) {
+                std::memcpy(cloud.data.data() + i * 16U, pts[i].data(), 16U);
+            }
+            if (wire.sensor_id == 0) {
+                tof_down_cloud_pub_->publish(cloud);
+            } else {
+                tof_front_cloud_pub_->publish(cloud);
+            }
+        }
         ++received_tof_;
+    }
+
+    void publishOccupancyGrid(const sensors::OccupancyGridPayload& grid, std::int64_t stamp_ns)
+    {
+        const rclcpp::Time stamp = sensorStamp(stamp_ns);
+        const float res = grid.resolution_m > 0.0f ? grid.resolution_m : 0.10f;
+        visualization_msgs::msg::Marker marker;
+        marker.header.stamp = stamp;
+        marker.header.frame_id = world_frame_;
+        marker.ns = "occupancy_voxels";
+        marker.id = 0;
+        marker.type = visualization_msgs::msg::Marker::CUBE_LIST;
+        marker.pose.orientation.w = 1.0;
+        marker.scale.x = res;
+        marker.scale.y = res;
+        marker.scale.z = res;
+        if (grid.voxels.empty()) {
+            marker.action = visualization_msgs::msg::Marker::DELETE;
+        } else {
+            marker.action = visualization_msgs::msg::Marker::ADD;
+            marker.points.reserve(grid.voxels.size());
+            marker.colors.reserve(grid.voxels.size());
+            for (const auto& v : grid.voxels) {
+                geometry_msgs::msg::Point pt;
+                pt.x = (static_cast<double>(v.gx) + 0.5) * res;
+                pt.y = (static_cast<double>(v.gy) + 0.5) * res;
+                pt.z = (static_cast<double>(v.gz) + 0.5) * res;
+                marker.points.push_back(pt);
+                marker.colors.push_back(
+                    heightToColor(static_cast<float>(pt.z), -0.2f, 2.0f, 0.85f));
+            }
+        }
+        occupancy_pub_->publish(marker);
+        occupancy_voxels_count_ = static_cast<std::uint32_t>(grid.voxels.size());
     }
 
     void publishMapTransform(const sensors::MapTransformPayload& tf, std::int64_t stamp_ns)
@@ -519,17 +681,36 @@ private:
         const rclcpp::Time stamp = sensorStamp(stamp_ns);
         const float res = grid.resolution_m > 0.0f ? grid.resolution_m : 0.10f;
         auto cloud = makeXyziCloud(stamp, map_frame_, grid.cells.size());
+        visualization_msgs::msg::Marker marker;
+        marker.header.stamp = stamp;
+        marker.header.frame_id = map_frame_;
+        marker.ns = "elevation_voxels";
+        marker.id = 0;
+        marker.type = visualization_msgs::msg::Marker::CUBE_LIST;
+        marker.pose.orientation.w = 1.0;
+        marker.scale.x = res;
+        marker.scale.y = res;
+        marker.scale.z = 0.04;
+        marker.action = grid.cells.empty()
+            ? visualization_msgs::msg::Marker::DELETE
+            : visualization_msgs::msg::Marker::ADD;
+        marker.points.reserve(grid.cells.size());
+        marker.colors.reserve(grid.cells.size());
         for (std::size_t i = 0; i < grid.cells.size(); ++i) {
             const auto& c = grid.cells[i];
-            float xyzi[4] = {
-                (static_cast<float>(c.gx) + 0.5f) * res,
-                (static_cast<float>(c.gy) + 0.5f) * res,
-                c.z_mean,
-                c.z_max
-            };
+            const float cx = (static_cast<float>(c.gx) + 0.5f) * res;
+            const float cy = (static_cast<float>(c.gy) + 0.5f) * res;
+            float xyzi[4] = { cx, cy, c.z_mean, c.z_max };
             std::memcpy(cloud.data.data() + i * 16U, xyzi, 16U);
+            geometry_msgs::msg::Point pt;
+            pt.x = cx;
+            pt.y = cy;
+            pt.z = c.z_mean;
+            marker.points.push_back(pt);
+            marker.colors.push_back(heightToColor(c.z_mean, -0.5f, 1.5f, 0.75f));
         }
         elevation_pub_->publish(cloud);
+        elevation_voxels_pub_->publish(marker);
         elevation_cells_count_ = static_cast<std::uint32_t>(grid.cells.size());
     }
 
@@ -727,6 +908,7 @@ private:
         add("keyframes", std::to_string(kfs));
         add("loop_closures", std::to_string(loops));
         add("elevation_cells", std::to_string(elevation_cells_count_.load()));
+        add("occupancy_voxels", std::to_string(occupancy_voxels_count_.load()));
         add("map_points", std::to_string(map_points_count_.load()));
         if (last_pose_time.time_since_epoch().count() == 0) {
             add("last_pose_age_s", "never");
@@ -747,6 +929,10 @@ private:
     std::string body_frame_;
     std::string camera_frame_;
     std::string tof_frame_;
+    std::string tof_front_frame_;
+    double tof_fov_deg_ = 45.0;
+    double tof_min_range_m_ = 0.06;
+    double tof_max_range_m_ = 3.5;
     int path_max_poses_ = 2000;
     bool publish_tf_ = true;
     double status_period_s_ = 1.0;
@@ -762,12 +948,17 @@ private:
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr map_path_pub_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr map_cloud_pub_;
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr elevation_pub_;
+    rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr elevation_voxels_pub_;
+    rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr occupancy_pub_;
     rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr loop_edges_pub_;
     rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr velocity_pub_;
     rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr velocity_body_pub_;
     rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_pub_;
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
     rclcpp::Publisher<flyrat_sensors_interfaces::msg::TofFrame>::SharedPtr tof_pub_;
+    rclcpp::Publisher<flyrat_sensors_interfaces::msg::TofFrame>::SharedPtr tof_front_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr tof_down_cloud_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr tof_front_cloud_pub_;
     std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
     std::unique_ptr<tf2_ros::StaticTransformBroadcaster> static_broadcaster_;
     rclcpp::TimerBase::SharedPtr status_timer_;
@@ -780,6 +971,7 @@ private:
     std::atomic<std::uint64_t> received_imu_ { 0 };
     std::atomic<std::uint64_t> received_tof_ { 0 };
     std::atomic<std::uint32_t> elevation_cells_count_ { 0 };
+    std::atomic<std::uint32_t> occupancy_voxels_count_ { 0 };
     std::atomic<std::uint32_t> map_points_count_ { 0 };
 
     std::uint64_t last_sequence_ = 0;

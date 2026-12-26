@@ -62,6 +62,8 @@ struct PipelineContext {
     std::mutex* tof_mutex = nullptr;
     std::optional<flyrat::hardware::TofFrame>* latest_down_tof = nullptr;
     double* latest_down_tof_stamp_s = nullptr;
+    std::optional<flyrat::hardware::TofFrame>* latest_front_tof = nullptr;
+    double* latest_front_tof_stamp_s = nullptr;
     const std::atomic<std::uint64_t>* tof_frames = nullptr;
     const std::atomic<std::uint64_t>* replay_frames = nullptr;
     const std::atomic<bool>* replay_finished = nullptr;
@@ -69,7 +71,10 @@ struct PipelineContext {
     std::atomic<bool>* stop = nullptr;
     std::atomic<bool>* reset = nullptr;
     Eigen::Isometry3d T_body_tof = Eigen::Isometry3d::Identity();
+    Eigen::Isometry3d T_body_tof_front = Eigen::Isometry3d::Identity();
+    bool has_tof_front = false;
     float tof_fov_deg = 45.0f;
+    float tof_min_range_m = 0.06f;
     bool replaying = false;
 };
 

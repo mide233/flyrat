@@ -105,11 +105,23 @@ SensorRigCalibration loadSensorRigCalibration(const std::string& path)
     } else {
         cal.T_body_tof = cal.T_body_camera;
     }
+    if (!tof.empty() && !tof["T_body_tof_front"].empty()) {
+        cal.T_body_tof_front = toIsometry(
+            readMat4(tof["T_body_tof_front"], "tof.T_body_tof_front"));
+        cal.has_tof_front = true;
+    }
     if (!tof.empty() && !tof["fov_deg"].empty()) {
         double fov = 45.0;
         tof["fov_deg"] >> fov;
         if (fov > 5.0 && fov < 150.0) {
             cal.tof_fov_deg = static_cast<float>(fov);
+        }
+    }
+    if (!tof.empty() && !tof["min_range_m"].empty()) {
+        double min_r = 0.06;
+        tof["min_range_m"] >> min_r;
+        if (min_r >= 0.0 && min_r < 1.0) {
+            cal.tof_min_range_m = static_cast<float>(min_r);
         }
     }
 

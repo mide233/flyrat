@@ -185,6 +185,12 @@ struct PoseStream::Impl {
             device_time_ns, sensors::encode_loop_graph(graph)));
     }
 
+    void publishOccupancyGrid(const sensors::OccupancyGridPayload& grid, std::int64_t device_time_ns)
+    {
+        enqueue(sensors::encode_frame(sensors::MessageType::kOccupancyGrid, ++sequence,
+            device_time_ns, sensors::encode_occupancy_grid(grid)));
+    }
+
     void writer_loop()
     {
         flyrat::setThreadName("pose-writer");
@@ -340,6 +346,12 @@ void PoseStream::publishLoopGraph(
     const sensors::LoopGraphPayload& graph, std::int64_t device_time_ns)
 {
     impl_->publishLoopGraph(graph, device_time_ns);
+}
+
+void PoseStream::publishOccupancyGrid(
+    const sensors::OccupancyGridPayload& grid, std::int64_t device_time_ns)
+{
+    impl_->publishOccupancyGrid(grid, device_time_ns);
 }
 
 sensors::TofPayload encodeTofPayload(const flyrat::hardware::TofFrame& frame)
