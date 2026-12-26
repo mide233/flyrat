@@ -31,6 +31,8 @@ enum class ControlMode : int {
     kRamp = 2,
     kVelocity = 3,
     kHold = 4,
+    kTakeoff = 5,
+    kLand = 6,
 };
 
 const char* controlModeName(ControlMode mode);

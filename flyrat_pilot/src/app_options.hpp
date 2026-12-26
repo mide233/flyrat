@@ -84,6 +84,9 @@ struct Options {
     double acro_max_rate_dps = 400.0;
     double esdf_d_slow_m = 1.00;
     double esdf_d_stop_m = 0.45;
+    double takeoff_height_m = 0.80;
+    bool auto_takeoff = true;
+    bool auto_land = true;
     bool use_vertical_kalman = true;
     double hover_throttle = 0.35;
     double vbat_ref_v = 11.4;

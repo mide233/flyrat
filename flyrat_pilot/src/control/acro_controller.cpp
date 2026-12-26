@@ -108,6 +108,7 @@ void AcroTrajectoryController::reset()
     u_thr_lagged_ = 0.0;
     have_u_lag_ = false;
     throttle_neutral_us_ = 1500.0;
+    takeoff_aborted_ = false;
     have_last_raw_rc_ = false;
 }
 
@@ -165,6 +166,72 @@ bool AcroTrajectoryController::vioHealthyForEngage(const AcroControllerInput& in
     return true;
 }
 
+bool AcroTrajectoryController::isOnGroundForTakeoff(
+    const AcroControllerInput& input) const
+{
+    if (!config_.enable_auto_takeoff
+        || config_.takeoff_height_m <= config_.takeoff_ground_max_z_m) {
+        return false;
+    }
+    const double h_ref = input.tof_valid ? input.tof_height_m : input.position_world.z();
+    return h_ref <= config_.takeoff_ground_max_z_m
+        && input.position_world.z() <= config_.takeoff_ground_max_z_m + 0.10;
+}
+
+bool AcroTrajectoryController::groundTakeoffSafe(
+    const AcroControllerInput& input) const
+{
+    if (!input.vio_valid || !input.position_world.allFinite()
+        || !input.velocity_world.allFinite()
+        || !input.attitude_world_body.coeffs().allFinite()) {
+        return false;
+    }
+    if (input.velocity_world.norm() > 0.35) {
+        return false;
+    }
+    const double cos_max_tilt
+        = std::cos(config_.takeoff_max_tilt_deg * (kPi / 180.0));
+    const Eigen::Matrix3d R = input.attitude_world_body.normalized().toRotationMatrix();
+    return R(2, 2) >= cos_max_tilt;
+}
+
+void AcroTrajectoryController::startGroundTakeoff(const AcroControllerInput& input)
+{
+    mode_ = ControlMode::kTakeoff;
+    takeoff_phase_ = TakeoffPhase::kSpool;
+    takeoff_start_s_ = input.now_s;
+    takeoff_spool_thr_ = config_.takeoff_idle_throttle;
+    takeoff_anchor_pos_ = input.position_world;
+    takeoff_anchor_yaw_ = yawFromQuat(input.attitude_world_body);
+    takeoff_traj_t_ = 0.0;
+    takeoff_climb_settle_s_ = 0.0;
+    throttle_stick_unlocked_ = false;
+    land_trigger_timer_s_ = 0.0;
+    land_touchdown_timer_s_ = 0.0;
+    land_touched_down_ = false;
+    stick_override_ = false;
+    carrot_locked_ = true;
+    accel_z_trim_ = 0.0;
+    last_throttle_ = config_.takeoff_idle_throttle;
+    have_last_throttle_ = true;
+    last_rates_.setZero();
+    have_z_source_ = false;
+    prev_z_source_kalman_ = false;
+    prev_pos_z_ = 0.0;
+    z_source_offset_ = 0.0;
+}
+
+void AcroTrajectoryController::enterLand(const AcroControllerInput& input)
+{
+    mode_ = ControlMode::kLand;
+    stick_override_ = false;
+    land_pos_ = input.position_world;
+    land_yaw_ = yawFromQuat(input.attitude_world_body);
+    land_trigger_timer_s_ = 0.0;
+    land_touchdown_timer_s_ = 0.0;
+    land_touched_down_ = false;
+}
+
 void AcroTrajectoryController::updateThrustModel(
     const AcroControllerInput& input, bool armed, double dt)
 {
@@ -181,7 +248,10 @@ void AcroTrajectoryController::updateThrustModel(
 
     double u_actual = 0.0;
     bool can_learn = false;
-    if (mode_ == ControlMode::kVelocity && have_last_throttle_) {
+    if ((mode_ == ControlMode::kVelocity
+            || (mode_ == ControlMode::kTakeoff
+                && takeoff_phase_ == TakeoffPhase::kClimb))
+        && have_last_throttle_) {
         u_actual = last_throttle_;
         can_learn = true;
     } else if (mode_ == ControlMode::kManual && !input.msp_active
@@ -190,7 +260,7 @@ void AcroTrajectoryController::updateThrustModel(
         can_learn = true;
     }
     if (!can_learn) {
-        // Freeze k_T during kWait/kRamp/kHold so stick transitions never bias it.
+        // Freeze k_T during kWait/kRamp/kSpool/kHold/kLand so transitions never bias it.
         have_u_lag_ = false;
         return;
     }
@@ -319,6 +389,15 @@ void AcroTrajectoryController::enterManual()
     last_tof_stamp_s_ = -1.0;
     tof_vz_ = 0.0;
     prev_tof_valid_ = false;
+    takeoff_phase_ = TakeoffPhase::kSpool;
+    takeoff_start_s_ = 0.0;
+    takeoff_spool_thr_ = 0.0;
+    takeoff_traj_t_ = 0.0;
+    takeoff_climb_settle_s_ = 0.0;
+    throttle_stick_unlocked_ = true;
+    land_trigger_timer_s_ = 0.0;
+    land_touchdown_timer_s_ = 0.0;
+    land_touched_down_ = false;
 }
 
 void AcroTrajectoryController::enterHold(const AcroControllerInput& input)
@@ -333,20 +412,32 @@ void AcroTrajectoryController::enterHold(const AcroControllerInput& input)
     }
 }
 
-void AcroTrajectoryController::anchorTrajectory(const AcroControllerInput& input)
+void AcroTrajectoryController::anchorTrajectory(const AcroControllerInput& input,
+    bool preserve_flight_state,
+    const Eigen::Vector3d* override_anchor,
+    const double* override_yaw)
 {
-    carrot_pos_ = input.position_world;
-    carrot_yaw_ = yawFromQuat(input.attitude_world_body);
+    carrot_pos_ = override_anchor ? *override_anchor : input.position_world;
+    carrot_yaw_ = override_yaw ? *override_yaw : yawFromQuat(input.attitude_world_body);
     traj_t_ = 0.0;
     stick_override_ = false;
     carrot_locked_ = true;
     settle_timer_s_ = 0.0;
-    last_rates_ = input.body_rates_flu;
-    have_last_throttle_ = false;
-    have_z_source_ = false;
-    prev_z_source_kalman_ = false;
-    prev_pos_z_ = 0.0;
-    z_source_offset_ = 0.0;
+    if (!preserve_flight_state) {
+        last_rates_ = input.body_rates_flu;
+        have_last_throttle_ = false;
+        have_z_source_ = false;
+        prev_z_source_kalman_ = false;
+        prev_pos_z_ = 0.0;
+        z_source_offset_ = 0.0;
+    } else {
+        // Callers passing a target_z already folded in z_source_offset_ can
+        // continue bumplessly from the active Z source without jumps.
+        z_source_offset_ = 0.0;
+        have_z_source_ = true;
+        prev_z_source_kalman_ = input.use_vertical_kalman;
+        prev_pos_z_ = input.position_world.z();
+    }
 
     if (has_custom_traj_) {
         return;
@@ -443,9 +534,18 @@ AcroControllerOutput AcroTrajectoryController::update(
     }
 
     if (!input.msp_active || !armed) {
+        takeoff_aborted_ = false;
         enterManual();
         output.mode = mode_;
         output.send_rc = false;
+        output.channels = sanitizeChannels(eff.raw_rc);
+        return output;
+    }
+
+    if (takeoff_aborted_) {
+        output.mode = ControlMode::kManual;
+        output.send_rc = false;
+        output.takeoff_aborted = true;
         output.channels = sanitizeChannels(eff.raw_rc);
         return output;
     }
@@ -461,7 +561,10 @@ AcroControllerOutput AcroTrajectoryController::update(
     const bool vio_timed_out = last_vio_valid_s_ < 0.0
         || (!input.vio_valid
             && (input.now_s - last_vio_valid_s_) > config_.vio_timeout_s);
-    const bool vio_engage_ok = vioHealthyForEngage(eff);
+    const bool on_ground = isOnGroundForTakeoff(eff);
+    const bool vio_engage_ok = on_ground
+        ? (vioHealthyForEngage(eff) && groundTakeoffSafe(eff))
+        : vioHealthyForEngage(eff);
 
     switch (mode_) {
     case ControlMode::kManual:
@@ -480,19 +583,42 @@ AcroControllerOutput AcroTrajectoryController::update(
             mode_ = ControlMode::kManual;
             break;
         }
-        const bool thr_ok = config_.entry_throttle_deadband_us <= 0.0 || throttle_permit_;
+        const bool thr_ok = on_ground
+            || config_.entry_throttle_deadband_us <= 0.0
+            || throttle_permit_;
         if (thr_ok && input.now_s - entry_start_s_ >= config_.entry_s) {
-            mode_ = ControlMode::kRamp;
-            ramp_start_s_ = input.now_s;
-            accel_z_trim_ = 0.0;
-            throttle_neutral_us_ = std::clamp(
-                static_cast<double>(sanitizePulse(eff.raw_rc[2])), 1150.0, 1750.0);
-            anchorTrajectory(eff);
-            last_throttle_ = effectiveHoverThrottle();
-            have_last_throttle_ = true;
+            if (on_ground) {
+                startGroundTakeoff(eff);
+            } else {
+                mode_ = ControlMode::kRamp;
+                ramp_start_s_ = input.now_s;
+                accel_z_trim_ = 0.0;
+                throttle_neutral_us_ = std::clamp(
+                    static_cast<double>(sanitizePulse(eff.raw_rc[2])), 1150.0, 1750.0);
+                throttle_stick_unlocked_ = true;
+                land_trigger_timer_s_ = 0.0;
+                land_touched_down_ = false;
+                anchorTrajectory(eff);
+                last_throttle_ = effectiveHoverThrottle();
+                have_last_throttle_ = true;
+            }
         }
         break;
     }
+    case ControlMode::kTakeoff:
+        if (raw_timed_out || vio_timed_out) {
+            if (takeoff_phase_ == TakeoffPhase::kSpool) {
+                takeoff_aborted_ = true;
+                enterManual();
+                output.mode = ControlMode::kManual;
+                output.send_rc = false;
+                output.takeoff_aborted = true;
+                output.channels = sanitizeChannels(eff.raw_rc);
+                return output;
+            }
+            enterHold(eff);
+        }
+        break;
     case ControlMode::kRamp:
         if (raw_timed_out || vio_timed_out) {
             enterHold(eff);
@@ -505,11 +631,19 @@ AcroControllerOutput AcroTrajectoryController::update(
             enterHold(eff);
         }
         break;
+    case ControlMode::kLand:
+        if (!land_touched_down_ && (raw_timed_out || vio_timed_out)) {
+            enterHold(eff);
+        }
+        break;
     case ControlMode::kHold:
         break;
     }
 
     output.mode = mode_;
+    output.throttle_stick_unlocked = throttle_stick_unlocked_;
+    output.takeoff_aborted = takeoff_aborted_;
+    output.land_touched_down = land_touched_down_;
     if (mode_ == ControlMode::kManual || mode_ == ControlMode::kWait) {
         output.send_rc = false;
         output.channels = sanitizeChannels(eff.raw_rc);
@@ -539,14 +673,136 @@ AcroControllerOutput AcroTrajectoryController::update(
         return output;
     }
 
+    // Ground auto-takeoff spool & smooth vertical climb.
+    if (mode_ == ControlMode::kTakeoff) {
+        if (takeoff_phase_ == TakeoffPhase::kSpool) {
+            takeoff_spool_thr_ = std::min(
+                takeoff_spool_thr_ + config_.takeoff_spool_rate_per_s * dt,
+                config_.takeoff_max_spool_throttle);
+            const bool liftoff
+                = (eff.tof_valid && eff.tof_height_m >= config_.takeoff_liftoff_tof_m)
+                || (!eff.tof_valid
+                    && eff.position_world.z() >= config_.takeoff_liftoff_tof_m + 0.05);
+            if (liftoff) {
+                const Eigen::Vector3d start_p(
+                    takeoff_anchor_pos_.x(), takeoff_anchor_pos_.y(),
+                    eff.position_world.z());
+                const double z_goal = std::max(
+                    config_.takeoff_height_m, eff.position_world.z() + 0.15);
+                const Eigen::Vector3d goal_p(
+                    takeoff_anchor_pos_.x(), takeoff_anchor_pos_.y(), z_goal);
+                TrajectoryLimits lim = config_.traj_limits;
+                lim.max_climb_mps = config_.takeoff_climb_mps;
+                lim.max_climb_accel_mps2 = config_.takeoff_climb_accel_mps2;
+                const TrajectoryWaypoint wp0 { start_p, takeoff_anchor_yaw_, true };
+                const TrajectoryWaypoint wp1 { goal_p, takeoff_anchor_yaw_, true };
+                const Eigen::Vector3d v0(0.0, 0.0,
+                    std::clamp(eff.velocity_world.z(), 0.0, config_.takeoff_climb_mps * 0.8));
+                takeoff_traj_.build({ wp0, wp1 }, YawMode::kHold, takeoff_anchor_yaw_, lim, v0);
+                takeoff_phase_ = TakeoffPhase::kClimb;
+                takeoff_traj_t_ = 0.0;
+                takeoff_climb_settle_s_ = 0.0;
+                have_z_source_ = false;
+                prev_z_source_kalman_ = eff.use_vertical_kalman;
+                prev_pos_z_ = eff.position_world.z();
+                z_source_offset_ = 0.0;
+                last_throttle_ = takeoff_spool_thr_;
+                have_last_throttle_ = true;
+            } else if (takeoff_spool_thr_ >= config_.takeoff_max_spool_throttle - 1e-6
+                || (input.now_s - takeoff_start_s_) >= config_.takeoff_spool_timeout_s) {
+                takeoff_aborted_ = true;
+                enterManual();
+                output.mode = ControlMode::kManual;
+                output.send_rc = false;
+                output.takeoff_aborted = true;
+                output.channels = sanitizeChannels(eff.raw_rc);
+                return output;
+            } else {
+                const MpcCommand lvl = se3_.levelCommand(
+                    eff.attitude_world_body, 0.0, 0.0, t2a);
+                const double rate_scale = std::clamp(
+                    (takeoff_spool_thr_ - config_.takeoff_idle_throttle) / 0.15,
+                    0.0, 1.0);
+                MpcCommand spool_cmd;
+                spool_cmd.body_rates = (lvl.body_rates * rate_scale).cwiseMax(-1.5).cwiseMin(1.5);
+                spool_cmd.thrust = takeoff_spool_thr_;
+                spool_cmd.thrust_accel = takeoff_spool_thr_ * t2a;
+                spool_cmd.solved = true;
+                output.channels = mapCommandToChannels(eff.raw_rc, spool_cmd, dt, true);
+                output.send_rc = true;
+                output.pos_ref = takeoff_anchor_pos_;
+                output.body_rates_cmd = last_rates_;
+                output.thrust_accel = spool_cmd.thrust_accel;
+                output.throttle = last_throttle_;
+                output.throttle_stick_unlocked = false;
+                return output;
+            }
+        }
+    }
+
+    // Auto-land latched idle & pilot cancel check.
+    if (mode_ == ControlMode::kLand) {
+        if (land_touched_down_) {
+            auto ch = sanitizeChannels(eff.raw_rc);
+            ch[0] = 1500;
+            ch[1] = 1500;
+            ch[2] = 1000;
+            ch[3] = 1500;
+            last_rates_.setZero();
+            last_throttle_ = 0.0;
+            have_last_throttle_ = true;
+            output.channels = ch;
+            output.send_rc = true;
+            output.throttle = 0.0;
+            output.thrust_accel = 0.0;
+            output.land_touched_down = true;
+            return output;
+        }
+        if (static_cast<double>(sanitizePulse(eff.raw_rc[2]))
+            >= throttle_neutral_us_ - config_.throttle_stick_deadband_us) {
+            mode_ = ControlMode::kVelocity;
+            land_touchdown_timer_s_ = 0.0;
+            land_trigger_timer_s_ = 0.0;
+            anchorTrajectory(eff, true);
+            output.mode = mode_;
+        }
+    }
+
     // Check RC stick override (Roll/Pitch/Throttle/Yaw). Only allow stick
-    // override in kVelocity so residual handover sticks during kRamp cannot
-    // latch stick_override_ and unlock the hover anchor prematurely.
+    // override in kVelocity so residual handover sticks during kRamp/kTakeoff/
+    // kLand cannot unlock the hover anchor prematurely.
     const bool allow_stick = (mode_ == ControlMode::kVelocity);
-    const double roll_stick = allow_stick ? conditionStick(eff.raw_rc[0]) : 0.0;
-    const double pitch_stick = allow_stick ? conditionStick(eff.raw_rc[1]) : 0.0;
-    const double thr_stick = allow_stick ? conditionThrottleStick(eff.raw_rc[2]) : 0.0;
-    const double yaw_stick = allow_stick ? conditionStick(eff.raw_rc[3]) : 0.0;
+    if (allow_stick && !throttle_stick_unlocked_) {
+        if (std::fabs(static_cast<double>(sanitizePulse(eff.raw_rc[2]))
+                - throttle_neutral_us_)
+            <= config_.throttle_stick_deadband_us) {
+            throttle_stick_unlocked_ = true;
+        }
+    }
+    output.throttle_stick_unlocked = throttle_stick_unlocked_;
+
+    // Hold throttle stick at bottom after unlocking to trigger auto-land.
+    if (allow_stick && throttle_stick_unlocked_ && config_.enable_auto_land) {
+        if (sanitizePulse(eff.raw_rc[2]) <= config_.land_trigger_pulse_us) {
+            land_trigger_timer_s_ += dt;
+            if (land_trigger_timer_s_ >= config_.land_trigger_hold_s) {
+                enterLand(eff);
+                output.mode = mode_;
+            }
+        } else {
+            land_trigger_timer_s_ = 0.0;
+        }
+    } else if (mode_ == ControlMode::kVelocity) {
+        land_trigger_timer_s_ = 0.0;
+    }
+
+    const bool allow_stick_now = (mode_ == ControlMode::kVelocity);
+    const double roll_stick = allow_stick_now ? conditionStick(eff.raw_rc[0]) : 0.0;
+    const double pitch_stick = allow_stick_now ? conditionStick(eff.raw_rc[1]) : 0.0;
+    const double thr_stick = (allow_stick_now && throttle_stick_unlocked_)
+        ? conditionThrottleStick(eff.raw_rc[2])
+        : 0.0;
+    const double yaw_stick = allow_stick_now ? conditionStick(eff.raw_rc[3]) : 0.0;
     const bool any_xyz_stick = (roll_stick != 0.0 || pitch_stick != 0.0 || thr_stick != 0.0);
 
     const double yaw_now = yawFromQuat(eff.attitude_world_body);
@@ -565,6 +821,7 @@ AcroControllerOutput AcroTrajectoryController::update(
     if (have_z_source_ && prev_z_source_kalman_ != eff.use_vertical_kalman) {
         const double dz_switch = eff.position_world.z() - prev_pos_z_;
         carrot_pos_.z() += dz_switch;
+        land_pos_.z() += dz_switch;
         z_source_offset_ += dz_switch;
     }
     have_z_source_ = true;
@@ -581,7 +838,85 @@ AcroControllerOutput AcroTrajectoryController::update(
     bool shield_braking = false;
     double esdf_dist_m = 2.0;
 
-    if (stick_override_) {
+    if (mode_ == ControlMode::kTakeoff) {
+        auto cur_ref = takeoff_traj_.sample(takeoff_traj_t_);
+        cur_ref.position.z() += z_source_offset_;
+        const double pos_err = (cur_ref.position - eff.position_world).norm();
+        if (pos_err <= config_.pause_error_m) {
+            takeoff_traj_t_ = std::min(takeoff_traj_t_ + dt, takeoff_traj_.duration());
+        }
+        refs = takeoff_traj_.sampleHorizon(
+            takeoff_traj_t_, config_.mpc.horizon, config_.mpc.step);
+        for (auto& r : refs) {
+            r.position.z() += z_source_offset_;
+        }
+        const double target_z
+            = takeoff_traj_.sample(takeoff_traj_.duration()).position.z()
+            + z_source_offset_;
+        if (takeoff_traj_t_ >= takeoff_traj_.duration()) {
+            takeoff_climb_settle_s_ += dt;
+            if (std::fabs(eff.position_world.z() - target_z) <= 0.15
+                || takeoff_climb_settle_s_ >= 0.6) {
+                mode_ = ControlMode::kVelocity;
+                output.mode = mode_;
+                throttle_neutral_us_ = std::clamp(
+                    rc_.pulse_from_throttle(effectiveHoverThrottle()), 1200.0, 1600.0);
+                throttle_stick_unlocked_ = false;
+                output.throttle_stick_unlocked = false;
+                land_trigger_timer_s_ = 0.0;
+                const Eigen::Vector3d anchor_pos(
+                    takeoff_anchor_pos_.x(), takeoff_anchor_pos_.y(), target_z);
+                anchorTrajectory(eff, true, &anchor_pos, &takeoff_anchor_yaw_);
+            }
+        }
+    } else if (mode_ == ControlMode::kLand) {
+        const double z_now = eff.tof_valid ? eff.tof_height_m : eff.position_world.z();
+        const double v_desc = (z_now > 0.25)
+            ? config_.land_descent_mps
+            : std::min(config_.land_descent_mps, 0.15);
+        land_pos_.z() = std::max(
+            land_pos_.z() - v_desc * dt, eff.position_world.z() - 0.35);
+
+        const bool low_alt
+            = (eff.tof_valid && eff.tof_height_m <= config_.land_touchdown_z_m)
+            || (!eff.tof_valid && eff.position_world.z() <= config_.land_touchdown_z_m);
+        const bool slow_vz = std::fabs(eff.velocity_world.z()) <= config_.land_touchdown_vz_mps;
+        if ((low_alt && slow_vz)
+            || (land_pos_.z() <= eff.position_world.z() - 0.25 && slow_vz)) {
+            land_touchdown_timer_s_ += dt;
+        } else {
+            land_touchdown_timer_s_ = 0.0;
+        }
+        if (land_touchdown_timer_s_ >= config_.land_touchdown_hold_s) {
+            land_touched_down_ = true;
+            auto ch = sanitizeChannels(eff.raw_rc);
+            ch[0] = 1500;
+            ch[1] = 1500;
+            ch[2] = 1000;
+            ch[3] = 1500;
+            last_rates_.setZero();
+            last_throttle_ = 0.0;
+            have_last_throttle_ = true;
+            output.channels = ch;
+            output.send_rc = true;
+            output.throttle = 0.0;
+            output.thrust_accel = 0.0;
+            output.land_touched_down = true;
+            return output;
+        }
+        refs.reserve(static_cast<std::size_t>(config_.mpc.horizon));
+        for (int k = 0; k < config_.mpc.horizon; ++k) {
+            MpcReference r;
+            r.position = Eigen::Vector3d(
+                land_pos_.x(), land_pos_.y(),
+                land_pos_.z() - static_cast<double>(k) * config_.mpc.step * v_desc);
+            r.velocity = Eigen::Vector3d(0.0, 0.0, -v_desc);
+            r.acceleration.setZero();
+            r.yaw = land_yaw_;
+            r.yaw_rate = 0.0;
+            refs.push_back(r);
+        }
+    } else if (stick_override_) {
         const double c = std::cos(yaw_now);
         const double s = std::sin(yaw_now);
         // Pitch+ = forward (+x_body), Roll+ = right (-y_body in FLU).
@@ -670,7 +1005,11 @@ AcroControllerOutput AcroTrajectoryController::update(
     }
 
     // Slow vertical acceleration trim compensates residual thrust_to_accel error.
-    if (mode_ == ControlMode::kVelocity && config_.ki_accel_z > 0.0 && !shield_braking) {
+    if ((mode_ == ControlMode::kVelocity
+            || (mode_ == ControlMode::kTakeoff
+                && takeoff_phase_ == TakeoffPhase::kClimb
+                && eff.position_world.z() >= config_.min_height_m))
+        && config_.ki_accel_z > 0.0 && !shield_braking) {
         const double ez = std::clamp(refs[0].position.z() - eff.position_world.z(), -0.5, 0.5);
         accel_z_trim_ = std::clamp(
             accel_z_trim_ + config_.ki_accel_z * ez * dt,

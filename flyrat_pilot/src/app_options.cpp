@@ -40,6 +40,9 @@ void printUsage(const char* program)
         << "  --acro-max-rate-dps D  Betaflight linear ACRO rate at full stick (default 400)\n"
         << "  --esdf-d-slow M        ESDF slowdown distance (default 1.00)\n"
         << "  --esdf-d-stop M        ESDF hard-stop distance (default 0.45)\n"
+        << "  --takeoff-height M     ground auto-takeoff height in m, 0 disables (default 0.80)\n"
+        << "  --no-auto-takeoff      disable ground auto-takeoff in acro mode\n"
+        << "  --no-auto-land         disable low-throttle auto-land in acro mode\n"
         << "  --no-vertical-kalman   disable decoupled 1D VerticalKalmanFilter Z/Vz aiding\n"
         << "  --hover-throttle X     hover throttle 0..1 (default 0.35)\n"
         << "  --vbat-ref V           3S ref voltage for thrust FF, 0 disables (default 11.4)\n"
@@ -167,6 +170,15 @@ Options parseOptions(int argc, char** argv)
             options.esdf_d_slow_m = std::stod(value("--esdf-d-slow"));
         } else if (arg == "--esdf-d-stop") {
             options.esdf_d_stop_m = std::stod(value("--esdf-d-stop"));
+        } else if (arg == "--takeoff-height") {
+            options.takeoff_height_m = std::stod(value("--takeoff-height"));
+            if (options.takeoff_height_m == 0.0) {
+                options.auto_takeoff = false;
+            }
+        } else if (arg == "--no-auto-takeoff") {
+            options.auto_takeoff = false;
+        } else if (arg == "--no-auto-land") {
+            options.auto_land = false;
         } else if (arg == "--use-vertical-kalman") {
             options.use_vertical_kalman = true;
         } else if (arg == "--no-vertical-kalman") {
@@ -356,7 +368,8 @@ Options parseOptions(int argc, char** argv)
         throw std::runtime_error("trajectory mode must be hover, line, or square");
     }
     if (options.trajectory_span_m <= 0.1 || options.acro_max_rate_dps < 50.0
-        || options.esdf_d_stop_m < 0.1 || options.esdf_d_slow_m <= options.esdf_d_stop_m) {
+        || options.esdf_d_stop_m < 0.1 || options.esdf_d_slow_m <= options.esdf_d_stop_m
+        || options.takeoff_height_m < 0.0 || options.takeoff_height_m > 3.0) {
         throw std::runtime_error("invalid acro/trajectory/esdf parameters");
     }
     if (options.control_stage != "alt" && options.control_stage != "forward" &&

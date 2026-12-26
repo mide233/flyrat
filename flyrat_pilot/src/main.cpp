@@ -391,6 +391,9 @@ int main(int argc, char** argv)
                 acro_cfg.full_stick_rate_dps = options.acro_max_rate_dps;
                 acro_cfg.shield.d_slow_m = options.esdf_d_slow_m;
                 acro_cfg.shield.d_stop_m = options.esdf_d_stop_m;
+                acro_cfg.enable_auto_takeoff = options.auto_takeoff;
+                acro_cfg.takeoff_height_m = options.takeoff_height_m;
+                acro_cfg.enable_auto_land = options.auto_land;
                 acro_cfg.hover_throttle = options.hover_throttle;
                 acro_cfg.vbat_ref_v = options.vbat_ref_v;
                 acro_cfg.vbat_comp = options.vbat_ref_v > 0.0;
@@ -450,7 +453,7 @@ int main(int argc, char** argv)
                                    "thrust_accel,throttle,yaw_pulse,tof_valid,"
                                    "tof_height,shield_braking,roll_pulse,pitch_pulse,"
                                    "throttle_pulse,z_odom,esdf_dist_m,solve_ms,"
-                                   "vbat_v,vbat_scale\n"
+                                   "vbat_v,vbat_scale,thrust_to_accel,rc_thr_pulse,thr_unlocked\n"
                                 << std::flush;
                 } else {
                     control_log << std::setprecision(17)

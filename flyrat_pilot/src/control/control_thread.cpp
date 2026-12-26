@@ -35,6 +35,10 @@ void run_control_thread(const ControlThreadContext& ctx)
     bool aux_high_reported = false;
     double last_raw_log_s = 0.0;
     double last_block_log_s = 0.0;
+    bool prev_takeoff_aborted = false;
+    bool prev_land_touched_down = false;
+    bool prev_thr_unlocked = true;
+    flyrat::pilot::ControlMode prev_acro_mode = flyrat::pilot::ControlMode::kManual;
     while (!(*ctx.stop) && !(*ctx.control_stop)) {
         const auto cycle_start = Clock::now();
         const double now_s = std::chrono::duration<double>(
@@ -300,6 +304,32 @@ void run_control_thread(const ControlThreadContext& ctx)
                           << " |v|=" << ain.velocity_world.norm()
                           << " vio_valid=" << (ain.vio_valid ? 1 : 0) << ")\n";
             }
+            if (aout.mode != prev_acro_mode) {
+                std::cerr << "control: ACRO mode "
+                          << flyrat::pilot::controlModeName(prev_acro_mode)
+                          << " -> " << flyrat::pilot::controlModeName(aout.mode)
+                          << " (z=" << ain.position_world.z()
+                          << " tof=" << ain.tof_height_m
+                          << " thr_unlocked=" << (aout.throttle_stick_unlocked ? 1 : 0)
+                          << ")\n";
+                prev_acro_mode = aout.mode;
+            }
+            if (aout.takeoff_aborted && !prev_takeoff_aborted) {
+                std::cerr << "control: ACRO ground takeoff ABORTED (latched until AUX4 low or disarm)"
+                          << " (z=" << ain.position_world.z()
+                          << " tof=" << ain.tof_height_m << ")\n";
+            }
+            prev_takeoff_aborted = aout.takeoff_aborted;
+            if (aout.land_touched_down && !prev_land_touched_down) {
+                std::cerr << "control: ACRO auto-land TOUCHDOWN (idle latched until AUX4 low or disarm)\n";
+            }
+            prev_land_touched_down = aout.land_touched_down;
+            if (aout.throttle_stick_unlocked && !prev_thr_unlocked
+                && aout.mode == flyrat::pilot::ControlMode::kVelocity) {
+                std::cerr << "control: ACRO throttle stick unlocked in hover band"
+                          << " (raw_thr=" << ain.raw_rc[2] << " us)\n";
+            }
+            prev_thr_unlocked = aout.throttle_stick_unlocked;
             if (!ctx.options->control_dry_run && aout.send_rc) {
                 ctx.msp->send_rc(std::vector<std::uint16_t>(
                     aout.channels.begin(), aout.channels.end()));
@@ -325,7 +355,9 @@ void run_control_thread(const ControlThreadContext& ctx)
                     << aout.channels[0] << ',' << aout.channels[1] << ','
                     << aout.channels[2] << ',' << ain.position_world.z() << ','
                     << aout.esdf_dist_m << ',' << aout.solve_time_ms << ','
-                    << aout.vbat_v << ',' << aout.vbat_scale << '\n';
+                    << aout.vbat_v << ',' << aout.vbat_scale << ','
+                    << aout.thrust_to_accel << ',' << ain.rc_throttle_pulse << ','
+                    << (aout.throttle_stick_unlocked ? 1 : 0) << '\n';
                 if (++log_counter % 10 == 0) {
                     (*ctx.control_log).flush();
                 }

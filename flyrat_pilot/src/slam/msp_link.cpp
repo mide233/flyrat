@@ -86,11 +86,14 @@ std::unique_ptr<flyrat::MspInteract> make_msp_link(const MspLinkContext& context
         });
     msp->set_rc_callback(
         [control_p](const flyrat::Sample<flyrat::RcFrame>& sample) {
-            if (sample.value.channels.size() < 3) {
+            // Betaflight MSP_RC (105) returns internal rcData[] in AERT order
+            // ([0]=Roll, [1]=Pitch, [2]=Yaw, [3]=Throttle), unlike
+            // MSP_RAW_RC_ORIGINAL / MSP_SET_RAW_RC which use AETR.
+            if (sample.value.channels.size() < 4) {
                 return;
             }
             std::lock_guard<std::mutex> lock(control_p->mutex);
-            control_p->state.rc_throttle_pulse = sample.value.channels[2];
+            control_p->state.rc_throttle_pulse = sample.value.channels[3];
             control_p->state.rc_valid = true;
             control_p->state.rc_stamp_s
                 = std::chrono::duration<double>(

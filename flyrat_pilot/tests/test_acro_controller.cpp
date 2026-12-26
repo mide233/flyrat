@@ -878,6 +878,345 @@ void testNaturalHoverStickEngage()
         "raising throttle from 1350 to 1500 us climbs cleanly");
 }
 
+void stepGroundSim(QuadSim& sim, const Eigen::Vector3d& omega_cmd,
+    double throttle_cmd, double dt)
+{
+    sim.step(omega_cmd, throttle_cmd, dt);
+    if (sim.pos.z() < 0.0) {
+        sim.pos.z() = 0.0;
+        if (sim.vel.z() < 0.0) {
+            sim.vel.z() = 0.0;
+        }
+        sim.vel.x() = 0.0;
+        sim.vel.y() = 0.0;
+        sim.att = Eigen::Quaterniond::Identity();
+        sim.omega.setZero();
+    }
+}
+
+void testGroundAutoTakeoffAndStickUnlock()
+{
+    auto cfg = flyrat::pilot::AcroTrajectoryController::defaultIndoorConfig();
+    cfg.trajectory_mode = "hover";
+    cfg.enable_auto_takeoff = true;
+    cfg.takeoff_height_m = 0.80;
+    flyrat::pilot::AcroTrajectoryController ctrl(cfg);
+
+    QuadSim sim;
+    sim.pos = Eigen::Vector3d(0.0, 0.0, 0.0);
+    sim.vel.setZero();
+    sim.att = Eigen::Quaterniond::Identity();
+    sim.omega.setZero();
+    sim.thrust_accel = 0.0;
+    sim.hover_thr_true = 0.35;
+    sim.vbat = 11.4;
+
+    constexpr double dt = 0.01;
+    double now_s = 1.0;
+    bool saw_takeoff = false;
+    bool saw_velocity = false;
+    bool saw_unlocked_early = false;
+    double max_z_after_vel = 0.0;
+    double min_z_after_vel = 10.0;
+    int vel_ticks = 0;
+
+    // 1) Rest on floor with throttle at bottom (1000 us); flip AUX4 high at tick 5.
+    // Keep throttle at 1000 us for 3 s after reaching kVelocity to verify bottom-stick lockout.
+    for (int i = 0; i < 800; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = (i >= 5);
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = sim.pos;
+        in.velocity_world = sim.vel;
+        in.attitude_world_body = sim.att;
+        in.body_rates_flu = sim.omega;
+        in.body_accel_z_valid = true;
+        in.body_accel_z = std::max(sim.thrust_accel, 9.80665 * (sim.pos.z() <= 0.001));
+        in.tof_valid = (sim.pos.z() > 0.06);
+        in.tof_height_m = sim.pos.z();
+        in.tof_stamp_s = now_s;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, 1000, 1500);
+        const auto out = ctrl.update(in);
+        if (out.mode == flyrat::pilot::ControlMode::kTakeoff) {
+            saw_takeoff = true;
+        }
+        if (out.mode == flyrat::pilot::ControlMode::kVelocity) {
+            saw_velocity = true;
+            if (out.throttle_stick_unlocked) {
+                saw_unlocked_early = true;
+            }
+            max_z_after_vel = std::max(max_z_after_vel, sim.pos.z());
+            min_z_after_vel = std::min(min_z_after_vel, sim.pos.z());
+            ++vel_ticks;
+        }
+        if (out.send_rc) {
+            stepGroundSim(sim, out.body_rates_cmd, out.throttle, dt);
+        }
+        now_s += dt;
+        if (vel_ticks >= 300) {
+            break;
+        }
+    }
+    std::printf("[auto-takeoff] saw_takeoff=%d saw_vel=%d vel_ticks=%d z=[%.3f, %.3f] unlocked_early=%d\n",
+        saw_takeoff ? 1 : 0, saw_velocity ? 1 : 0, vel_ticks,
+        min_z_after_vel, max_z_after_vel, saw_unlocked_early ? 1 : 0);
+    check(saw_takeoff, "ground AUX4 enters kTakeoff");
+    check(saw_velocity && vel_ticks >= 300, "auto-takeoff transitions cleanly to kVelocity");
+    check(!saw_unlocked_early, "bottom throttle 1000 us stays locked in kVelocity");
+    check(std::fabs(max_z_after_vel - 0.80) < 0.08
+            && std::fabs(min_z_after_vel - 0.80) < 0.08,
+        "hover at 0.80 m holds within 8 cm despite bottom throttle stick");
+
+    // 2) Move throttle stick into hover band (1350 us) -> unlocks cleanly!
+    bool unlocked = false;
+    for (int i = 0; i < 20; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = true;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = sim.pos;
+        in.velocity_world = sim.vel;
+        in.attitude_world_body = sim.att;
+        in.body_rates_flu = sim.omega;
+        in.body_accel_z_valid = true;
+        in.body_accel_z = sim.thrust_accel;
+        in.tof_valid = true;
+        in.tof_height_m = sim.pos.z();
+        in.tof_stamp_s = now_s;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
+        const auto out = ctrl.update(in);
+        unlocked |= out.throttle_stick_unlocked;
+        stepGroundSim(sim, out.body_rates_cmd, out.throttle, dt);
+        now_s += dt;
+    }
+    check(unlocked, "throttle stick unlocks when moved into hover band (~1350 us)");
+
+    // 3) Push throttle up to 1550 us -> climbs above 0.88 m!
+    for (int i = 0; i < 120; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = true;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = sim.pos;
+        in.velocity_world = sim.vel;
+        in.attitude_world_body = sim.att;
+        in.body_rates_flu = sim.omega;
+        in.body_accel_z_valid = true;
+        in.body_accel_z = sim.thrust_accel;
+        in.tof_valid = true;
+        in.tof_height_m = sim.pos.z();
+        in.tof_stamp_s = now_s;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, 1550, 1500);
+        const auto out = ctrl.update(in);
+        stepGroundSim(sim, out.body_rates_cmd, out.throttle, dt);
+        now_s += dt;
+    }
+    std::printf("[auto-takeoff-climb] final_z=%.3f m\n", sim.pos.z());
+    check(sim.pos.z() > 0.88, "unlocked throttle stick climbs cleanly above 0.88 m");
+}
+
+void testGroundTakeoffAbortAndTiltGate()
+{
+    auto cfg = flyrat::pilot::AcroTrajectoryController::defaultIndoorConfig();
+    cfg.enable_auto_takeoff = true;
+    cfg.takeoff_height_m = 0.80;
+    flyrat::pilot::AcroTrajectoryController ctrl(cfg);
+
+    constexpr double dt = 0.01;
+    double now_s = 1.0;
+
+    // (a) Tilted 20 deg on floor -> blocked from entering kWait/kTakeoff.
+    const Eigen::Quaterniond tilted(
+        Eigen::AngleAxisd(20.0 * 3.14159265358979323846 / 180.0, Eigen::Vector3d::UnitX()));
+    bool blocked = false;
+    bool stayed_manual = true;
+    for (int i = 0; i < 40; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = true;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = Eigen::Vector3d::Zero();
+        in.velocity_world = Eigen::Vector3d::Zero();
+        in.attitude_world_body = tilted;
+        in.tof_valid = false;
+        in.vbat_valid = true;
+        in.vbat_v = 11.4;
+        in.raw_rc = makeRawRc(1500, 1500, 1000, 1500);
+        const auto out = ctrl.update(in);
+        blocked |= out.engage_blocked_vio;
+        stayed_manual &= (out.mode == flyrat::pilot::ControlMode::kManual);
+        now_s += dt;
+    }
+    check(blocked && stayed_manual, "20 deg ground tilt blocks auto-takeoff");
+
+    // (b) Held down on floor (never lifts off) -> aborts at max spool throttle and latches!
+    bool saw_abort = false;
+    bool stayed_latched = true;
+    bool abort_send_rc = false;
+    for (int i = 0; i < 250; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = true;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = Eigen::Vector3d::Zero();
+        in.velocity_world = Eigen::Vector3d::Zero();
+        in.attitude_world_body = Eigen::Quaterniond::Identity();
+        in.tof_valid = false;
+        in.vbat_valid = true;
+        in.vbat_v = 11.4;
+        in.raw_rc = makeRawRc(1500, 1500, 1000, 1500);
+        const auto out = ctrl.update(in);
+        if (out.takeoff_aborted) {
+            saw_abort = true;
+            stayed_latched &= (out.mode == flyrat::pilot::ControlMode::kManual);
+            abort_send_rc |= out.send_rc;
+        }
+        now_s += dt;
+    }
+    check(saw_abort && stayed_latched && !abort_send_rc,
+        "held-down spool aborts safely and stays latched in kManual");
+
+    // (c) Dropping AUX4 low clears the abort latch!
+    flyrat::pilot::AcroControllerInput low;
+    low.now_s = now_s;
+    low.dt_s = dt;
+    low.msp_active = false;
+    low.msp_valid = true;
+    low.armed = true;
+    low.vio_valid = true;
+    low.raw_rc = makeRawRc(1500, 1500, 1000, 1500);
+    const auto out_low = ctrl.update(low);
+    check(!out_low.takeoff_aborted, "AUX4 low clears takeoff abort latch");
+}
+
+void testAutoLandAndCancel()
+{
+    auto cfg = flyrat::pilot::AcroTrajectoryController::defaultIndoorConfig();
+    cfg.trajectory_mode = "hover";
+    cfg.enable_auto_takeoff = true;
+    cfg.enable_auto_land = true;
+    cfg.takeoff_height_m = 0.80;
+    flyrat::pilot::AcroTrajectoryController ctrl(cfg);
+
+    QuadSim sim;
+    sim.pos = Eigen::Vector3d(0.0, 0.0, 0.0);
+    sim.vel.setZero();
+    sim.att = Eigen::Quaterniond::Identity();
+    sim.omega.setZero();
+    sim.thrust_accel = 0.0;
+    sim.hover_thr_true = 0.35;
+    sim.vbat = 11.4;
+
+    constexpr double dt = 0.01;
+    double now_s = 1.0;
+
+    auto tick = [&](bool msp_active, std::uint16_t thr_us) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = msp_active;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = sim.pos;
+        in.velocity_world = sim.vel;
+        in.attitude_world_body = sim.att;
+        in.body_rates_flu = sim.omega;
+        in.body_accel_z_valid = true;
+        in.body_accel_z = std::max(sim.thrust_accel, 9.80665 * (sim.pos.z() <= 0.001));
+        in.tof_valid = (sim.pos.z() > 0.06);
+        in.tof_height_m = sim.pos.z();
+        in.tof_stamp_s = now_s;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, thr_us, 1500);
+        const auto out = ctrl.update(in);
+        if (out.send_rc) {
+            stepGroundSim(sim, out.body_rates_cmd, out.throttle, dt);
+        }
+        now_s += dt;
+        return out;
+    };
+
+    // Take off to 0.80 m
+    for (int i = 0; i < 600; ++i) {
+        const auto out = tick(i >= 5, 1000);
+        if (out.mode == flyrat::pilot::ControlMode::kVelocity && i > 200) {
+            break;
+        }
+    }
+    // Unlock throttle stick in hover band (1350 us)
+    for (int i = 0; i < 30; ++i) {
+        tick(true, 1350);
+    }
+    // Hold low throttle (1050 us) for 1.2 s -> enter kLand
+    bool entered_land = false;
+    for (int i = 0; i < 150; ++i) {
+        const auto out = tick(true, 1050);
+        if (out.mode == flyrat::pilot::ControlMode::kLand) {
+            entered_land = true;
+            break;
+        }
+    }
+    check(entered_land, "holding throttle low after unlock triggers kLand");
+
+    // Cancel landing mid-descent by pushing throttle back to hover (1350 us)
+    bool cancelled = false;
+    for (int i = 0; i < 30; ++i) {
+        const auto out = tick(true, 1350);
+        if (out.mode == flyrat::pilot::ControlMode::kVelocity) {
+            cancelled = true;
+            break;
+        }
+    }
+    check(cancelled, "pushing throttle to hover cancels kLand back to kVelocity");
+
+    // Trigger kLand again and let it descend smoothly to touchdown
+    bool touched_down = false;
+    std::uint16_t td_pulse = 1500;
+    double td_thr = 1.0;
+    for (int i = 0; i < 800; ++i) {
+        const auto out = tick(true, 1050);
+        if (out.land_touched_down) {
+            touched_down = true;
+            td_pulse = out.channels[2];
+            td_thr = out.throttle;
+            break;
+        }
+    }
+    // Verify latched idle stays at 1000 us while AUX4 remains high
+    const auto out_after = tick(true, 1350);
+    std::printf("[auto-land] touched_down=%d final_z=%.3f td_pulse=%u after_pulse=%u\n",
+        touched_down ? 1 : 0, sim.pos.z(),
+        static_cast<unsigned>(td_pulse), static_cast<unsigned>(out_after.channels[2]));
+    check(touched_down && td_pulse == 1000 && td_thr == 0.0,
+        "auto-land touches down smoothly and cuts throttle to idle 1000 us");
+    check(out_after.land_touched_down && out_after.channels[2] == 1000,
+        "auto-land stays latched at idle while AUX4 remains high");
+}
+
 } // namespace
 
 int main()
@@ -887,6 +1226,9 @@ int main()
     testPreEngageVioHealthInterlock();
     testOnlinePhysicsThrustEstimation();
     testNaturalHoverStickEngage();
+    testGroundAutoTakeoffAndStickUnlock();
+    testGroundTakeoffAbortAndTiltGate();
+    testAutoLandAndCancel();
     testStickOverrideLocksOnceAndDelayedHover();
     testSquareOmmpcTracking();
     testEsdfWallBraking();

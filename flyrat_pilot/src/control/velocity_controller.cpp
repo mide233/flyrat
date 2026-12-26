@@ -79,6 +79,10 @@ const char* controlModeName(ControlMode mode)
         return "velocity";
     case ControlMode::kHold:
         return "hold";
+    case ControlMode::kTakeoff:
+        return "takeoff";
+    case ControlMode::kLand:
+        return "land";
     }
     return "unknown";
 }
@@ -813,6 +817,8 @@ VelocityControllerOutput VelocityController::update(
         }
         break;
     case ControlMode::kHold:
+    case ControlMode::kTakeoff:
+    case ControlMode::kLand:
         break;
     }
 

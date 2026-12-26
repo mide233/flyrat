@@ -91,6 +91,28 @@ struct AcroControllerConfig {
     double vio_timeout_s = 0.2;
     double raw_timeout_s = 0.1;
 
+    // Ground auto-takeoff (triggered when AUX4 goes high while resting on floor).
+    bool enable_auto_takeoff = true;
+    double takeoff_height_m = 0.80;
+    double takeoff_ground_max_z_m = 0.22;
+    double takeoff_max_tilt_deg = 12.0;
+    double takeoff_idle_throttle = 0.14;
+    double takeoff_spool_rate_per_s = 0.28;
+    double takeoff_liftoff_tof_m = 0.10;
+    double takeoff_max_spool_throttle = 0.55;
+    double takeoff_spool_timeout_s = 2.5;
+    double takeoff_climb_mps = 0.45;
+    double takeoff_climb_accel_mps2 = 0.60;
+
+    // Auto-land (hold throttle stick low after unlocking in kVelocity).
+    bool enable_auto_land = true;
+    std::uint16_t land_trigger_pulse_us = 1080;
+    double land_trigger_hold_s = 1.0;
+    double land_descent_mps = 0.25;
+    double land_touchdown_z_m = 0.09;
+    double land_touchdown_vz_mps = 0.15;
+    double land_touchdown_hold_s = 0.25;
+
     // Test hook: forces fallback to Se3GeometricController even if OSQP solves.
     bool force_se3_fallback = false;
     bool ignore_armed = false;
@@ -116,7 +138,7 @@ struct AcroControllerInput {
     bool body_accel_z_valid = false;
     double body_accel_z = 0.0; // bias-corrected body FLU +z specific force (m/s^2)
     bool rc_throttle_valid = false;
-    std::uint16_t rc_throttle_pulse = 1500; // live FC MSP_RC[2] (1000..2000 us)
+    std::uint16_t rc_throttle_pulse = 1500; // live FC MSP_RC[3] (AERT order, 1000..2000 us)
 
     bool fc_attitude_valid = false;
     Eigen::Quaterniond fc_attitude_world_body = Eigen::Quaterniond::Identity();
@@ -142,6 +164,9 @@ struct AcroControllerOutput {
     bool stick_override = false;
     bool shield_braking = false;
     bool engage_blocked_vio = false;
+    bool throttle_stick_unlocked = true;
+    bool takeoff_aborted = false;
+    bool land_touched_down = false;
     std::array<std::uint16_t, 16> channels {};
 
     Eigen::Vector3d pos_ref = Eigen::Vector3d::Zero();
@@ -175,12 +200,19 @@ private:
     double conditionStick(std::uint16_t pulse) const;
     double conditionThrottleStick(std::uint16_t pulse) const;
     bool vioHealthyForEngage(const AcroControllerInput& input) const;
+    bool isOnGroundForTakeoff(const AcroControllerInput& input) const;
+    bool groundTakeoffSafe(const AcroControllerInput& input) const;
+    void startGroundTakeoff(const AcroControllerInput& input);
+    void enterLand(const AcroControllerInput& input);
     void updateThrustModel(const AcroControllerInput& input, bool armed, double dt);
     void updateVbatScale(const AcroControllerInput& input, double dt);
     void updateTofVelocity(const AcroControllerInput& input);
     void enterManual();
     void enterHold(const AcroControllerInput& input);
-    void anchorTrajectory(const AcroControllerInput& input);
+    void anchorTrajectory(const AcroControllerInput& input,
+        bool preserve_flight_state = false,
+        const Eigen::Vector3d* override_anchor = nullptr,
+        const double* override_yaw = nullptr);
     double effectiveHoverThrottle() const;
     std::array<std::uint16_t, 16> mapCommandToChannels(
         const std::array<std::uint16_t, 16>& raw,
@@ -244,6 +276,24 @@ private:
     bool have_last_raw_rc_ = false;
     std::array<std::uint16_t, 16> last_raw_rc_ { 1500, 1500, 1500, 1500,
         1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500 };
+
+    enum class TakeoffPhase { kSpool, kClimb };
+    TakeoffPhase takeoff_phase_ = TakeoffPhase::kSpool;
+    double takeoff_start_s_ = 0.0;
+    double takeoff_spool_thr_ = 0.0;
+    Eigen::Vector3d takeoff_anchor_pos_ = Eigen::Vector3d::Zero();
+    double takeoff_anchor_yaw_ = 0.0;
+    SmoothTrajectory takeoff_traj_;
+    double takeoff_traj_t_ = 0.0;
+    double takeoff_climb_settle_s_ = 0.0;
+    bool takeoff_aborted_ = false;
+    bool throttle_stick_unlocked_ = true;
+
+    double land_trigger_timer_s_ = 0.0;
+    Eigen::Vector3d land_pos_ = Eigen::Vector3d::Zero();
+    double land_yaw_ = 0.0;
+    double land_touchdown_timer_s_ = 0.0;
+    bool land_touched_down_ = false;
 };
 
 } // namespace flyrat::pilot
