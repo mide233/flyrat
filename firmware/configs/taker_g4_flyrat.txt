@@ -33,6 +33,7 @@ set dyn_notch_q = 500
 set acc_calibration = 18,-43,24,1
 set min_check = 1090
 set serialrx_provider = SBUS
+set serialrx_halfduplex = ON
 set msp_override_channels_mask = 15
 set motor_idle = 950
 set dshot_bidir = ON
