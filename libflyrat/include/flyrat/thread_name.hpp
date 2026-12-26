@@ -17,6 +17,7 @@ namespace flyrat {
 
 enum class ThreadRole {
     kRealtimeIo,   // 200 Hz MSP + 50 Hz SCHED_FIFO control loop
+    kControlMpc,   // 100 Hz ACRO Ommpc/OSQP control loop (needs big core)
     kSensorIo,     // Camera V4L2 capture, JPEG decode, ToF reader
     kLoopMapper,   // Async DBoW2 BRIEF + Ceres 4-DoF PGO + elevation grid
     kSlamFrontend, // OpenVINS frontend + OpenCV workers
@@ -132,6 +133,7 @@ inline bool pinThreadForRole(ThreadRole role)
     if (topo.heterogeneous && !topo.big_cores.empty() && !topo.little_cores.empty()) {
         switch (role) {
         case ThreadRole::kSlamFrontend:
+        case ThreadRole::kControlMpc:
             return pinThreadToCoreList(topo.big_cores);
         case ThreadRole::kRealtimeIo:
             return pinThreadToCoreList({ topo.little_cores[0] });
@@ -159,6 +161,7 @@ inline bool pinThreadForRole(ThreadRole role)
     }
     switch (role) {
     case ThreadRole::kRealtimeIo:
+    case ThreadRole::kControlMpc:
         return pinThreadToCores({ 0 });
     case ThreadRole::kSensorIo:
         return pinThreadToCores({ 0, 1 });

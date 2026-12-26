@@ -64,23 +64,28 @@ SafetyShieldOutput SafetyShield::filter(
         const double g_norm = grad_eff.norm();
         if (g_norm > 1e-3 && d_eff < config_.d_slow_m) {
             const Eigen::Vector3d n = grad_eff / g_norm; // points toward free space
-            const double v_toward = out.velocity_world.dot(n);
-            if (v_toward < 0.0) {
-                const double s = slowdownFactor(d_eff);
-                min_scale = std::min(min_scale, s);
-                // Scale only the inward component; keep tangential & retreat free.
-                out.velocity_world -= (1.0 - s) * v_toward * n;
-                if (s < 0.99) {
-                    out.braking = true;
+            // Ignore floor-dominated normals so low-altitude indoor hover does
+            // not continuously trip lateral braking; step 3 handles [min_z, max_z].
+            const bool floor_dominated = (n.z() > 0.70);
+            if (!floor_dominated) {
+                const double v_toward = out.velocity_world.dot(n);
+                if (v_toward < 0.0) {
+                    const double s = slowdownFactor(d_eff);
+                    min_scale = std::min(min_scale, s);
+                    // Scale only the inward component; keep tangential & retreat free.
+                    out.velocity_world -= (1.0 - s) * v_toward * n;
+                    if (s < 0.99) {
+                        out.braking = true;
+                    }
                 }
-            }
-            if (d_eff < config_.d_repulse_m && config_.d_repulse_m > 1e-3) {
-                const double rep = std::clamp(
-                    (config_.d_repulse_m - d_eff) / config_.d_repulse_m, 0.0, 1.0)
-                    * config_.max_repulse_mps;
-                out.velocity_world += rep * n;
-                out.braking = true;
-                min_scale = std::min(min_scale, 0.0);
+                if (d_eff < config_.d_repulse_m && config_.d_repulse_m > 1e-3) {
+                    const double rep = std::clamp(
+                        (config_.d_repulse_m - d_eff) / config_.d_repulse_m, 0.0, 1.0)
+                        * config_.max_repulse_mps;
+                    out.velocity_world += rep * n;
+                    out.braking = true;
+                    min_scale = std::min(min_scale, 0.0);
+                }
             }
         }
     }

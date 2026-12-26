@@ -77,6 +77,28 @@ int main()
     check(tof_out.braking && tof_out.velocity_world.x() <= 1e-6,
         "raw forward ToF guard stops forward velocity at 0.40 m");
 
+    // 6) Floor-dominated ESDF normal must not trigger braking during low hover.
+    mapping::LocalOccupancyGrid floor_grid;
+    const Eigen::Vector3d f_origin(0.05, 0.05, 0.55);
+    std::vector<Eigen::Vector3d> floor_pts;
+    for (int ix = -10; ix <= 10; ++ix) {
+        for (int iy = -10; iy <= 10; ++iy) {
+            floor_pts.emplace_back(ix * 0.10 + 0.05, iy * 0.10 + 0.05, 0.05);
+        }
+    }
+    floor_grid.integrateScan(f_origin, floor_pts);
+    floor_grid.integrateScan(f_origin, floor_pts);
+    floor_grid.updateEsdf();
+
+    const auto hover_floor = shield.filter(
+        Eigen::Vector3d(0.05, 0.05, 0.30), Eigen::Vector3d::Zero(), 0.0, &floor_grid);
+    check(!hover_floor.braking,
+        "low hover above flat floor does not trigger ESDF braking");
+    const auto horiz_floor = shield.filter(
+        Eigen::Vector3d(0.05, 0.05, 0.30), Eigen::Vector3d(0.6, 0.0, 0.0), 0.0, &floor_grid);
+    check(!horiz_floor.braking && std::fabs(horiz_floor.velocity_world.x() - 0.6) < 1e-6,
+        "horizontal flight above flat floor is unimpeded");
+
     if (g_failures != 0) {
         std::printf("%d safety shield check(s) failed\n", g_failures);
         return 1;
