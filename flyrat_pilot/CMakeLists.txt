@@ -143,8 +143,22 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64" AND _flyrat_arm_flags)
   target_compile_options(decode_bench PRIVATE ${_flyrat_arm_flags})
 endif()
 
-# Controller maths is platform independent; test it on the host only. Cross
-# builds only need the production binary.
+# Also cross-compiled for ARM64 so we can benchmark real Cortex-A76 Ommpc
+# latency directly on the Cubie A7Z.
+add_executable(test_acro_controller
+  tests/test_acro_controller.cpp
+  src/control/acro_controller.cpp)
+target_include_directories(test_acro_controller PRIVATE src)
+target_link_libraries(test_acro_controller PRIVATE
+  flyrat::flyrat
+  flyrat::estimation
+  Threads::Threads)
+target_compile_options(test_acro_controller PRIVATE -Wall -Wextra)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64" AND _flyrat_arm_flags)
+  target_compile_options(test_acro_controller PRIVATE ${_flyrat_arm_flags})
+endif()
+
+# Controller maths is platform independent; register ctest on the host only.
 if(NOT CMAKE_CROSSCOMPILING)
   enable_testing()
   add_executable(test_velocity_controller
@@ -156,15 +170,5 @@ if(NOT CMAKE_CROSSCOMPILING)
     Eigen3::Eigen)
   target_compile_options(test_velocity_controller PRIVATE -Wall -Wextra)
   add_test(NAME test_velocity_controller COMMAND test_velocity_controller)
-
-  add_executable(test_acro_controller
-    tests/test_acro_controller.cpp
-    src/control/acro_controller.cpp)
-  target_include_directories(test_acro_controller PRIVATE src)
-  target_link_libraries(test_acro_controller PRIVATE
-    flyrat::flyrat
-    flyrat::estimation
-    Eigen3::Eigen)
-  target_compile_options(test_acro_controller PRIVATE -Wall -Wextra)
   add_test(NAME test_acro_controller COMMAND test_acro_controller)
 endif()

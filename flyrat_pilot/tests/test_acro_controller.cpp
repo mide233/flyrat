@@ -3,6 +3,7 @@
 // Full nonlinear 6-DoF rigid-body closed-loop verification of
 // AcroTrajectoryController (Ommpc primary + Se3GeometricController fallback +
 // SmoothTrajectory + SafetyShield + vbat feedforward + AUX4/VIO failsafes).
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -144,6 +145,8 @@ void testSquareOmmpcTracking()
     constexpr double dt = 0.01;
     double sq_err = 0.0;
     double solve_sum = 0.0;
+    std::vector<double> solve_times;
+    solve_times.reserve(1400);
     int n = 0;
     int fallbacks = 0;
     for (int i = 0; i < 1400; ++i) {
@@ -169,13 +172,21 @@ void testSquareOmmpcTracking()
         const double e = (out.pos_ref - sim.pos).norm();
         sq_err += e * e;
         solve_sum += out.solve_time_ms;
+        solve_times.push_back(out.solve_time_ms);
         ++n;
         now_s += dt;
     }
+    std::sort(solve_times.begin(), solve_times.end());
+    const auto pct = [&](double p) {
+        const std::size_t idx = std::min(
+            solve_times.size() - 1,
+            static_cast<std::size_t>(std::llround(p * (solve_times.size() - 1))));
+        return solve_times[idx];
+    };
     const double rms = std::sqrt(sq_err / n);
     const double avg_ms = solve_sum / n;
-    std::printf("[ommpc-square] RMS=%.4f m, avg_solve=%.3f ms, fallbacks=%d\n",
-        rms, avg_ms, fallbacks);
+    std::printf("[ommpc-square] RMS=%.4f m, solve_ms mean=%.3f p50=%.3f p95=%.3f max=%.3f, fallbacks=%d\n",
+        rms, avg_ms, pct(0.50), pct(0.95), solve_times.back(), fallbacks);
     check(rms < 0.12, "Ommpc tracks 1.0 m square within 12 cm RMS in 6-DoF sim");
     check(avg_ms < 5.0, "Ommpc average solve time < 5 ms");
     check(fallbacks == 0, "Ommpc solved every step cleanly");
@@ -282,11 +293,168 @@ void testFallbackAndVioLossLeveling()
     }
 }
 
+void testRampBumplessNoThrottleSurge()
+{
+    auto cfg = flyrat::pilot::AcroTrajectoryController::defaultIndoorConfig();
+    cfg.trajectory_mode = "hover";
+    cfg.hover_throttle = 0.35;
+    flyrat::pilot::AcroTrajectoryController ctrl(cfg);
+
+    QuadSim sim;
+    sim.vbat = 11.4;
+    sim.hover_thr_true = 0.35;
+
+    flyrat::RcMapping rc;
+    rc.full_stick_rate_dps = cfg.full_stick_rate_dps;
+    auto rateFromPulse = [&](std::uint16_t pulse) {
+        const double stick = std::clamp(
+            (static_cast<double>(pulse) - 1500.0) / 500.0, -1.0, 1.0);
+        return stick * (rc.full_stick_rate_dps * 3.14159265358979323846 / 180.0);
+    };
+
+    constexpr double dt = 0.01;
+    double now_s = 1.0;
+
+    // Phase 1: 20 manual ticks hovering at 1350 us (0.35) so bumpless learns it.
+    for (int i = 0; i < 20; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = false;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = sim.pos;
+        in.velocity_world = sim.vel;
+        in.attitude_world_body = sim.att;
+        in.body_rates_flu = sim.omega;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
+        (void)ctrl.update(in);
+        now_s += dt;
+    }
+
+    // Check 1: initial kRamp tick with off-center roll/pitch/yaw sticks and
+    // centered 1500 us throttle must blend from 1500 us (zero rate) and hover
+    // throttle (~1350 us), with zero spin/throttle shock.
+    {
+        flyrat::pilot::AcroTrajectoryController ctrl_init(cfg);
+        double t = 1.0;
+        for (int i = 0; i < 20; ++i) {
+            flyrat::pilot::AcroControllerInput in;
+            in.now_s = t;
+            in.dt_s = dt;
+            in.msp_active = false;
+            in.msp_valid = true;
+            in.armed = true;
+            in.vio_valid = true;
+            in.position_world = sim.pos;
+            in.velocity_world = sim.vel;
+            in.attitude_world_body = sim.att;
+            in.body_rates_flu = sim.omega;
+            in.vbat_valid = true;
+            in.vbat_v = sim.vbat;
+            in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
+            (void)ctrl_init.update(in);
+            t += dt;
+        }
+        bool saw_ramp_first = false;
+        for (int i = 0; i < 80; ++i) {
+            flyrat::pilot::AcroControllerInput in;
+            in.now_s = t;
+            in.dt_s = dt;
+            in.msp_active = true;
+            in.msp_valid = true;
+            in.armed = true;
+            in.vio_valid = true;
+            in.position_world = sim.pos;
+            in.velocity_world = sim.vel;
+            in.attitude_world_body = sim.att;
+            in.body_rates_flu = sim.omega;
+            in.vbat_valid = true;
+            in.vbat_v = sim.vbat;
+            in.raw_rc = (i < 51)
+                ? makeRawRc(1500, 1500, 1350, 1500)
+                : makeRawRc(1580, 1420, 1500, 1560);
+            const auto out = ctrl_init.update(in);
+            if (out.mode == flyrat::pilot::ControlMode::kRamp) {
+                saw_ramp_first = true;
+                check(out.channels[0] == 1500 && out.channels[1] == 1500
+                        && out.channels[3] == 1500,
+                    "kRamp initial tick blends roll/pitch/yaw from 1500 us (zero rate)");
+                check(out.channels[2] <= 1400,
+                    "kRamp initial tick blends throttle from hover pulse, not 1500 us");
+                break;
+            }
+            t += dt;
+        }
+        check(saw_ramp_first, "reached kRamp initial tick check");
+    }
+
+    // Phase 2: closed-loop kWait + kRamp + 200 ticks kVelocity with centered
+    // throttle stick (1500 us = 0.50), stepping QuadSim from decoded RC pulses.
+    std::uint16_t max_ramp_thr_pulse = 0;
+    double max_z_err = 0.0;
+    int wait_ticks = 0;
+    int ramp_ticks = 0;
+    int vel_ticks = 0;
+    while (vel_ticks < 200 && (wait_ticks + ramp_ticks + vel_ticks) < 400) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = true;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = sim.pos;
+        in.velocity_world = sim.vel;
+        in.attitude_world_body = sim.att;
+        in.body_rates_flu = sim.omega;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        // Pilot holds manual hover throttle (1350 us) during kWait, then
+        // centers throttle stick to 1500 us (0.50) upon entering kRamp/kVelocity.
+        in.raw_rc = (wait_ticks < 51)
+            ? makeRawRc(1500, 1500, 1350, 1500)
+            : makeRawRc(1500, 1500, 1500, 1500);
+        const auto out = ctrl.update(in);
+        if (out.mode == flyrat::pilot::ControlMode::kManual
+            || out.mode == flyrat::pilot::ControlMode::kWait) {
+            ++wait_ticks;
+        }
+        if (out.mode == flyrat::pilot::ControlMode::kRamp
+            || out.mode == flyrat::pilot::ControlMode::kVelocity) {
+            if (out.mode == flyrat::pilot::ControlMode::kRamp) {
+                ++ramp_ticks;
+                max_ramp_thr_pulse = std::max(max_ramp_thr_pulse, out.channels[2]);
+            } else {
+                ++vel_ticks;
+            }
+            const Eigen::Vector3d omega_cmd(
+                rateFromPulse(out.channels[0]),
+                rateFromPulse(out.channels[1]),
+                -rateFromPulse(out.channels[3]));
+            const double thr_cmd
+                = std::clamp((static_cast<double>(out.channels[2]) - 1000.0) / 1000.0, 0.0, 1.0);
+            sim.step(omega_cmd, thr_cmd, dt);
+            max_z_err = std::max(max_z_err, std::fabs(sim.pos.z() - 1.0));
+        }
+        now_s += dt;
+    }
+    std::printf("[ramp-bumpless] max_ramp_thr=%u us, max|z-1.0|=%.4f m (ramp=%d vel=%d)\n",
+        static_cast<unsigned>(max_ramp_thr_pulse), max_z_err, ramp_ticks, vel_ticks);
+    check(ramp_ticks > 0 && vel_ticks == 200, "completed kRamp and 200 kVelocity ticks");
+    check(max_ramp_thr_pulse <= 1420, "kRamp throttle pulse stays <= 1420 us (no 1500 us surge)");
+    check(max_z_err < 0.06, "kRamp + kVelocity holds z within 6 cm without throttle surge");
+}
+
 } // namespace
 
 int main()
 {
     testHoverAndBatterySag();
+    testRampBumplessNoThrottleSurge();
     testSquareOmmpcTracking();
     testEsdfWallBraking();
     testFallbackAndVioLossLeveling();

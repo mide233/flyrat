@@ -300,7 +300,7 @@ AcroControllerOutput AcroTrajectoryController::update(
     updateTofVelocity(eff);
 
     const double hover_thr = effectiveHoverThrottle();
-    const double t2a = config_.mpc.gravity / hover_thr;
+    double t2a = config_.mpc.gravity / hover_thr;
     mpc_.set_thrust_to_accel(t2a);
     se3_.set_thrust_to_accel(t2a);
 
@@ -392,6 +392,11 @@ AcroControllerOutput AcroTrajectoryController::update(
                 bumpless_trim_thr_ = std::clamp(
                     learned_hover_throttle_ - config_.hover_throttle * vbat_scale_,
                     -cap, cap);
+                const double new_hover_thr = effectiveHoverThrottle();
+                t2a = config_.mpc.gravity / new_hover_thr;
+                mpc_.set_thrust_to_accel(t2a);
+                se3_.set_thrust_to_accel(t2a);
+                output.thrust_to_accel = t2a;
             }
             anchorTrajectory(eff);
         }
@@ -574,14 +579,20 @@ AcroControllerOutput AcroTrajectoryController::update(
     }
 
     auto channels = mapCommandToChannels(eff.raw_rc, cmd, dt, true);
+    Eigen::Vector3d out_rates = cmd.body_rates;
+    double out_throttle = cmd.thrust;
     if (mode_ == ControlMode::kRamp) {
         const double alpha = config_.ramp_s > 0.0
             ? std::clamp((input.now_s - ramp_start_s_) / config_.ramp_s, 0.0, 1.0)
             : 1.0;
-        channels[0] = blendPulse(eff.raw_rc[0], channels[0], alpha);
-        channels[1] = blendPulse(eff.raw_rc[1], channels[1], alpha);
-        channels[2] = blendPulse(eff.raw_rc[2], channels[2], alpha);
-        channels[3] = blendPulse(eff.raw_rc[3], channels[3], alpha);
+        const std::uint16_t hover_pulse = sanitizePulse(static_cast<std::uint16_t>(
+            std::llround(rc_.pulse_from_throttle(effectiveHoverThrottle()))));
+        channels[0] = blendPulse(1500, channels[0], alpha);
+        channels[1] = blendPulse(1500, channels[1], alpha);
+        channels[2] = blendPulse(hover_pulse, channels[2], alpha);
+        channels[3] = blendPulse(1500, channels[3], alpha);
+        out_rates = cmd.body_rates * alpha;
+        out_throttle = throttleFromPulse(channels[2]);
     }
 
     output.send_rc = true;
@@ -591,9 +602,9 @@ AcroControllerOutput AcroTrajectoryController::update(
     output.channels = channels;
     output.pos_ref = refs[0].position;
     output.vel_ref = refs[0].velocity;
-    output.body_rates_cmd = cmd.body_rates;
+    output.body_rates_cmd = out_rates;
     output.thrust_accel = cmd.thrust_accel;
-    output.throttle = cmd.thrust;
+    output.throttle = out_throttle;
     output.solve_time_ms = cmd.solve_time_ms;
     output.esdf_dist_m = esdf_dist_m;
     return output;
