@@ -279,14 +279,22 @@ PipelineResult run_pipeline(PipelineContext& context)
             std::cerr << "flyrat_pilot: odometry & map reset\n";
         }
 
-        auto frame = frame_buffer.takeLatest();
+        auto frame = frame_buffer.waitTakeLatest(std::chrono::milliseconds(5));
         if (!frame) {
             if (replaying && replay_finished) {
                 break;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
             continue;
         }
+        struct ConsumedGuard {
+            std::atomic<std::uint64_t>* counter;
+            ~ConsumedGuard()
+            {
+                if (counter) {
+                    counter->fetch_add(1, std::memory_order_release);
+                }
+            }
+        } consumed_guard { context.consumed_frames };
         const auto dequeued_at = Clock::now();
         const double queue_ms
             = std::chrono::duration<double, std::milli>(
@@ -352,12 +360,36 @@ PipelineResult run_pipeline(PipelineContext& context)
 
         flyrat::odometry::TofDepthHint tof_hint;
         if (tof_frame && options.odometry_tof_ekf && max_gyro_rad_s <= 1.5) {
-            const double tof_age = std::abs(frame->stamp_s - (tof_stamp_s - options.tof_delay_ms / 1000.0));
+            const double tof_eff_stamp_s
+                = tof_stamp_s - options.tof_delay_ms / 1000.0;
+            const double tof_age = std::abs(frame->stamp_s - tof_eff_stamp_s);
             if (tof_age <= 0.15) {
+                tof_hint.timestamp = tof_eff_stamp_s;
+                const int res = std::max(1, std::min(tof_frame->resolution, 8));
+                const int zone_count
+                    = std::min(res * res, flyrat::hardware::kTofMaxZones);
+                const float min_r = tof_min_range_m;
+                const float max_r
+                    = static_cast<float>(vertical_pipeline.tof_config().max_range_m);
+                tof_hint.has_grid = true;
+                tof_hint.grid_resolution = res;
+                tof_hint.grid_fov_deg = tof_fov_deg;
+                tof_hint.grid_min_range_m = min_r;
+                tof_hint.grid_max_range_m = max_r;
+                tof_hint.T_body_tof = T_body_tof;
+                for (int zi = 0; zi < zone_count; ++zi) {
+                    const auto& z = tof_frame->zones[static_cast<std::size_t>(zi)];
+                    const float d = static_cast<float>(z.distance_mm) * 0.001f;
+                    const bool ok = z.valid() && z.nb_target > 0
+                        && std::isfinite(d) && d >= min_r && d <= max_r;
+                    tof_hint.grid_valid[zi] = ok ? 1 : 0;
+                    tof_hint.grid_depth_m[zi] = ok ? d : 0.0f;
+                }
+
                 const auto pre_h = flyrat::estimation::extract_downward_height(
                     *tof_frame,
                     have_attitude ? last_attitude : Eigen::Quaterniond::Identity(),
-                    tof_stamp_s - options.tof_delay_ms / 1000.0,
+                    tof_eff_stamp_s,
                     vertical_pipeline.tof_config());
                 if (pre_h.valid) {
                     tof_hint.valid = true;
@@ -379,7 +411,8 @@ PipelineResult run_pipeline(PipelineContext& context)
             flyrat::odometry::ImageView { frame->image.cols, frame->image.rows,
                 static_cast<int>(frame->image.step),
                 frame->image.ptr<std::uint8_t>() },
-            frame->stamp_s, imu, tof_hint.valid ? &tof_hint : nullptr);
+            frame->stamp_s, imu,
+            (tof_hint.valid || tof_hint.has_grid) ? &tof_hint : nullptr);
         const double track_ms
             = std::chrono::duration<double, std::milli>(
                   Clock::now() - track_start)

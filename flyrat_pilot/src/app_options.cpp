@@ -102,6 +102,7 @@ void printUsage(const char* program)
         << "  --trace DIR            write per-frame timing CSVs to DIR\n"
         << "  --record DIR           record camera JPEG + IMU + ToF into DIR\n"
         << "  --replay DIR           replay a recorded DIR instead of camera/MSP\n"
+        << "  --replay-fast          replay as fast as possible with deterministic sync\n"
         << "  --check-config         validate calibration files and exit\n";
 }
 
@@ -298,6 +299,8 @@ Options parseOptions(int argc, char** argv)
             options.record_dir = value("--record");
         } else if (arg == "--replay") {
             options.replay_dir = value("--replay");
+        } else if (arg == "--replay-fast") {
+            options.replay_fast = true;
         } else if (arg == "--check-config") {
             options.check_config = true;
         } else if (arg == "--help" || arg == "-h") {

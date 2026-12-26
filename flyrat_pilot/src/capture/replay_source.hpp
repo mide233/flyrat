@@ -27,6 +27,7 @@ struct ReplayLoopContext {
     FrameBuffer* frame_buffer = nullptr;
     ImuBuffer* imu_buffer = nullptr;
     std::atomic<std::uint64_t>* replay_frames = nullptr;
+    std::atomic<std::uint64_t>* consumed_frames = nullptr;
     std::atomic<bool>* replay_finished = nullptr;
     std::atomic<std::uint64_t>* tof_frames = nullptr;
     std::mutex* tof_mutex = nullptr;
@@ -35,6 +36,8 @@ struct ReplayLoopContext {
     std::optional<flyrat::hardware::TofFrame>* latest_front_tof = nullptr;
     double* latest_front_tof_stamp_s = nullptr;
     std::atomic<bool>* stop = nullptr;
+    bool fast = false;
+    double imu_lookahead_s = 0.010;
 };
 
 // Runs until the bag ends or *stop is set. Intended to be the body of the

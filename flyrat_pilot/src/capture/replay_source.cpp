@@ -77,23 +77,41 @@ void run_replay_loop(const ReplayLoopContext& ctx)
     // lookahead and age metrics keep their usual meaning.
     const auto wall_start = Clock::now() + std::chrono::seconds(1);
     const double base_stamp = info.first_stamp_s;
-    const double base_epoch = ctx.clock
-        ? ctx.clock->toEpoch(wall_start)
-        : std::chrono::duration<double>(
-              std::chrono::system_clock::now().time_since_epoch())
-              .count()
-            + 1.0;
+    const double base_epoch = ctx.fast
+        ? info.first_stamp_s
+        : (ctx.clock
+                  ? ctx.clock->toEpoch(wall_start)
+                  : std::chrono::duration<double>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count()
+                      + 1.0);
+
+    std::uint64_t pushed_frames = 0;
+    double sync_after_s = -1.0;
+
+    auto wait_consumed = [&](std::chrono::milliseconds max_wait) {
+        if (!ctx.consumed_frames) {
+            return;
+        }
+        const auto deadline = Clock::now() + max_wait;
+        while (!*ctx.stop && ctx.consumed_frames->load() < pushed_frames
+            && Clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+    };
 
     BagRecord record;
     while (!*ctx.stop && reader.next(record)) {
         const double stamp_s = base_epoch + (record.stamp_s - base_stamp);
-        const auto target = wall_start
-            + std::chrono::duration_cast<Clock::duration>(
-                std::chrono::duration<double>(record.stamp_s - base_stamp));
-        while (!*ctx.stop && Clock::now() < target) {
-            const auto left = target - Clock::now();
-            std::this_thread::sleep_for(std::min<Clock::duration>(
-                left, std::chrono::milliseconds(20)));
+        if (!ctx.fast) {
+            const auto target = wall_start
+                + std::chrono::duration_cast<Clock::duration>(
+                    std::chrono::duration<double>(record.stamp_s - base_stamp));
+            while (!*ctx.stop && Clock::now() < target) {
+                const auto left = target - Clock::now();
+                std::this_thread::sleep_for(std::min<Clock::duration>(
+                    left, std::chrono::milliseconds(20)));
+            }
         }
         if (*ctx.stop) {
             break;
@@ -107,7 +125,17 @@ void run_replay_loop(const ReplayLoopContext& ctx)
         }
         if (record.type
             == static_cast<std::uint32_t>(BagReader::Type::kFrame)) {
+            if (ctx.fast && pushed_frames > 0) {
+                // Ensure the previous frame finished before pushing the next
+                // frame into the latest-only FrameBuffer.
+                wait_consumed(std::chrono::seconds(5));
+                sync_after_s = -1.0;
+            }
             ++*ctx.replay_frames;
+            if (ctx.fast) {
+                ++pushed_frames;
+                sync_after_s = stamp_s + ctx.imu_lookahead_s;
+            }
             ctx.decoder->decode_and_push(
                 record.payload, record.sequence, stamp_s, *ctx.frame_buffer);
         } else if (record.type
@@ -122,6 +150,13 @@ void run_replay_loop(const ReplayLoopContext& ctx)
             sample.accel = Eigen::Vector3d(values[0], values[1], values[2]);
             sample.gyro = Eigen::Vector3d(values[3], values[4], values[5]);
             ctx.imu_buffer->push(sample);
+            if (ctx.fast && sync_after_s > 0.0 && stamp_s > sync_after_s) {
+                // Push this sample FIRST so imu_buffer.waitFor(end_s) wakes
+                // immediately, then wait for SLAM to finish before advancing
+                // ToF or subsequent frames.
+                wait_consumed(std::chrono::seconds(5));
+                sync_after_s = -1.0;
+            }
         } else if (record.type
             == static_cast<std::uint32_t>(BagReader::Type::kTof)) {
             flyrat::hardware::TofFrame tof_frame;
@@ -142,7 +177,11 @@ void run_replay_loop(const ReplayLoopContext& ctx)
         }
     }
     // Let the SLAM loop consume the last decoded frame.
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    if (ctx.fast) {
+        wait_consumed(std::chrono::seconds(5));
+    } else {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
     *ctx.replay_finished = true;
 }
 

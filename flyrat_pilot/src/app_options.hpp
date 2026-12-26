@@ -73,6 +73,7 @@ struct Options {
     std::string trace_dir;
     std::string record_dir;
     std::string replay_dir;
+    bool replay_fast = false;
     std::string velocity_log;
     bool control = false;
     bool control_dry_run = false;

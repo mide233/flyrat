@@ -69,6 +69,7 @@ struct PipelineContext {
     flyrat::mapping::LocalOccupancyGrid* occ_grid = nullptr;
     const std::atomic<std::uint64_t>* tof_frames = nullptr;
     const std::atomic<std::uint64_t>* replay_frames = nullptr;
+    std::atomic<std::uint64_t>* consumed_frames = nullptr;
     const std::atomic<bool>* replay_finished = nullptr;
 
     std::atomic<bool>* stop = nullptr;

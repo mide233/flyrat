@@ -26,6 +26,18 @@ std::optional<FramePacket> FrameBuffer::takeLatest()
     return packet;
 }
 
+std::optional<FramePacket> FrameBuffer::waitTakeLatest(
+    std::chrono::milliseconds timeout)
+{
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!cv_.wait_for(lock, timeout, [&] { return latest_.has_value(); })) {
+        return std::nullopt;
+    }
+    auto packet = std::move(*latest_);
+    latest_.reset();
+    return packet;
+}
+
 std::uint64_t FrameBuffer::received() const
 {
     std::lock_guard<std::mutex> lock(mutex_);

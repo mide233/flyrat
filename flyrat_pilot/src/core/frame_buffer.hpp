@@ -34,6 +34,7 @@ class FrameBuffer {
 public:
     void push(FramePacket packet);
     std::optional<FramePacket> takeLatest();
+    std::optional<FramePacket> waitTakeLatest(std::chrono::milliseconds timeout);
     std::uint64_t received() const;
 
 private:

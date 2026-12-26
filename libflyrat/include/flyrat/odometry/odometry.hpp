@@ -75,6 +75,18 @@ struct TofDepthHint {
     double sigma_m = 0.03;
     double timestamp = 0.0;
     bool valid = false;
+
+    // Optional full VL53L5CX depth grid (4x4 or 8x8) in the ToF optical frame,
+    // allowing direct depth updates on projected 3D SLAM landmarks.
+    bool has_grid = false;
+    int grid_resolution = 0; // 4 or 8
+    double grid_fov_deg = 45.0;
+    double grid_min_range_m = 0.06;
+    double grid_max_range_m = 3.5;
+    Eigen::Isometry3d T_body_tof = Eigen::Isometry3d::Identity();
+    float grid_depth_m[64] {};
+    std::uint8_t grid_valid[64] {};
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 };
 
 // 3D landmark in the odometry world frame (for downstream mapping/visualization).
@@ -172,6 +184,9 @@ struct Tuning {
     // corrupt vertical state).
     bool enable_tof_fusion = true;
     double tof_sigma_m = 0.05;
+    // Direct 4x4/8x8 ToF depth EKF update on projected GLOBAL_3D SLAM landmarks.
+    bool enable_tof_landmark_depth = true;
+    double tof_landmark_sigma_m = 0.06;
     // Chi-squared gate (1 DoF: 3.841 = 95%, 6.635 = 99%). Rejects step jumps
     // over tables/chairs/hands without corrupting the filter.
     double tof_chi2_threshold = 6.635;

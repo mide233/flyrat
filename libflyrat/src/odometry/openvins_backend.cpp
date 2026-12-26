@@ -36,6 +36,8 @@
 #include "feat/FeatureDatabase.h"
 #include "state/State.h"
 #include "state/StateHelper.h"
+#include "types/Landmark.h"
+#include "types/LandmarkRepresentation.h"
 #include "utils/print.h"
 #include "utils/quat_ops.h"
 #include "utils/sensor_data.h"
@@ -324,10 +326,14 @@ struct OpenvinsBackend::Impl {
         tof_rejected_anchor_h = 0.0;
         tof_have_rejected_anchor = false;
         last_tof_update_ts = -std::numeric_limits<double>::infinity();
+        last_tof_lm_update_ts = -std::numeric_limits<double>::infinity();
         have_prev_tof = false;
         prev_tof_ts = -std::numeric_limits<double>::infinity();
         prev_tof_h = 0.0;
         prev_tof_est_z = 0.0;
+        have_prev_tof_vz = false;
+        prev_tof_vz_ts = -std::numeric_limits<double>::infinity();
+        prev_tof_vz_h = 0.0;
         have_prev_flow = false;
         prev_flow_ts = -std::numeric_limits<double>::infinity();
         prev_flow_R_GtoI.setIdentity();
@@ -389,10 +395,11 @@ struct OpenvinsBackend::Impl {
         }
 
         // Step-vs-drift check: compare ToF height delta against VIO Z delta.
+        double dh_tof = 0.0;
         double step_diff = 0.0;
         const bool have_step = have_prev_tof && (tof.timestamp - prev_tof_ts < 0.5);
         if (have_step) {
-            const double dh_tof = tof.height_m - prev_tof_h;
+            dh_tof = tof.height_m - prev_tof_h;
             const double dz_vio = est_z - prev_tof_est_z;
             step_diff = std::abs(dh_tof - dz_vio);
         }
@@ -401,7 +408,20 @@ struct OpenvinsBackend::Impl {
         prev_tof_h = tof.height_m;
         prev_tof_est_z = est_z;
 
-        if (have_step && step_diff > tuning.tof_max_step_diff_m) {
+        const double measured_z = tof_ground_ref_z + tof.height_m;
+        const double sigma = (tof.sigma_m > 1e-4) ? tof.sigma_m : tuning.tof_sigma_m;
+
+        // If we returned to the original floor height, clear prior step latch.
+        if (tof_saw_step_jump && std::abs(measured_z - est_z) < 0.12) {
+            tof_saw_step_jump = false;
+            tof_new_plane_confirm = 0;
+            tof_have_rejected_anchor = false;
+        }
+
+        // Only classify as an obstacle step when ToF itself jumped sharply,
+        // not when VIO scale lagged during a smooth climb or post-bounce plunge.
+        if (have_step && std::abs(dh_tof) > 0.12
+            && step_diff > tuning.tof_max_step_diff_m) {
             // Sharp step underneath (hand, chair, table edge): reject immediately.
             tof_saw_step_jump = true;
             ++tof_consecutive_rejects;
@@ -410,9 +430,6 @@ struct OpenvinsBackend::Impl {
             tof_have_rejected_anchor = true;
             return false;
         }
-
-        const double measured_z = tof_ground_ref_z + tof.height_m;
-        const double sigma = (tof.sigma_m > 1e-4) ? tof.sigma_m : tuning.tof_sigma_m;
 
         std::vector<std::shared_ptr<ov_type::Type>> H_order;
         H_order.push_back(state->_imu->p());
@@ -484,6 +501,270 @@ struct OpenvinsBackend::Impl {
         return true;
     }
 
+    // 1-DoF downward ToF vertical-velocity update using consecutive planar
+    // height ticks. Runs independently of the 10 Hz position-update throttle.
+    void apply_tof_vz_update(const TofDepthHint& tof)
+    {
+        if (!tuning.enable_tof_fusion || !tof.valid || !vio || !vio->initialized()) {
+            return;
+        }
+        if (!std::isfinite(tof.height_m) || tof.height_m < 0.06
+            || tof.height_m > 3.5) {
+            have_prev_tof_vz = false;
+            return;
+        }
+        auto state = vio->get_state();
+        if (!state || !state->_imu) {
+            return;
+        }
+        if (!recent_imu.empty()) {
+            const Eigen::Vector3d bg = state->_imu->bias_g();
+            if ((recent_imu.back().gyro - bg).norm() > tuning.tof_max_gyro_rad_s) {
+                have_prev_tof_vz = false;
+                return;
+            }
+        }
+        const Eigen::Matrix3d R_ItoG = state->_imu->Rot().transpose();
+        if (R_ItoG(2, 2) <= 0.906) { // body tilt >= 25 deg
+            have_prev_tof_vz = false;
+            return;
+        }
+
+        if (!have_prev_tof_vz) {
+            have_prev_tof_vz = true;
+            prev_tof_vz_ts = tof.timestamp;
+            prev_tof_vz_h = tof.height_m;
+            return;
+        }
+        const double dt = tof.timestamp - prev_tof_vz_ts;
+        if (dt <= 0.020) {
+            return;
+        }
+        const double dh_tof = tof.height_m - prev_tof_vz_h;
+        prev_tof_vz_ts = tof.timestamp;
+        prev_tof_vz_h = tof.height_m;
+
+        if (dt < 0.025 || dt > 0.15 || std::abs(dh_tof) >= 0.12
+            || tof_saw_step_jump) {
+            return;
+        }
+        const double vz_tof = dh_tof / dt;
+        if (!std::isfinite(vz_tof) || std::abs(vz_tof) >= 3.0) {
+            return;
+        }
+
+        const double vz_est = state->_imu->vel()(2);
+        const double r_val = vz_tof - vz_est;
+        const double sigma_vz = (post_shock_frames > 0 || std::abs(r_val) > 0.8)
+            ? std::max(0.12, 0.25 * std::abs(r_val))
+            : std::max(0.22, 0.40 * std::abs(r_val));
+
+        std::vector<std::shared_ptr<ov_type::Type>> H_order;
+        H_order.push_back(state->_imu->v());
+        Eigen::MatrixXd H = Eigen::MatrixXd::Zero(1, 3);
+        H(0, 2) = 1.0;
+        Eigen::VectorXd res(1);
+        res(0) = r_val;
+        Eigen::MatrixXd R(1, 1);
+        R(0, 0) = sigma_vz * sigma_vz;
+        ov_msckf::StateHelper::EKFUpdate(state, H_order, H, res, R);
+    }
+
+    // Direct 4x4/8x8 VL53L5CX ToF depth EKF update on projected GLOBAL_3D
+    // SLAM landmarks. Constrains monocular scale at its source while rejecting
+    // obstacle/table edges via 4-neighbor patch smoothness.
+    void apply_tof_landmark_depth_update(const TofDepthHint& tof)
+    {
+        if (!tuning.enable_tof_fusion || !tuning.enable_tof_landmark_depth
+            || !tof.has_grid || !vio || !vio->initialized()) {
+            return;
+        }
+        const int res = tof.grid_resolution;
+        if (res < 1 || res > 8 || tof.grid_fov_deg <= 1.0) {
+            return;
+        }
+        if (tof.timestamp - last_tof_lm_update_ts < 0.065) {
+            return;
+        }
+        auto state = vio->get_state();
+        if (!state || !state->_imu || state->_features_SLAM.empty()) {
+            return;
+        }
+        if (!recent_imu.empty()) {
+            const Eigen::Vector3d bg = state->_imu->bias_g();
+            if ((recent_imu.back().gyro - bg).norm() > tuning.tof_max_gyro_rad_s) {
+                return;
+            }
+        }
+
+        constexpr double kPi = 3.14159265358979323846;
+        const double half_tan = std::tan(0.5 * tof.grid_fov_deg * kPi / 180.0);
+        if (half_tan <= 1e-4) {
+            return;
+        }
+
+        const Eigen::Matrix3d R_Tof_I = tof.T_body_tof.linear().transpose();
+        const Eigen::Vector3d p_TofinI = tof.T_body_tof.translation();
+        const Eigen::RowVector3d u_I = R_Tof_I.row(2);
+
+        const Eigen::Matrix3d R_GtoI = state->_imu->Rot();
+        const Eigen::Vector3d p_IinG = state->_imu->pos();
+        const bool use_fej = state->_options.do_fej;
+        const Eigen::Matrix3d R_GtoI_jac = use_fej ? state->_imu->Rot_fej() : R_GtoI;
+        const Eigen::Vector3d p_IinG_jac = use_fej ? state->_imu->pos_fej() : p_IinG;
+
+        const double sigma_base = std::max(0.02, tuning.tof_landmark_sigma_m);
+
+        struct Obs {
+            std::shared_ptr<ov_type::Landmark> lm;
+            Eigen::RowVector3d H_q;
+            Eigen::RowVector3d H_pI;
+            Eigen::RowVector3d H_pF;
+            double r;
+            EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+        };
+        std::vector<Obs> obs;
+        obs.reserve(state->_features_SLAM.size());
+
+        for (const auto& entry : state->_features_SLAM) {
+            const auto& lm = entry.second;
+            if (!lm
+                || lm->_feat_representation
+                    != ov_type::LandmarkRepresentation::Representation::GLOBAL_3D
+                || lm->size() != 3 || lm->should_marg) {
+                continue;
+            }
+            const Eigen::Vector3d p_FinG = lm->get_xyz(false);
+            if (!p_FinG.allFinite()) {
+                continue;
+            }
+            const Eigen::Vector3d p_FinI = R_GtoI * (p_FinG - p_IinG);
+            const Eigen::Vector3d p_FinTof = R_Tof_I * (p_FinI - p_TofinI);
+            const double z_pred = p_FinTof.z();
+            if (!std::isfinite(z_pred) || z_pred <= 0.12 || z_pred >= 3.5) {
+                continue;
+            }
+            const double un = p_FinTof.x() / (z_pred * half_tan);
+            const double vn = p_FinTof.y() / (z_pred * half_tan);
+            if (std::abs(un) >= 0.92 || std::abs(vn) >= 0.92) {
+                continue;
+            }
+            const int col = std::clamp(
+                static_cast<int>(std::floor((un + 1.0) * 0.5 * static_cast<double>(res))),
+                0, res - 1);
+            const int row = std::clamp(
+                static_cast<int>(std::floor((vn + 1.0) * 0.5 * static_cast<double>(res))),
+                0, res - 1);
+            const int idx = row * res + col;
+            if (!tof.grid_valid[idx]) {
+                continue;
+            }
+            const double d_meas = static_cast<double>(tof.grid_depth_m[idx]);
+            if (!std::isfinite(d_meas) || d_meas < 0.12 || d_meas > 3.0) {
+                continue;
+            }
+
+            // 4-connected local patch smoothness check to reject obstacle edges.
+            int valid_nb = 0;
+            bool smooth = true;
+            constexpr int dr[4] = { -1, 1, 0, 0 };
+            constexpr int dc[4] = { 0, 0, -1, 1 };
+            for (int k = 0; k < 4; ++k) {
+                const int nr = row + dr[k];
+                const int nc = col + dc[k];
+                if (nr < 0 || nr >= res || nc < 0 || nc >= res) {
+                    continue;
+                }
+                const int nidx = nr * res + nc;
+                if (!tof.grid_valid[nidx]) {
+                    continue;
+                }
+                ++valid_nb;
+                if (std::abs(static_cast<double>(tof.grid_depth_m[nidx]) - d_meas) > 0.12) {
+                    smooth = false;
+                    break;
+                }
+            }
+            if (valid_nb < 1 || !smooth) {
+                continue;
+            }
+
+            const double r_val = d_meas - z_pred;
+            if (std::abs(r_val) > 0.80) {
+                continue;
+            }
+
+            const Eigen::Vector3d p_FinG_jac = use_fej ? lm->get_xyz(true) : p_FinG;
+            const Eigen::Vector3d p_FinI_jac = R_GtoI_jac * (p_FinG_jac - p_IinG_jac);
+            const Eigen::RowVector3d u_G = u_I * R_GtoI_jac;
+            const Eigen::RowVector3d H_q = u_I * ov_core::skew_x(p_FinI_jac);
+            const Eigen::RowVector3d H_pI = -u_G;
+            const Eigen::RowVector3d H_pF = u_G;
+
+            // Per-landmark 1-DoF Mahalanobis gate.
+            std::vector<std::shared_ptr<ov_type::Type>> ord_i;
+            ord_i.reserve(3);
+            ord_i.push_back(state->_imu->q());
+            ord_i.push_back(state->_imu->p());
+            ord_i.push_back(lm);
+            Eigen::Matrix<double, 1, 9> Hi;
+            Hi.block<1, 3>(0, 0) = H_q;
+            Hi.block<1, 3>(0, 3) = H_pI;
+            Hi.block<1, 3>(0, 6) = H_pF;
+            const Eigen::MatrixXd P_i
+                = ov_msckf::StateHelper::get_marginal_covariance(state, ord_i);
+            const double S_i
+                = (Hi * P_i * Hi.transpose())(0, 0) + sigma_base * sigma_base;
+            if (!std::isfinite(S_i) || S_i <= 1e-12) {
+                continue;
+            }
+            const double chi2_i = (r_val * r_val) / S_i;
+            if (post_shock_frames == 0 && chi2_i > 9.0) {
+                continue;
+            }
+
+            obs.push_back({ lm, H_q, H_pI, H_pF, r_val });
+        }
+
+        if (obs.empty()) {
+            return;
+        }
+        if (obs.size() > 15) {
+            std::partial_sort(obs.begin(), obs.begin() + 15, obs.end(),
+                [](const Obs& a, const Obs& b) {
+                    return std::abs(a.r) < std::abs(b.r);
+                });
+            obs.resize(15);
+        }
+
+        const std::size_t K = obs.size();
+        const int rows = static_cast<int>(K);
+        const int cols = 6 + 3 * rows;
+        std::vector<std::shared_ptr<ov_type::Type>> H_order;
+        H_order.reserve(2 + K);
+        H_order.push_back(state->_imu->q());
+        H_order.push_back(state->_imu->p());
+
+        Eigen::MatrixXd H = Eigen::MatrixXd::Zero(rows, cols);
+        Eigen::VectorXd res_vec = Eigen::VectorXd::Zero(rows);
+        Eigen::MatrixXd R = Eigen::MatrixXd::Zero(rows, rows);
+        const double sigma_frame = sigma_base * std::sqrt(static_cast<double>(K));
+
+        for (std::size_t i = 0; i < K; ++i) {
+            const int ri = static_cast<int>(i);
+            H_order.push_back(obs[i].lm);
+            H.block<1, 3>(ri, 0) = obs[i].H_q;
+            H.block<1, 3>(ri, 3) = obs[i].H_pI;
+            H.block<1, 3>(ri, 6 + 3 * ri) = obs[i].H_pF;
+            res_vec(ri) = obs[i].r;
+            const double sigma_i = std::max(sigma_frame, 0.5 * std::abs(obs[i].r));
+            R(ri, ri) = sigma_i * sigma_i;
+        }
+
+        ov_msckf::StateHelper::EKFUpdate(state, H_order, H, res_vec, R);
+        last_tof_lm_update_ts = tof.timestamp;
+    }
+
     // Prevent open-loop IMU fly-away when the downward camera is blind/resting
     // on the ground (0 visual features) after landing or hard drop impact.
     void apply_ground_rest_zupt(const TofDepthHint* tof)
@@ -532,20 +813,20 @@ struct OpenvinsBackend::Impl {
             return;
         }
         const double gyro_limit = (post_shock_frames > 0) ? 0.06 : 0.04;
-        if (max_gyro > gyro_limit) {
-            return;
-        }
         a_mean /= static_cast<double>(tail_count);
-        if (std::abs(a_mean.norm() - 9.80665) > 0.30) {
-            return;
-        }
+        const double a_resid = std::abs(a_mean.norm() - 9.80665);
         double a_var = 0.0;
         for (size_t i = start_idx; i < recent_imu.size(); ++i) {
             a_var += (recent_imu[i].accel - a_mean).squaredNorm();
         }
         const double a_std = std::sqrt(a_var / static_cast<double>(tail_count - 1));
         const double std_limit = (post_shock_frames > 0) ? 0.08 : 0.05;
-        if (a_std > std_limit) {
+
+        const bool tight_rest
+            = (max_gyro <= gyro_limit) && (a_resid <= 0.30) && (a_std <= std_limit);
+        const bool idle_prop_rest = (consecutive_blind_frames >= 5 || on_ground)
+            && (max_gyro < 0.12) && (a_resid < 0.45) && (a_std < 0.50);
+        if (!tight_rest && !idle_prop_rest) {
             return;
         }
 
@@ -553,9 +834,9 @@ struct OpenvinsBackend::Impl {
         // Right after a detected shock, P_vv was freshly inflated without P_pv,
         // so a tight sigma_v kills clipped impact velocity immediately with
         // minimal retroactive position pull.
-        const double sigma_v = (post_shock_frames > 0)
-            ? 0.05
-            : std::max(0.05, 0.5 * v_norm);
+        const double sigma_v = tight_rest
+            ? ((post_shock_frames > 0) ? 0.05 : std::max(0.05, 0.5 * v_norm))
+            : std::max(0.10, 0.40 * v_norm);
         std::vector<std::shared_ptr<ov_type::Type>> H_order;
         H_order.push_back(state->_imu->v());
         Eigen::MatrixXd H = Eigen::MatrixXd::Identity(3, 3);
@@ -712,7 +993,24 @@ struct OpenvinsBackend::Impl {
                     Eigen::VectorXd res = -state->_imu->vel();
                     Eigen::MatrixXd R = (sigma_v * sigma_v) * Eigen::MatrixXd::Identity(3, 3);
                     ov_msckf::StateHelper::EKFUpdate(state, H_order, H, res, R);
+                    return;
                 }
+            }
+            // Sustained blind dead-reckoning guard: damp runaway velocity
+            // during multi-second featureless hand-carry / post-crash states.
+            if (tuning.use_zupt && blind_flow_frames >= 15
+                && vio->get_features_SLAM().empty()
+                && vio->get_good_features_MSCKF().empty()
+                && (tof == nullptr || !tof->valid)
+                && state->_imu->vel().norm() > 0.20) {
+                const double v_norm = state->_imu->vel().norm();
+                const double sigma_v = std::max(0.35, 0.50 * v_norm);
+                std::vector<std::shared_ptr<ov_type::Type>> H_order;
+                H_order.push_back(state->_imu->v());
+                Eigen::MatrixXd H = Eigen::MatrixXd::Identity(3, 3);
+                Eigen::VectorXd res = -state->_imu->vel();
+                Eigen::MatrixXd R = (sigma_v * sigma_v) * Eigen::MatrixXd::Identity(3, 3);
+                ov_msckf::StateHelper::EKFUpdate(state, H_order, H, res, R);
             }
             return;
         }
@@ -810,10 +1108,10 @@ struct OpenvinsBackend::Impl {
                 imu_gap_lost = true;
                 break;
             }
-            if (s.accel.norm() > 28.0) {
+            if (s.accel.norm() > 24.0) {
                 shock_detected = true;
             }
-            if (have_last_imu_accel && (s.accel - last_imu_accel).norm() > 20.0) {
+            if (have_last_imu_accel && (s.accel - last_imu_accel).norm() > 15.0) {
                 shock_detected = true;
             }
             last_imu_accel = s.accel;
@@ -901,9 +1199,13 @@ struct OpenvinsBackend::Impl {
         // Ground-rest / blind-camera zero-velocity safety net.
         apply_ground_rest_zupt(tof);
 
-        // Optional tightly-coupled downward ToF height update.
+        // Optional tightly-coupled downward ToF height + vz + landmark depth updates.
         if (tof != nullptr && tof->valid) {
             out.tof_update_accepted = apply_tof_update(*tof);
+            apply_tof_vz_update(*tof);
+        }
+        if (tof != nullptr && tof->has_grid) {
+            apply_tof_landmark_depth_update(*tof);
         }
 
         // Gyro-derotated visual hover ZUPT + downward optical-flow/ToF XY velocity.
@@ -1024,10 +1326,14 @@ struct OpenvinsBackend::Impl {
     double tof_rejected_anchor_h = 0.0;
     bool tof_have_rejected_anchor = false;
     double last_tof_update_ts = -std::numeric_limits<double>::infinity();
+    double last_tof_lm_update_ts = -std::numeric_limits<double>::infinity();
     bool have_prev_tof = false;
     double prev_tof_ts = -std::numeric_limits<double>::infinity();
     double prev_tof_h = 0.0;
     double prev_tof_est_z = 0.0;
+    bool have_prev_tof_vz = false;
+    double prev_tof_vz_ts = -std::numeric_limits<double>::infinity();
+    double prev_tof_vz_h = 0.0;
 
     bool have_prev_flow = false;
     double prev_flow_ts = -std::numeric_limits<double>::infinity();

@@ -344,6 +344,7 @@ int main(int argc, char** argv)
         std::thread camera_thread;
         std::thread replay_thread;
         std::atomic<std::uint64_t> replay_frames { 0 };
+        std::atomic<std::uint64_t> consumed_frames { 0 };
         std::atomic<bool> replay_finished { false };
 
         if (!replaying) {
@@ -496,6 +497,7 @@ int main(int argc, char** argv)
             replay_ctx.frame_buffer = &frame_buffer;
             replay_ctx.imu_buffer = &imu_buffer;
             replay_ctx.replay_frames = &replay_frames;
+            replay_ctx.consumed_frames = &consumed_frames;
             replay_ctx.replay_finished = &replay_finished;
             replay_ctx.tof_frames = &tof_frames;
             replay_ctx.tof_mutex = &tof_state_mutex;
@@ -504,6 +506,8 @@ int main(int argc, char** argv)
             replay_ctx.latest_front_tof = &latest_front_tof;
             replay_ctx.latest_front_tof_stamp_s = &latest_front_tof_stamp_s;
             replay_ctx.stop = &g_stop;
+            replay_ctx.fast = options.replay_fast;
+            replay_ctx.imu_lookahead_s = options.imu_lookahead;
             replay_thread = std::thread([&, replay_ctx]() {
                 try {
                     run_replay_loop(replay_ctx);
@@ -577,6 +581,7 @@ int main(int argc, char** argv)
         pipeline_context.occ_grid = &occ_grid;
         pipeline_context.tof_frames = &tof_frames;
         pipeline_context.replay_frames = &replay_frames;
+        pipeline_context.consumed_frames = &consumed_frames;
         pipeline_context.replay_finished = &replay_finished;
         pipeline_context.stop = &g_stop;
         pipeline_context.reset = &g_reset;
