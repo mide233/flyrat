@@ -899,7 +899,6 @@ void testGroundAutoTakeoffAndStickUnlock()
     auto cfg = flyrat::pilot::AcroTrajectoryController::defaultIndoorConfig();
     cfg.trajectory_mode = "hover";
     cfg.enable_auto_takeoff = true;
-    cfg.takeoff_height_m = 0.80;
     flyrat::pilot::AcroTrajectoryController ctrl(cfg);
 
     QuadSim sim;
@@ -922,7 +921,7 @@ void testGroundAutoTakeoffAndStickUnlock()
 
     // 1) Rest on floor with throttle at bottom (1000 us); flip AUX4 high at tick 5.
     // Keep throttle at 1000 us for 3 s after reaching kVelocity to verify bottom-stick lockout.
-    for (int i = 0; i < 800; ++i) {
+    for (int i = 0; i < 900; ++i) {
         flyrat::pilot::AcroControllerInput in;
         in.now_s = now_s;
         in.dt_s = dt;
@@ -969,9 +968,9 @@ void testGroundAutoTakeoffAndStickUnlock()
     check(saw_takeoff, "ground AUX4 enters kTakeoff");
     check(saw_velocity && vel_ticks >= 300, "auto-takeoff transitions cleanly to kVelocity");
     check(!saw_unlocked_early, "bottom throttle 1000 us stays locked in kVelocity");
-    check(std::fabs(max_z_after_vel - 0.80) < 0.08
-            && std::fabs(min_z_after_vel - 0.80) < 0.08,
-        "hover at 0.80 m holds within 8 cm despite bottom throttle stick");
+    check(std::fabs(max_z_after_vel - 1.00) < 0.08
+            && std::fabs(min_z_after_vel - 1.00) < 0.08,
+        "hover at 1.00 m holds within 8 cm despite bottom throttle stick");
 
     // 2) Move throttle stick into hover band (1350 us) -> unlocks cleanly!
     bool unlocked = false;
@@ -1002,7 +1001,7 @@ void testGroundAutoTakeoffAndStickUnlock()
     }
     check(unlocked, "throttle stick unlocks when moved into hover band (~1350 us)");
 
-    // 3) Push throttle up to 1550 us -> climbs above 0.88 m!
+    // 3) Push throttle up to 1550 us -> climbs above 1.08 m!
     for (int i = 0; i < 120; ++i) {
         flyrat::pilot::AcroControllerInput in;
         in.now_s = now_s;
@@ -1028,7 +1027,7 @@ void testGroundAutoTakeoffAndStickUnlock()
         now_s += dt;
     }
     std::printf("[auto-takeoff-climb] final_z=%.3f m\n", sim.pos.z());
-    check(sim.pos.z() > 0.88, "unlocked throttle stick climbs cleanly above 0.88 m");
+    check(sim.pos.z() > 1.08, "unlocked throttle stick climbs cleanly above 1.08 m");
 }
 
 void testGroundTakeoffAbortAndTiltGate()

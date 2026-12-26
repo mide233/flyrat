@@ -61,13 +61,13 @@ AcroControllerConfig AcroTrajectoryController::defaultIndoorConfig()
     cfg.mpc.horizon = 15;
     cfg.mpc.step = 0.025;
     cfg.mpc.gravity = 9.80665;
-    cfg.mpc.q_position_xy = 220.0;
+    cfg.mpc.q_position_xy = 160.0;
     cfg.mpc.q_position_z = 200.0;
-    cfg.mpc.q_velocity = 45.0;
+    cfg.mpc.q_velocity = 30.0;
     cfg.mpc.q_attitude_roll_pitch = 30.0;
     cfg.mpc.q_attitude_yaw = 25.0;
     cfg.mpc.r_thrust = 3.0;
-    cfg.mpc.r_body_rate_xy = 4.0;
+    cfg.mpc.r_body_rate_xy = 9.0;
     cfg.mpc.r_body_rate_z = 1.5;
     cfg.mpc.weight_decay = 0.35;
     cfg.mpc.max_body_rate_xy = 3.0;
@@ -215,6 +215,8 @@ void AcroTrajectoryController::startGroundTakeoff(const AcroControllerInput& inp
     last_throttle_ = config_.takeoff_idle_throttle;
     have_last_throttle_ = true;
     last_rates_.setZero();
+    have_vel_xy_filt_ = false;
+    vel_xy_filt_.setZero();
     have_z_source_ = false;
     prev_z_source_kalman_ = false;
     prev_pos_z_ = 0.0;
@@ -378,6 +380,8 @@ void AcroTrajectoryController::enterManual()
     settle_timer_s_ = 0.0;
     last_rates_.setZero();
     have_last_throttle_ = false;
+    have_vel_xy_filt_ = false;
+    vel_xy_filt_.setZero();
     have_u_lag_ = false;
     have_z_source_ = false;
     prev_z_source_kalman_ = false;
@@ -828,9 +832,18 @@ AcroControllerOutput AcroTrajectoryController::update(
     prev_z_source_kalman_ = eff.use_vertical_kalman;
     prev_pos_z_ = eff.position_world.z();
 
+    if (!have_vel_xy_filt_ || config_.vel_xy_lpf_s <= 0.0) {
+        vel_xy_filt_ = eff.velocity_world.head<2>();
+        have_vel_xy_filt_ = true;
+    } else {
+        const double alpha_v = dt / (config_.vel_xy_lpf_s + dt);
+        vel_xy_filt_ += alpha_v * (eff.velocity_world.head<2>() - vel_xy_filt_);
+    }
+
     MpcState mpc_state;
     mpc_state.position = eff.position_world;
     mpc_state.velocity = eff.velocity_world;
+    mpc_state.velocity.head<2>() = vel_xy_filt_;
     mpc_state.attitude = eff.attitude_world_body.normalized();
     mpc_state.body_rates = eff.body_rates_flu;
 

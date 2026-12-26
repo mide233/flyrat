@@ -27,7 +27,7 @@
 #   FLYRAT_ACRO_MAX_RATE_DPS Betaflight linear ACRO full-stick dps (default: 400)
 #   FLYRAT_ESDF_D_SLOW       ESDF slowdown distance in metres (default: 1.00)
 #   FLYRAT_ESDF_D_STOP       ESDF hard-stop distance in metres (default: 0.45)
-#   FLYRAT_TAKEOFF_HEIGHT    ground auto-takeoff height in m, 0 disables (default: 0.80)
+#   FLYRAT_TAKEOFF_HEIGHT    ground auto-takeoff height in m, 0 disables (default: 1.00)
 #   FLYRAT_CONTROL_DRY_RUN   0 or 1 (default: 0)
 #   FLYRAT_HOVER_THROTTLE    default: 0.35
 #   FLYRAT_VBAT_REF          default: 11.4 (0 disables voltage feedforward)
@@ -55,7 +55,7 @@ TRAJ_SPAN="${FLYRAT_TRAJECTORY_SPAN:-1.0}"
 ACRO_MAX_RATE="${FLYRAT_ACRO_MAX_RATE_DPS:-400}"
 ESDF_D_SLOW="${FLYRAT_ESDF_D_SLOW:-1.00}"
 ESDF_D_STOP="${FLYRAT_ESDF_D_STOP:-0.45}"
-TAKEOFF_HEIGHT="${FLYRAT_TAKEOFF_HEIGHT:-0.80}"
+TAKEOFF_HEIGHT="${FLYRAT_TAKEOFF_HEIGHT:-1.00}"
 CONTROL_DRY_RUN="${FLYRAT_CONTROL_DRY_RUN:-0}"
 RECORD="${FLYRAT_RECORD:-0}"
 HOVER="${FLYRAT_HOVER_THROTTLE:-0.35}"

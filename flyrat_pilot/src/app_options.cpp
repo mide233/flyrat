@@ -40,7 +40,7 @@ void printUsage(const char* program)
         << "  --acro-max-rate-dps D  Betaflight linear ACRO rate at full stick (default 400)\n"
         << "  --esdf-d-slow M        ESDF slowdown distance (default 1.00)\n"
         << "  --esdf-d-stop M        ESDF hard-stop distance (default 0.45)\n"
-        << "  --takeoff-height M     ground auto-takeoff height in m, 0 disables (default 0.80)\n"
+        << "  --takeoff-height M     ground auto-takeoff height in m, 0 disables (default 1.00)\n"
         << "  --no-auto-takeoff      disable ground auto-takeoff in acro mode\n"
         << "  --no-auto-land         disable low-throttle auto-land in acro mode\n"
         << "  --no-vertical-kalman   disable decoupled 1D VerticalKalmanFilter Z/Vz aiding\n"

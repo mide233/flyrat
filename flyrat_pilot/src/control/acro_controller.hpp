@@ -48,6 +48,9 @@ struct AcroControllerConfig {
     double full_stick_rate_dps = 400.0;
     double max_rate_slew_rad_s2 = 20.0;
     double max_throttle_slew_per_s = 1.5;
+    // Light first-order LPF on horizontal velocity fed to Ommpc to attenuate
+    // 30 Hz VIO single-frame velocity steps without lagging closed-loop hold.
+    double vel_xy_lpf_s = 0.045;
 
     // Hover thrust cold-start seed, voltage feedforward & physics-based online
     // thrust-to-accel (k_T) identification from bias-corrected IMU body-Z
@@ -93,7 +96,7 @@ struct AcroControllerConfig {
 
     // Ground auto-takeoff (triggered when AUX4 goes high while resting on floor).
     bool enable_auto_takeoff = true;
-    double takeoff_height_m = 0.80;
+    double takeoff_height_m = 1.00;
     double takeoff_ground_max_z_m = 0.22;
     double takeoff_max_tilt_deg = 12.0;
     double takeoff_idle_throttle = 0.14;
@@ -245,6 +248,8 @@ private:
     Eigen::Vector3d last_rates_ = Eigen::Vector3d::Zero();
     double last_throttle_ = 0.35;
     bool have_last_throttle_ = false;
+    bool have_vel_xy_filt_ = false;
+    Eigen::Vector2d vel_xy_filt_ = Eigen::Vector2d::Zero();
 
     // Bumpless handoff across VerticalKalman <-> OpenVINS Z switches.
     bool have_z_source_ = false;
