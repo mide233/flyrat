@@ -61,11 +61,13 @@ PredictedState predict_state_from_imu(
     Eigen::Vector3d prev_w = Eigen::Vector3d::Zero();
 
     Eigen::Vector3d last_world_accel = Eigen::Vector3d::Zero();
+    double last_body_accel_z = 0.0;
     Eigen::Vector3d last_body_rate = Eigen::Vector3d::Zero();
     struct AccelStep {
         double t_end;
         double dt;
         Eigen::Vector3d a_world;
+        double az_body;
     };
     std::vector<AccelStep> accel_steps;
     accel_steps.reserve(32);
@@ -114,8 +116,10 @@ PredictedState predict_state_from_imu(
         v += a_world * dt;
         q = q_next;
 
+        const double az_body = 0.5 * (a0.z() + a_corr.z());
         last_world_accel = a_world;
-        accel_steps.push_back({ s.timestamp, dt, a_world });
+        last_body_accel_z = az_body;
+        accel_steps.push_back({ s.timestamp, dt, a_world, az_body });
         last_body_rate = w_corr;
         prev_a = a_corr;
         prev_w = w_corr;
@@ -127,13 +131,16 @@ PredictedState predict_state_from_imu(
     // Trailing 25 ms dt-weighted average of world_accel suppresses high-frequency
     // spinning-prop vibration (~2.2x lower std) without adding EKF step spikes.
     Eigen::Vector3d avg_world_accel = last_world_accel;
+    double avg_body_accel_z = last_body_accel_z;
     if (!accel_steps.empty()) {
         constexpr double kAccelWindowS = 0.025;
         const double t_cut = t_cur - kAccelWindowS;
         Eigen::Vector3d a_sum = Eigen::Vector3d::Zero();
+        double az_body_sum = 0.0;
         double dt_sum = 0.0;
         for (auto it = accel_steps.rbegin(); it != accel_steps.rend(); ++it) {
             a_sum += it->a_world * it->dt;
+            az_body_sum += it->az_body * it->dt;
             dt_sum += it->dt;
             if (it->t_end - it->dt <= t_cut) {
                 break;
@@ -141,6 +148,7 @@ PredictedState predict_state_from_imu(
         }
         if (dt_sum > 1e-6) {
             avg_world_accel = a_sum / dt_sum;
+            avg_body_accel_z = az_body_sum / dt_sum;
         }
     }
 
@@ -150,6 +158,8 @@ PredictedState predict_state_from_imu(
     out.velocity = v;
     out.orientation = q;
     out.world_accel = avg_world_accel;
+    out.body_accel_z = avg_body_accel_z;
+    out.body_accel_z_valid = (used > 0) && std::isfinite(avg_body_accel_z);
     out.body_rate = last_body_rate;
     out.yaw_rad = yaw_from_quaternion(q);
     out.samples_used = used;

@@ -27,7 +27,7 @@ std::unique_ptr<flyrat::MspInteract> make_msp_link(const MspLinkContext& context
     msp_config.poll.attitude_hz = options.control ? 25 : 0;
     msp_config.poll.status_hz = options.control ? 10 : 0;
     msp_config.poll.altitude_hz = 0;
-    msp_config.poll.rc_hz = 0;
+    msp_config.poll.rc_hz = options.control ? 20 : 0;
     msp_config.poll.analog_hz = options.control ? 5 : 0;
     msp_config.poll.motor_hz = 0;
     msp_config.poll.gps_hz = 0;
@@ -80,6 +80,19 @@ std::unique_ptr<flyrat::MspInteract> make_msp_link(const MspLinkContext& context
             state.msp_valid = sample.value.valid;
             state.raw_rc = sample.value.raw;
             state.raw_rc_stamp_s
+                = std::chrono::duration<double>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count();
+        });
+    msp->set_rc_callback(
+        [control_p](const flyrat::Sample<flyrat::RcFrame>& sample) {
+            if (sample.value.channels.size() < 3) {
+                return;
+            }
+            std::lock_guard<std::mutex> lock(control_p->mutex);
+            control_p->state.rc_throttle_pulse = sample.value.channels[2];
+            control_p->state.rc_valid = true;
+            control_p->state.rc_stamp_s
                 = std::chrono::duration<double>(
                       std::chrono::steady_clock::now().time_since_epoch())
                       .count();

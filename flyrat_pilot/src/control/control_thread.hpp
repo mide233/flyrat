@@ -55,6 +55,9 @@ struct ControlState {
     bool bias_valid = false;
     std::array<std::uint16_t, 16> raw_rc {};
     double raw_rc_stamp_s = 0.0;
+    std::uint16_t rc_throttle_pulse = 1500;
+    bool rc_valid = false;
+    double rc_stamp_s = 0.0;
     double status_stamp_s = 0.0;
     double attitude_stamp_s = 0.0;
     double vio_stamp_s = 0.0;

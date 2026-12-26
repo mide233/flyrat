@@ -59,6 +59,8 @@ struct PredictedState {
     Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
     Eigen::Quaterniond orientation = Eigen::Quaterniond::Identity();
     Eigen::Vector3d world_accel = Eigen::Vector3d::Zero();
+    double body_accel_z = 0.0;
+    bool body_accel_z_valid = false;
     Eigen::Vector3d body_rate = Eigen::Vector3d::Zero();
     double yaw_rad = 0.0;
     std::size_t samples_used = 0;

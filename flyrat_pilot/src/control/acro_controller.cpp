@@ -89,6 +89,9 @@ AcroTrajectoryController::AcroTrajectoryController(AcroControllerConfig config)
     , shield_(config_.shield)
 {
     rc_.full_stick_rate_dps = std::max(50.0, config_.full_stick_rate_dps);
+    thrust_to_accel_est_ = config_.mpc.gravity
+        / std::clamp(config_.hover_throttle,
+            config_.thrust_est_min_hover, config_.thrust_est_max_hover);
 }
 
 void AcroTrajectoryController::reset()
@@ -99,9 +102,12 @@ void AcroTrajectoryController::reset()
     have_vbat_filt_ = false;
     vbat_filt_v_ = 0.0;
     vbat_scale_ = 1.0;
-    learned_hover_valid_ = false;
-    learned_hover_throttle_ = config_.hover_throttle;
-    bumpless_trim_thr_ = 0.0;
+    thrust_to_accel_est_ = config_.mpc.gravity
+        / std::clamp(config_.hover_throttle,
+            config_.thrust_est_min_hover, config_.thrust_est_max_hover);
+    u_thr_lagged_ = 0.0;
+    have_u_lag_ = false;
+    throttle_neutral_us_ = 1500.0;
     have_last_raw_rc_ = false;
 }
 
@@ -124,6 +130,101 @@ double AcroTrajectoryController::conditionStick(std::uint16_t pulse) const
         config_.stick_half_range_us - config_.stick_deadband_us);
     const double mag = std::clamp((abs_d - config_.stick_deadband_us) / span, 0.0, 1.0);
     return delta > 0.0 ? mag : -mag;
+}
+
+double AcroTrajectoryController::conditionThrottleStick(std::uint16_t pulse) const
+{
+    const double delta = static_cast<double>(sanitizePulse(pulse)) - throttle_neutral_us_;
+    const double abs_d = std::fabs(delta);
+    if (abs_d <= config_.throttle_stick_deadband_us) {
+        return 0.0;
+    }
+    const double span = std::max(50.0,
+        config_.stick_half_range_us - config_.throttle_stick_deadband_us);
+    const double mag = std::clamp((abs_d - config_.throttle_stick_deadband_us) / span, 0.0, 1.0);
+    return delta > 0.0 ? mag : -mag;
+}
+
+bool AcroTrajectoryController::vioHealthyForEngage(const AcroControllerInput& input) const
+{
+    if (!input.vio_valid || !input.position_world.allFinite()
+        || !input.velocity_world.allFinite()) {
+        return false;
+    }
+    const double z = input.position_world.z();
+    if (z < config_.engage_min_z_m || z > config_.engage_max_z_m) {
+        return false;
+    }
+    if (input.velocity_world.norm() > config_.engage_max_speed_mps) {
+        return false;
+    }
+    if (input.tof_valid
+        && std::fabs(z - input.tof_height_m) > config_.engage_max_tof_mismatch_m) {
+        return false;
+    }
+    return true;
+}
+
+void AcroTrajectoryController::updateThrustModel(
+    const AcroControllerInput& input, bool armed, double dt)
+{
+    if (!armed) {
+        thrust_to_accel_est_ = config_.mpc.gravity
+            / std::clamp(config_.hover_throttle,
+                config_.thrust_est_min_hover, config_.thrust_est_max_hover);
+        have_u_lag_ = false;
+        return;
+    }
+    if (!config_.online_thrust_est) {
+        return;
+    }
+
+    double u_actual = 0.0;
+    bool can_learn = false;
+    if (mode_ == ControlMode::kVelocity && have_last_throttle_) {
+        u_actual = last_throttle_;
+        can_learn = true;
+    } else if (mode_ == ControlMode::kManual && !input.msp_active
+        && input.rc_throttle_valid) {
+        u_actual = throttleFromPulse(input.rc_throttle_pulse);
+        can_learn = true;
+    }
+    if (!can_learn) {
+        // Freeze k_T during kWait/kRamp/kHold so stick transitions never bias it.
+        have_u_lag_ = false;
+        return;
+    }
+
+    const double tau_m = std::max(0.0, config_.thrust_est_motor_tau_s);
+    if (!have_u_lag_) {
+        u_thr_lagged_ = u_actual;
+        have_u_lag_ = true;
+    } else {
+        const double alpha_m = tau_m > 0.0 ? dt / (tau_m + dt) : 1.0;
+        u_thr_lagged_ += alpha_m * (u_actual - u_thr_lagged_);
+    }
+
+    const bool airborne = (input.tof_valid && input.tof_height_m >= config_.min_height_m)
+        || (!input.tof_valid && input.vio_valid
+            && std::fabs(input.position_world.z()) >= config_.min_height_m);
+    if (!airborne || !input.body_accel_z_valid || !std::isfinite(input.body_accel_z)
+        || input.body_accel_z < 5.0 || input.body_accel_z > 22.0
+        || input.body_rates_flu.norm() > 2.0
+        || u_thr_lagged_ < 0.18 || u_thr_lagged_ > 0.85
+        || std::fabs(u_actual - u_thr_lagged_) > 0.08) {
+        return;
+    }
+
+    const double k_min = config_.mpc.gravity / std::max(config_.thrust_est_max_hover, 0.20);
+    const double k_max = config_.mpc.gravity / std::max(config_.thrust_est_min_hover, 0.10);
+    const double u_eff = u_thr_lagged_ / std::max(vbat_scale_, 0.5);
+    const double k_meas = std::clamp(input.body_accel_z / u_eff, k_min, k_max);
+    const double tau = (mode_ == ControlMode::kManual)
+        ? config_.thrust_est_manual_tau_s
+        : config_.thrust_est_auto_tau_s;
+    const double alpha = tau > 0.0 ? dt / (tau + dt) : 1.0;
+    thrust_to_accel_est_ = std::clamp(
+        thrust_to_accel_est_ + alpha * (k_meas - thrust_to_accel_est_), k_min, k_max);
 }
 
 void AcroTrajectoryController::updateVbatScale(
@@ -191,8 +292,9 @@ void AcroTrajectoryController::updateTofVelocity(const AcroControllerInput& inpu
 
 double AcroTrajectoryController::effectiveHoverThrottle() const
 {
-    return std::clamp(config_.hover_throttle * vbat_scale_ + bumpless_trim_thr_,
-        0.15, 0.70);
+    return std::clamp(
+        (config_.mpc.gravity / std::max(thrust_to_accel_est_, 1.0)) * vbat_scale_,
+        0.18, 0.65);
 }
 
 void AcroTrajectoryController::enterManual()
@@ -206,12 +308,12 @@ void AcroTrajectoryController::enterManual()
     settle_timer_s_ = 0.0;
     last_rates_.setZero();
     have_last_throttle_ = false;
+    have_u_lag_ = false;
     have_z_source_ = false;
     prev_z_source_kalman_ = false;
     prev_pos_z_ = 0.0;
     z_source_offset_ = 0.0;
     accel_z_trim_ = 0.0;
-    bumpless_trim_thr_ = 0.0;
     have_hold_tof_ = false;
     have_last_tof_ = false;
     last_tof_stamp_s_ = -1.0;
@@ -321,8 +423,11 @@ AcroControllerOutput AcroTrajectoryController::update(
     updateVbatScale(eff, dt);
     updateTofVelocity(eff);
 
+    const bool armed = input.armed || config_.ignore_armed;
+    updateThrustModel(eff, armed, dt);
+
     const double hover_thr = effectiveHoverThrottle();
-    double t2a = config_.mpc.gravity / hover_thr;
+    const double t2a = config_.mpc.gravity / hover_thr;
     mpc_.set_thrust_to_accel(t2a);
     se3_.set_thrust_to_accel(t2a);
 
@@ -337,27 +442,7 @@ AcroControllerOutput AcroTrajectoryController::update(
         last_vio_valid_s_ = input.now_s;
     }
 
-    const bool armed = input.armed || config_.ignore_armed;
     if (!input.msp_active || !armed) {
-        const bool airborne = (eff.tof_valid && eff.tof_height_m >= config_.min_height_m)
-            || (!eff.tof_valid && std::fabs(eff.position_world.z()) >= config_.min_height_m);
-        if (config_.bumpless_throttle && armed && airborne && !eff.msp_active
-            && eff.msp_valid && eff.vio_valid
-            && std::fabs(eff.velocity_world.z()) < 0.20) {
-            const double thr = throttleFromPulse(eff.raw_rc[2]);
-            if (thr >= 0.18 && thr <= 0.75) {
-                if (!learned_hover_valid_) {
-                    learned_hover_throttle_ = thr;
-                    learned_hover_valid_ = true;
-                } else {
-                    const double alpha = dt / (0.5 + dt);
-                    learned_hover_throttle_ += alpha * (thr - learned_hover_throttle_);
-                }
-            }
-        } else if (!armed) {
-            learned_hover_valid_ = false;
-            learned_hover_throttle_ = config_.hover_throttle;
-        }
         enterManual();
         output.mode = mode_;
         output.send_rc = false;
@@ -376,50 +461,32 @@ AcroControllerOutput AcroTrajectoryController::update(
     const bool vio_timed_out = last_vio_valid_s_ < 0.0
         || (!input.vio_valid
             && (input.now_s - last_vio_valid_s_) > config_.vio_timeout_s);
+    const bool vio_engage_ok = vioHealthyForEngage(eff);
 
     switch (mode_) {
     case ControlMode::kManual:
-        if (!raw_timed_out && !vio_timed_out) {
+        if (!raw_timed_out && !vio_timed_out && vio_engage_ok) {
             mode_ = ControlMode::kWait;
             entry_start_s_ = input.now_s;
+        } else if (!vio_engage_ok) {
+            output.engage_blocked_vio = true;
         }
         break;
     case ControlMode::kWait: {
-        if (raw_timed_out || vio_timed_out) {
+        if (raw_timed_out || vio_timed_out || !vio_engage_ok) {
+            if (!vio_engage_ok) {
+                output.engage_blocked_vio = true;
+            }
             mode_ = ControlMode::kManual;
             break;
-        }
-        const bool airborne_wait = (eff.tof_valid && eff.tof_height_m >= config_.min_height_m)
-            || (!eff.tof_valid && std::fabs(eff.position_world.z()) >= config_.min_height_m);
-        if (config_.bumpless_throttle && airborne_wait && eff.msp_valid
-            && eff.vio_valid && std::fabs(eff.velocity_world.z()) < 0.20) {
-            const double thr = throttleFromPulse(eff.raw_rc[2]);
-            if (thr >= 0.18 && thr <= 0.75) {
-                if (!learned_hover_valid_) {
-                    learned_hover_throttle_ = thr;
-                    learned_hover_valid_ = true;
-                } else {
-                    const double alpha = dt / (0.25 + dt);
-                    learned_hover_throttle_ += alpha * (thr - learned_hover_throttle_);
-                }
-            }
         }
         const bool thr_ok = config_.entry_throttle_deadband_us <= 0.0 || throttle_permit_;
         if (thr_ok && input.now_s - entry_start_s_ >= config_.entry_s) {
             mode_ = ControlMode::kRamp;
             ramp_start_s_ = input.now_s;
             accel_z_trim_ = 0.0;
-            if (config_.bumpless_throttle && learned_hover_valid_) {
-                const double cap = std::max(0.0, config_.bumpless_trim_cap);
-                bumpless_trim_thr_ = std::clamp(
-                    learned_hover_throttle_ - config_.hover_throttle * vbat_scale_,
-                    -cap, cap);
-                const double new_hover_thr = effectiveHoverThrottle();
-                t2a = config_.mpc.gravity / new_hover_thr;
-                mpc_.set_thrust_to_accel(t2a);
-                se3_.set_thrust_to_accel(t2a);
-                output.thrust_to_accel = t2a;
-            }
+            throttle_neutral_us_ = std::clamp(
+                static_cast<double>(sanitizePulse(eff.raw_rc[2])), 1150.0, 1750.0);
             anchorTrajectory(eff);
             last_throttle_ = effectiveHoverThrottle();
             have_last_throttle_ = true;
@@ -478,7 +545,7 @@ AcroControllerOutput AcroTrajectoryController::update(
     const bool allow_stick = (mode_ == ControlMode::kVelocity);
     const double roll_stick = allow_stick ? conditionStick(eff.raw_rc[0]) : 0.0;
     const double pitch_stick = allow_stick ? conditionStick(eff.raw_rc[1]) : 0.0;
-    const double thr_stick = allow_stick ? conditionStick(eff.raw_rc[2]) : 0.0;
+    const double thr_stick = allow_stick ? conditionThrottleStick(eff.raw_rc[2]) : 0.0;
     const double yaw_stick = allow_stick ? conditionStick(eff.raw_rc[3]) : 0.0;
     const bool any_xyz_stick = (roll_stick != 0.0 || pitch_stick != 0.0 || thr_stick != 0.0);
 

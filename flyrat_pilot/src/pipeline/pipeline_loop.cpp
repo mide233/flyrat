@@ -145,13 +145,22 @@ PipelineResult run_pipeline(PipelineContext& context)
     double last_processed_wall_s = -1.0;
     bool have_arm_state = false;
     bool prev_armed = false;
+    bool had_armed_flight = false;
+    bool post_disarm_reset_done = false;
     double disarmed_since_s = -1.0;
+    double last_vio_z = 0.0;
+    double last_vio_speed = 0.0;
+    bool last_vio_ok = false;
+    double last_tof_h_val = 0.0;
+    bool last_tof_h_ok = false;
 
     while (!stop) {
-        // Clean takeoff reset: clear accumulated pre-arm LoopMapper keyframes
-        // & VerticalKalman history on a debounced disarmed->armed edge while
-        // keeping OpenVINS intact so quiet-IMU gravity alignment and gyro bias
-        // are preserved.
+        // Clean flight-cycle reset:
+        //  1) After landing/disarming for >= 2 s following an armed flight,
+        //     reset OpenVINS + map + vertical filter while motors are OFF so
+        //     any hard-landing divergence never carries into the next flight.
+        //  2) On disarmed->armed edge, clear map/vertical history; also reset
+        //     OpenVINS immediately if it is already diverged on the ground.
         if (!replaying && options.control && options.reset_map_on_arm) {
             bool cur_armed = false;
             double status_stamp_s = 0.0;
@@ -166,11 +175,47 @@ PipelineResult run_pipeline(PipelineContext& context)
                 if (!have_arm_state) {
                     have_arm_state = true;
                     prev_armed = cur_armed;
+                    had_armed_flight = cur_armed;
                     disarmed_since_s = cur_armed ? -1.0 : mono_now_s;
                 } else {
+                    if (cur_armed) {
+                        had_armed_flight = true;
+                        post_disarm_reset_done = false;
+                    }
                     if (!cur_armed && prev_armed) {
                         disarmed_since_s = mono_now_s;
+                    } else if (!cur_armed && had_armed_flight && !post_disarm_reset_done
+                        && disarmed_since_s > 0.0
+                        && (mono_now_s - disarmed_since_s) >= 2.0) {
+                        odometry.reset();
+                        vertical_pipeline.reset();
+                        if (occ_mutex) {
+                            std::lock_guard<std::mutex> lock(*occ_mutex);
+                            occupancy_grid.reset();
+                        } else {
+                            occupancy_grid.reset();
+                        }
+                        last_occ_down_stamp_s = -1.0;
+                        last_occ_front_stamp_s = -1.0;
+                        if (mapper) {
+                            mapper->reset();
+                        }
+                        last_frame_s = -1.0;
+                        last_pose_s = -1.0;
+                        have_attitude = false;
+                        last_attitude = Eigen::Quaterniond::Identity();
+                        last_published_loops = 0;
+                        last_vio_ok = false;
+                        post_disarm_reset_done = true;
+                        std::cerr << "flyrat_pilot: post-flight ground reset after "
+                                  << (mono_now_s - disarmed_since_s)
+                                  << " s disarmed (reset OpenVINS, map, vertical filter)\n";
                     } else if (cur_armed && !prev_armed) {
+                        const bool vio_diverged = last_vio_ok
+                            && (std::fabs(last_vio_z) > 0.6
+                                || last_vio_speed > 0.6
+                                || (last_tof_h_ok
+                                    && std::fabs(last_vio_z - last_tof_h_val) > 0.6));
                         if (disarmed_since_s > 0.0
                             && (mono_now_s - disarmed_since_s) >= 2.0) {
                             if (mapper) {
@@ -189,7 +234,21 @@ PipelineResult run_pipeline(PipelineContext& context)
                             std::cerr << "flyrat_pilot: arm detected after "
                                       << (mono_now_s - disarmed_since_s)
                                       << " s disarmed; cleared map and "
-                                         "vertical filter (keeping VIO bias)\n";
+                                         "vertical filter\n";
+                        }
+                        if (vio_diverged) {
+                            odometry.reset();
+                            vertical_pipeline.reset();
+                            last_frame_s = -1.0;
+                            last_pose_s = -1.0;
+                            have_attitude = false;
+                            last_attitude = Eigen::Quaterniond::Identity();
+                            last_vio_ok = false;
+                            std::cerr << "flyrat_pilot: WARNING: VIO diverged at arm "
+                                      << "(z=" << last_vio_z
+                                      << " |v|=" << last_vio_speed
+                                      << " tof=" << last_tof_h_val
+                                      << "); forced OpenVINS reset\n";
                         }
                         disarmed_since_s = -1.0;
                     }
@@ -406,6 +465,11 @@ PipelineResult run_pipeline(PipelineContext& context)
                 = std::isfinite(vertical.tof_age_s) ? vertical.tof_age_s : -1.0;
             report_tof_valid = vertical.tof_valid && (max_gyro_rad_s <= 1.5);
             report_vertical_valid = result.velocity.valid;
+            last_vio_z = fused_z;
+            last_vio_speed = world_velocity.allFinite() ? world_velocity.norm() : 0.0;
+            last_vio_ok = result.pose.valid && result.velocity.valid;
+            last_tof_h_val = vertical.tof_height;
+            last_tof_h_ok = report_tof_valid;
 
             const bool vio_healthy = result.velocity.valid
                 && result.state == flyrat::odometry::State::kTracking

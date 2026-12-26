@@ -34,6 +34,7 @@ void run_control_thread(const ControlThreadContext& ctx)
     bool aux_clear_since_start = false;
     bool aux_high_reported = false;
     double last_raw_log_s = 0.0;
+    double last_block_log_s = 0.0;
     while (!(*ctx.stop) && !(*ctx.control_stop)) {
         const auto cycle_start = Clock::now();
         const double now_s = std::chrono::duration<double>(
@@ -72,6 +73,8 @@ void run_control_thread(const ControlThreadContext& ctx)
         Eigen::Vector3d pred_vel = snap.velocity_world;
         Eigen::Vector3d pred_accel = Eigen::Vector3d::Zero();
         bool pred_accel_valid = false;
+        double pred_body_accel_z = 0.0;
+        bool pred_body_accel_z_valid = false;
         double pred_yaw = snap.yaw_rad;
         Eigen::Quaterniond pred_att = snap.body_to_world;
         Eigen::Vector3d pred_body_rates = Eigen::Vector3d::Zero();
@@ -114,6 +117,8 @@ void run_control_thread(const ControlThreadContext& ctx)
                     pred_vel = pred.velocity;
                     pred_accel = pred.world_accel;
                     pred_accel_valid = pred.world_accel.allFinite();
+                    pred_body_accel_z = pred.body_accel_z;
+                    pred_body_accel_z_valid = pred.body_accel_z_valid;
                     pred_yaw = pred.yaw_rad;
                     pred_att = pred.orientation;
                     pred_body_rates = pred.body_rate;
@@ -241,6 +246,8 @@ void run_control_thread(const ControlThreadContext& ctx)
         }
         const bool vbat_fresh = snap.vbat_stamp_s > 0.0
             && (now_s - snap.vbat_stamp_s) <= 2.0;
+        const bool rc_fresh = snap.rc_valid && snap.rc_stamp_s > 0.0
+            && (now_s - snap.rc_stamp_s) <= 0.25;
 
         if (ctx.acro_controller != nullptr) {
             flyrat::pilot::AcroControllerInput ain;
@@ -259,6 +266,10 @@ void run_control_thread(const ControlThreadContext& ctx)
             ain.use_vertical_kalman = input.use_vertical_kalman;
             ain.attitude_world_body = pred_att;
             ain.body_rates_flu = pred_body_rates;
+            ain.body_accel_z = pred_body_accel_z;
+            ain.body_accel_z_valid = pred_body_accel_z_valid;
+            ain.rc_throttle_pulse = snap.rc_throttle_pulse;
+            ain.rc_throttle_valid = rc_fresh;
             ain.fc_attitude_valid = snap.fc_attitude_valid && attitude_fresh;
             ain.fc_attitude_world_body
                 = Eigen::AngleAxisd(-snap.fc_yaw_rad, Eigen::Vector3d::UnitZ())
@@ -279,6 +290,15 @@ void run_control_thread(const ControlThreadContext& ctx)
                 aout = ctx.acro_controller->update(ain);
             } else {
                 aout = ctx.acro_controller->update(ain);
+            }
+            if (aout.engage_blocked_vio && ain.msp_active && ain.armed
+                && (now_s - last_block_log_s >= 1.0)) {
+                last_block_log_s = now_s;
+                std::cerr << "control: ACRO engage blocked by VIO health interlock"
+                          << " (z=" << ain.position_world.z()
+                          << " tof=" << ain.tof_height_m
+                          << " |v|=" << ain.velocity_world.norm()
+                          << " vio_valid=" << (ain.vio_valid ? 1 : 0) << ")\n";
             }
             if (!ctx.options->control_dry_run && aout.send_rc) {
                 ctx.msp->send_rc(std::vector<std::uint16_t>(

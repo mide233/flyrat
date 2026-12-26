@@ -49,7 +49,9 @@ struct AcroControllerConfig {
     double max_rate_slew_rad_s2 = 20.0;
     double max_throttle_slew_per_s = 1.5;
 
-    // Hover thrust, voltage feedforward & vertical acceleration integral trim.
+    // Hover thrust cold-start seed, voltage feedforward & physics-based online
+    // thrust-to-accel (k_T) identification from bias-corrected IMU body-Z
+    // specific force and actual FC throttle (MSP_RC[2] in manual, u_cmd in auto).
     double hover_throttle = 0.35;
     bool vbat_comp = true;
     double vbat_ref_v = 11.4;
@@ -59,24 +61,33 @@ struct AcroControllerConfig {
     double vbat_lpf_s = 1.0;
     double vbat_scale_min = 0.85;
     double vbat_scale_max = 1.25;
-    bool bumpless_throttle = true;
-    double bumpless_trim_cap = 0.12;
+    bool online_thrust_est = true;
+    double thrust_est_min_hover = 0.22;
+    double thrust_est_max_hover = 0.55;
+    double thrust_est_motor_tau_s = 0.04;
+    double thrust_est_manual_tau_s = 0.6;
+    double thrust_est_auto_tau_s = 1.5;
     double ki_accel_z = 0.6;
     double accel_z_trim_limit = 2.5;
 
     // RC stick conditioning & override speeds.
     double stick_deadband_us = 25.0;
+    double throttle_stick_deadband_us = 60.0;
     double stick_half_range_us = 410.0;
     double max_manual_speed_mps = 1.0;
     double max_manual_climb_mps = 0.6;
     double max_manual_yaw_rate_rad_s = 1.5;
 
-    // Trajectory time-freeze & safety timeouts.
+    // Trajectory time-freeze, natural handover & pre-engage VIO health gate.
     double pause_error_m = 0.50;
     double min_height_m = 0.20;
-    double ramp_s = 0.5;
-    double entry_s = 0.5;
-    double entry_throttle_deadband_us = 100.0;
+    double ramp_s = 0.35;
+    double entry_s = 0.20;
+    double entry_throttle_deadband_us = 0.0; // 0: engage directly from natural hover stick
+    double engage_max_z_m = 4.0;
+    double engage_min_z_m = -0.5;
+    double engage_max_speed_mps = 2.0;
+    double engage_max_tof_mismatch_m = 1.2;
     double vio_timeout_s = 0.2;
     double raw_timeout_s = 0.1;
 
@@ -102,6 +113,10 @@ struct AcroControllerInput {
     Eigen::Vector3d velocity_world = Eigen::Vector3d::Zero();
     Eigen::Quaterniond attitude_world_body = Eigen::Quaterniond::Identity();
     Eigen::Vector3d body_rates_flu = Eigen::Vector3d::Zero();
+    bool body_accel_z_valid = false;
+    double body_accel_z = 0.0; // bias-corrected body FLU +z specific force (m/s^2)
+    bool rc_throttle_valid = false;
+    std::uint16_t rc_throttle_pulse = 1500; // live FC MSP_RC[2] (1000..2000 us)
 
     bool fc_attitude_valid = false;
     Eigen::Quaterniond fc_attitude_world_body = Eigen::Quaterniond::Identity();
@@ -126,6 +141,7 @@ struct AcroControllerOutput {
     bool using_fallback = false;
     bool stick_override = false;
     bool shield_braking = false;
+    bool engage_blocked_vio = false;
     std::array<std::uint16_t, 16> channels {};
 
     Eigen::Vector3d pos_ref = Eigen::Vector3d::Zero();
@@ -157,6 +173,9 @@ public:
 
 private:
     double conditionStick(std::uint16_t pulse) const;
+    double conditionThrottleStick(std::uint16_t pulse) const;
+    bool vioHealthyForEngage(const AcroControllerInput& input) const;
+    void updateThrustModel(const AcroControllerInput& input, bool armed, double dt);
     void updateVbatScale(const AcroControllerInput& input, double dt);
     void updateTofVelocity(const AcroControllerInput& input);
     void enterManual();
@@ -204,13 +223,14 @@ private:
     // Vertical acceleration integral trim (m/s^2).
     double accel_z_trim_ = 0.0;
 
-    // Battery voltage feedforward & bumpless hover learning.
+    // Battery voltage feedforward & physics-based online thrust-to-accel (k_T).
     bool have_vbat_filt_ = false;
     double vbat_filt_v_ = 0.0;
     double vbat_scale_ = 1.0;
-    bool learned_hover_valid_ = false;
-    double learned_hover_throttle_ = 0.35;
-    double bumpless_trim_thr_ = 0.0;
+    double thrust_to_accel_est_ = 9.80665 / 0.35; // voltage-normalized at vbat_ref_v
+    double u_thr_lagged_ = 0.0;
+    bool have_u_lag_ = false;
+    double throttle_neutral_us_ = 1500.0;
 
     // Backup ToF altitude hold during latched VIO-loss kHold.
     bool have_hold_tof_ = false;

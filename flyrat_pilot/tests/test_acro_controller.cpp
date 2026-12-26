@@ -67,8 +67,8 @@ std::array<std::uint16_t, 16> makeRawRc(
 void armAndEngage(flyrat::pilot::AcroTrajectoryController& ctrl, QuadSim& sim, double& now_s)
 {
     constexpr double dt = 0.01;
-    // Start with AUX4 low (interlock clear), then engage through kWait + kRamp.
-    for (int i = 0; i < 160; ++i) {
+    // Start with AUX4 low (manual), then engage through kWait (0.2 s) + kRamp (0.35 s).
+    for (int i = 0; i < 80; ++i) {
         flyrat::pilot::AcroControllerInput in;
         in.now_s = now_s;
         in.dt_s = dt;
@@ -80,14 +80,15 @@ void armAndEngage(flyrat::pilot::AcroTrajectoryController& ctrl, QuadSim& sim, d
         in.velocity_world = sim.vel;
         in.attitude_world_body = sim.att;
         in.body_rates_flu = sim.omega;
+        in.body_accel_z_valid = true;
+        in.body_accel_z = sim.thrust_accel;
         in.vbat_valid = true;
         in.vbat_v = sim.vbat;
-        // During manual kWait pass the true hover throttle pulse (1350 us at
-        // 11.4 V, scaled for current vbat) so bumpless learning sees the
-        // aircraft's real hover throttle rather than a fake 0.50 climb stick.
         const std::uint16_t hover_pulse = static_cast<std::uint16_t>(
             std::llround(1000.0 + 1000.0 * sim.hover_thr_true * (11.4 / sim.vbat)));
-        in.raw_rc = makeRawRc(1500, 1500, i < 60 ? hover_pulse : 1500, 1500);
+        in.rc_throttle_valid = true;
+        in.rc_throttle_pulse = hover_pulse;
+        in.raw_rc = makeRawRc(1500, 1500, hover_pulse, 1500);
         const auto out = ctrl.update(in);
         if (out.mode == flyrat::pilot::ControlMode::kVelocity) {
             sim.step(out.body_rates_cmd, out.throttle, dt);
@@ -123,7 +124,9 @@ void testHoverAndBatterySag()
         in.body_rates_flu = sim.omega;
         in.vbat_valid = true;
         in.vbat_v = sim.vbat;
-        in.raw_rc = makeRawRc();
+        const std::uint16_t hover_pulse = static_cast<std::uint16_t>(
+            std::llround(1000.0 + 1000.0 * sim.hover_thr_true * (11.4 / 12.2)));
+        in.raw_rc = makeRawRc(1500, 1500, hover_pulse, 1500);
         const auto out = ctrl.update(in);
         sim.step(out.body_rates_cmd, out.throttle, dt);
         max_z_err = std::max(max_z_err, std::fabs(sim.pos.z() - 1.0));
@@ -164,7 +167,7 @@ void testSquareOmmpcTracking()
         in.body_rates_flu = sim.omega;
         in.vbat_valid = true;
         in.vbat_v = sim.vbat;
-        in.raw_rc = makeRawRc();
+        in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
         const auto out = ctrl.update(in);
         sim.step(out.body_rates_cmd, out.throttle, dt);
         if (out.using_fallback) {
@@ -238,7 +241,7 @@ void testEsdfWallBraking()
         in.vbat_valid = true;
         in.vbat_v = sim.vbat;
         // Full forward pitch stick driving straight into wall at x = 1.05 m!
-        in.raw_rc = makeRawRc(1500, 1900, 1500, 1500);
+        in.raw_rc = makeRawRc(1500, 1900, 1350, 1500);
         const auto out = ctrl.update(in);
         sim.step(out.body_rates_cmd, out.throttle, dt);
         max_x = std::max(max_x, sim.pos.x());
@@ -316,7 +319,7 @@ void testRampBumplessNoThrottleSurge()
     constexpr double dt = 0.01;
     double now_s = 1.0;
 
-    // Phase 1: 20 manual ticks hovering at 1350 us (0.35) so bumpless learns it.
+    // Phase 1: 20 manual ticks hovering at 1350 us (0.35) with true body accel.
     for (int i = 0; i < 20; ++i) {
         flyrat::pilot::AcroControllerInput in;
         in.now_s = now_s;
@@ -329,6 +332,10 @@ void testRampBumplessNoThrottleSurge()
         in.velocity_world = sim.vel;
         in.attitude_world_body = sim.att;
         in.body_rates_flu = sim.omega;
+        in.body_accel_z_valid = true;
+        in.body_accel_z = sim.thrust_accel;
+        in.rc_throttle_valid = true;
+        in.rc_throttle_pulse = 1350;
         in.vbat_valid = true;
         in.vbat_v = sim.vbat;
         in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
@@ -354,6 +361,10 @@ void testRampBumplessNoThrottleSurge()
             in.velocity_world = sim.vel;
             in.attitude_world_body = sim.att;
             in.body_rates_flu = sim.omega;
+            in.body_accel_z_valid = true;
+            in.body_accel_z = sim.thrust_accel;
+            in.rc_throttle_valid = true;
+            in.rc_throttle_pulse = 1350;
             in.vbat_valid = true;
             in.vbat_v = sim.vbat;
             in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
@@ -373,11 +384,13 @@ void testRampBumplessNoThrottleSurge()
             in.velocity_world = sim.vel;
             in.attitude_world_body = sim.att;
             in.body_rates_flu = sim.omega;
+            in.body_accel_z_valid = true;
+            in.body_accel_z = sim.thrust_accel;
+            in.rc_throttle_valid = true;
+            in.rc_throttle_pulse = 1350;
             in.vbat_valid = true;
             in.vbat_v = sim.vbat;
-            in.raw_rc = (i < 51)
-                ? makeRawRc(1500, 1500, 1350, 1500)
-                : makeRawRc(1580, 1420, 1500, 1560);
+            in.raw_rc = makeRawRc(1580, 1420, 1500, 1560);
             const auto out = ctrl_init.update(in);
             if (out.mode == flyrat::pilot::ControlMode::kRamp) {
                 saw_ramp_first = true;
@@ -393,14 +406,13 @@ void testRampBumplessNoThrottleSurge()
         check(saw_ramp_first, "reached kRamp initial tick check");
     }
 
-    // Phase 2: closed-loop kWait + kRamp + 200 ticks kVelocity with centered
-    // throttle stick (1500 us = 0.50), stepping QuadSim from decoded RC pulses.
+    // Phase 2: closed-loop kWait + kRamp + 200 ticks kVelocity with throttle
+    // staying naturally at hover (1350 us) — zero jump, zero stick override!
     std::uint16_t max_ramp_thr_pulse = 0;
     double max_z_err = 0.0;
-    int wait_ticks = 0;
     int ramp_ticks = 0;
     int vel_ticks = 0;
-    while (vel_ticks < 200 && (wait_ticks + ramp_ticks + vel_ticks) < 400) {
+    while (vel_ticks < 200 && (ramp_ticks + vel_ticks) < 400) {
         flyrat::pilot::AcroControllerInput in;
         in.now_s = now_s;
         in.dt_s = dt;
@@ -412,18 +424,14 @@ void testRampBumplessNoThrottleSurge()
         in.velocity_world = sim.vel;
         in.attitude_world_body = sim.att;
         in.body_rates_flu = sim.omega;
+        in.body_accel_z_valid = true;
+        in.body_accel_z = sim.thrust_accel;
+        in.rc_throttle_valid = true;
+        in.rc_throttle_pulse = 1350;
         in.vbat_valid = true;
         in.vbat_v = sim.vbat;
-        // Pilot holds manual hover throttle (1350 us) during kWait, then
-        // centers throttle stick to 1500 us (0.50) upon entering kRamp/kVelocity.
-        in.raw_rc = (wait_ticks < 51)
-            ? makeRawRc(1500, 1500, 1350, 1500)
-            : makeRawRc(1500, 1500, 1500, 1500);
+        in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
         const auto out = ctrl.update(in);
-        if (out.mode == flyrat::pilot::ControlMode::kManual
-            || out.mode == flyrat::pilot::ControlMode::kWait) {
-            ++wait_ticks;
-        }
         if (out.mode == flyrat::pilot::ControlMode::kRamp
             || out.mode == flyrat::pilot::ControlMode::kVelocity) {
             if (out.mode == flyrat::pilot::ControlMode::kRamp) {
@@ -482,9 +490,9 @@ void testStickOverrideLocksOnceAndDelayedHover()
         if (i < 58) {
             in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
         } else if (ramp_ticks < 10) {
-            in.raw_rc = makeRawRc(1500, 1680, 1500, 1500);
+            in.raw_rc = makeRawRc(1500, 1680, 1350, 1500);
         } else {
-            in.raw_rc = makeRawRc(1500, 1500, 1500, 1500);
+            in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
         }
         const auto out = ctrl.update(in);
         if (out.mode == flyrat::pilot::ControlMode::kWait) {
@@ -520,8 +528,8 @@ void testStickOverrideLocksOnceAndDelayedHover()
         in.vbat_valid = true;
         in.vbat_v = sim.vbat;
         in.raw_rc = (i < 30)
-            ? makeRawRc(1500, 1700, 1500, 1500)
-            : makeRawRc(1500, 1500, 1500, 1500);
+            ? makeRawRc(1500, 1700, 1350, 1500)
+            : makeRawRc(1500, 1500, 1350, 1500);
         const auto out = ctrl.update(in);
         saw_override |= out.stick_override;
         locked_ref = out.pos_ref;
@@ -544,7 +552,7 @@ void testStickOverrideLocksOnceAndDelayedHover()
         in.body_rates_flu = Eigen::Vector3d::Zero();
         in.vbat_valid = true;
         in.vbat_v = sim.vbat;
-        in.raw_rc = makeRawRc(1500, 1500, 1500, 1500);
+        in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
         const auto out = ctrl.update(in);
         if ((out.pos_ref - locked_ref).norm() >= 1e-6) {
             ref_moved_after_lock = true;
@@ -570,7 +578,7 @@ void testStickOverrideLocksOnceAndDelayedHover()
         sw.body_rates_flu = Eigen::Vector3d::Zero();
         sw.vbat_valid = true;
         sw.vbat_v = sim.vbat;
-        sw.raw_rc = makeRawRc(1500, 1500, 1500, 1500);
+        sw.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
         // Set baseline while use_vertical_kalman=true (first switch from default false).
         const auto out_kal = ctrl.update(sw);
         const double err_before = out_kal.pos_ref.z() - sw.position_world.z();
@@ -624,7 +632,7 @@ void testStickOverrideLocksOnceAndDelayedHover()
         in.body_rates_flu = snap.omega;
         in.vbat_valid = true;
         in.vbat_v = dsim.vbat;
-        in.raw_rc = makeRawRc(1500, 1500, 1500, 1500);
+        in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
         const auto out = dctrl.update(in);
         min_thr_pulse = std::min(min_thr_pulse, out.channels[2]);
 
@@ -662,12 +670,223 @@ void testStickOverrideLocksOnceAndDelayedHover()
     check(min_thr_pulse >= 1180, "60 ms delayed hover never cuts throttle near idle");
 }
 
+void testPreEngageVioHealthInterlock()
+{
+    auto cfg = flyrat::pilot::AcroTrajectoryController::defaultIndoorConfig();
+    flyrat::pilot::AcroTrajectoryController ctrl(cfg);
+
+    flyrat::pilot::AcroControllerInput in;
+    in.now_s = 1.0;
+    in.dt_s = 0.01;
+    in.msp_active = true;
+    in.msp_valid = true;
+    in.armed = true;
+    in.vio_valid = true;
+    in.tof_valid = true;
+    in.tof_height_m = 1.3;
+    in.position_world = Eigen::Vector3d(0.0, 0.0, -10.0); // Flight 5 diverged z
+    in.velocity_world = Eigen::Vector3d::Zero();
+    in.vbat_valid = true;
+    in.vbat_v = 11.4;
+    in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
+
+    auto out = ctrl.update(in);
+    check(out.mode == flyrat::pilot::ControlMode::kManual && !out.send_rc
+            && out.engage_blocked_vio,
+        "interlock blocks diverged z=-10 m vs tof=1.3 m");
+
+    in.now_s += 0.01;
+    in.position_world = Eigen::Vector3d(0.0, 0.0, 1.2);
+    in.velocity_world = Eigen::Vector3d(3.0, 0.0, 0.0); // excessive speed
+    out = ctrl.update(in);
+    check(out.mode == flyrat::pilot::ControlMode::kManual && !out.send_rc
+            && out.engage_blocked_vio,
+        "interlock blocks excessive VIO speed > 2 m/s");
+
+    in.velocity_world.setZero();
+    for (int i = 0; i < 65; ++i) {
+        in.now_s += 0.01;
+        out = ctrl.update(in);
+    }
+    check(out.mode == flyrat::pilot::ControlMode::kVelocity && out.send_rc
+            && !out.engage_blocked_vio,
+        "healthy VIO passes interlock and enters kVelocity");
+}
+
+void testOnlinePhysicsThrustEstimation()
+{
+    auto cfg = flyrat::pilot::AcroTrajectoryController::defaultIndoorConfig();
+    cfg.hover_throttle = 0.35; // deliberately wrong cold-start seed
+    flyrat::pilot::AcroTrajectoryController ctrl(cfg);
+
+    QuadSim sim;
+    sim.hover_thr_true = 0.46; // heavy quad (true k_T = 9.80665 / 0.46 = 21.32)
+    sim.vbat = 11.4;
+    const double kt_true = sim.g / sim.hover_thr_true;
+
+    constexpr double dt = 0.01;
+    double now_s = 1.0;
+    double kt_pre_wait = 0.0;
+
+    // 2.0 s manual climbing (0.8 s @ 1520 us) + hovering (1.2 s @ 1460 us)
+    // using FC MSP_RC[2] + IMU body-Z specific force.
+    for (int i = 0; i < 200; ++i) {
+        const std::uint16_t thr_p = (i < 80) ? 1520 : 1460;
+        sim.step(Eigen::Vector3d::Zero(), (static_cast<double>(thr_p) - 1000.0) / 1000.0, dt);
+
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = false;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = Eigen::Vector3d(0.0, 0.0, 0.8);
+        in.velocity_world = Eigen::Vector3d::Zero();
+        in.attitude_world_body = Eigen::Quaterniond::Identity();
+        in.body_rates_flu = Eigen::Vector3d::Zero();
+        in.body_accel_z_valid = true;
+        in.body_accel_z = sim.thrust_accel;
+        in.rc_throttle_valid = true;
+        in.rc_throttle_pulse = thr_p;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, thr_p, 1500);
+        const auto out = ctrl.update(in);
+        kt_pre_wait = out.thrust_to_accel;
+        now_s += dt;
+    }
+    const double rel_err = std::fabs(kt_pre_wait - kt_true) / kt_true;
+    std::printf("[physics-kT] est=%.2f true=%.2f (rel_err=%.1f%%, hover_est=%.3f)\n",
+        kt_pre_wait, kt_true, rel_err * 100.0, sim.g / kt_pre_wait);
+    check(rel_err < 0.05, "physics k_T converges within 5% even during manual climb");
+
+    // Deliberately shove raw_rc[2] up to 1500 us during kWait (Flight 5 trigger)
+    // and confirm k_T stays frozen (no stick corruption).
+    double kt_after_wait = kt_pre_wait;
+    for (int i = 0; i < 18; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = true;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = Eigen::Vector3d(0.0, 0.0, 0.8);
+        in.velocity_world = Eigen::Vector3d::Zero();
+        in.attitude_world_body = Eigen::Quaterniond::Identity();
+        in.body_rates_flu = Eigen::Vector3d::Zero();
+        in.body_accel_z_valid = true;
+        in.body_accel_z = 16.0; // extreme outlier must be ignored during kWait
+        in.rc_throttle_valid = true;
+        in.rc_throttle_pulse = 1500;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, 1500, 1500);
+        const auto out = ctrl.update(in);
+        kt_after_wait = out.thrust_to_accel;
+        now_s += dt;
+    }
+    check(std::fabs(kt_after_wait - kt_pre_wait) / kt_pre_wait < 0.01,
+        "k_T stays completely frozen during kWait stick transition");
+}
+
+void testNaturalHoverStickEngage()
+{
+    auto cfg = flyrat::pilot::AcroTrajectoryController::defaultIndoorConfig();
+    cfg.trajectory_mode = "hover";
+    cfg.hover_throttle = 0.35;
+    flyrat::pilot::AcroTrajectoryController ctrl(cfg);
+
+    QuadSim sim;
+    sim.hover_thr_true = 0.35;
+    sim.vbat = 11.4;
+    constexpr double dt = 0.01;
+    double now_s = 1.0;
+
+    std::uint16_t max_ramp_thr = 0;
+    double max_z_err = 0.0;
+    bool saw_override_hover = false;
+    bool saw_vel = false;
+
+    // Hold throttle naturally at 1350 us throughout manual -> kWait -> kRamp -> 2s hover!
+    for (int i = 0; i < 280; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = (i >= 10);
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = sim.pos;
+        in.velocity_world = sim.vel;
+        in.attitude_world_body = sim.att;
+        in.body_rates_flu = sim.omega;
+        in.body_accel_z_valid = true;
+        in.body_accel_z = sim.thrust_accel;
+        in.rc_throttle_valid = true;
+        in.rc_throttle_pulse = 1350;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, 1350, 1500);
+        const auto out = ctrl.update(in);
+        if (out.mode == flyrat::pilot::ControlMode::kRamp) {
+            max_ramp_thr = std::max(max_ramp_thr, out.channels[2]);
+            sim.step(out.body_rates_cmd, out.throttle, dt);
+            max_z_err = std::max(max_z_err, std::fabs(sim.pos.z() - 1.0));
+        } else if (out.mode == flyrat::pilot::ControlMode::kVelocity) {
+            saw_vel = true;
+            saw_override_hover |= out.stick_override;
+            sim.step(out.body_rates_cmd, out.throttle, dt);
+            max_z_err = std::max(max_z_err, std::fabs(sim.pos.z() - 1.0));
+        }
+        now_s += dt;
+    }
+    std::printf("[natural-hover] max_ramp_thr=%u us, max|z-1.0|=%.4f m, override=%d\n",
+        static_cast<unsigned>(max_ramp_thr), max_z_err, saw_override_hover ? 1 : 0);
+    check(saw_vel && !saw_override_hover, "natural 1350 us engages cleanly without stick override");
+    check(max_ramp_thr <= 1400, "natural engage keeps ramp throttle <= 1400 us");
+    check(max_z_err < 0.05, "natural engage holds z within 5 cm");
+
+    // Now push throttle up to 1500 us (+150 us above captured 1350 neutral) -> climbs!
+    bool saw_climb_override = false;
+    for (int i = 0; i < 120; ++i) {
+        flyrat::pilot::AcroControllerInput in;
+        in.now_s = now_s;
+        in.dt_s = dt;
+        in.msp_active = true;
+        in.msp_valid = true;
+        in.armed = true;
+        in.vio_valid = true;
+        in.position_world = sim.pos;
+        in.velocity_world = sim.vel;
+        in.attitude_world_body = sim.att;
+        in.body_rates_flu = sim.omega;
+        in.body_accel_z_valid = true;
+        in.body_accel_z = sim.thrust_accel;
+        in.vbat_valid = true;
+        in.vbat_v = sim.vbat;
+        in.raw_rc = makeRawRc(1500, 1500, 1500, 1500);
+        const auto out = ctrl.update(in);
+        saw_climb_override |= out.stick_override;
+        sim.step(out.body_rates_cmd, out.throttle, dt);
+        now_s += dt;
+    }
+    std::printf("[natural-climb] final_z=%.3f m, override=%d\n",
+        sim.pos.z(), saw_climb_override ? 1 : 0);
+    check(saw_climb_override && sim.pos.z() > 1.08,
+        "raising throttle from 1350 to 1500 us climbs cleanly");
+}
+
 } // namespace
 
 int main()
 {
     testHoverAndBatterySag();
     testRampBumplessNoThrottleSurge();
+    testPreEngageVioHealthInterlock();
+    testOnlinePhysicsThrustEstimation();
+    testNaturalHoverStickEngage();
     testStickOverrideLocksOnceAndDelayedHover();
     testSquareOmmpcTracking();
     testEsdfWallBraking();
