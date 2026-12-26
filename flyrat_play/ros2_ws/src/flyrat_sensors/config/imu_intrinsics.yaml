@@ -1,10 +1,16 @@
-# Neutral placeholder IMU intrinsics for the BETAFPV CUBE G4 (ICM42605).
+# IMU intrinsics for GEPRC TAKER G4 35A AIO (STM32G474 / ICM-42688-P, 200 Hz).
 #
-# Scale/misalignment correction is disabled until Kalibr (camera-IMU + Allen
-# variance) is run on the new BETAFPV CUBE G4 + OV9281 hardware rig.
-# OpenVINS estimates IMU biases and camera-to-IMU time offset online.
+# Kalibr calibration (2026-12-25, playground/kalibr_ws/taker_g4_ov9281_20261225/,
+# run_65_108_default) used model: calibrated (reprojection 0.706 px mean,
+# gyro residual 0.0048 rad/s, accel residual 0.120 m/s^2) together with 3h
+# static Allan variance (allan_taker_g4_20261225/). No full 6-axis
+# scale-misalignment matrix was fitted; ICM-42688-P factory scale accuracy is
+# ~0.35% (measured static |a| = 9.772 m/s^2 avg across Allan + 5 flights).
+# Keep imu_intrinsics_enable: false (identity scale/misalignment) unless a
+# dedicated scale-misalignment Kalibr calibration is run; OpenVINS estimates
+# IMU biases and camera-to-IMU time offset online.
 #
-# Raw MSP_RAW_IMU scaling for ICM42605 in Betaflight 2025.12:
+# Raw MSP_RAW_IMU scaling for ICM-42688-P in Betaflight 2025.12:
 #   acc_lsb_per_g:    2048.0  (16g full-scale)
 #   gyro_lsb_per_dps: 16.4    (2000 dps full-scale)
 sensor_receiver:

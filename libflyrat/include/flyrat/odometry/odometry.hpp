@@ -183,10 +183,10 @@ struct Tuning {
     // remains primary Z/Vz so brief objects underneath and 360-deg rolls never
     // corrupt vertical state).
     bool enable_tof_fusion = true;
-    double tof_sigma_m = 0.05;
+    double tof_sigma_m = 0.035;
     // Direct 4x4/8x8 ToF depth EKF update on projected GLOBAL_3D SLAM landmarks.
     bool enable_tof_landmark_depth = true;
-    double tof_landmark_sigma_m = 0.06;
+    double tof_landmark_sigma_m = 0.05;
     // Chi-squared gate (1 DoF: 3.841 = 95%, 6.635 = 99%). Rejects step jumps
     // over tables/chairs/hands without corrupting the filter.
     double tof_chi2_threshold = 6.635;

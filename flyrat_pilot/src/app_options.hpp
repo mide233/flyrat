@@ -58,7 +58,7 @@ struct Options {
     int odometry_max_slam = 15;
     bool odometry_use_zupt = true;
     bool odometry_tof_ekf = true;
-    double odometry_tof_sigma = 0.05;
+    double odometry_tof_sigma = 0.035;
 
     // Onboard loop closure & 2.5D mapping (flyrat::mapping::LoopMapper).
     bool mapping = true;

@@ -374,9 +374,14 @@ struct OpenvinsBackend::Impl {
 
         const double est_z = state->_imu->pos()(2);
         if (!tof_ground_anchored) {
-            // Anchor floor plane z_ground so that est_z - z_ground == tof.height_m
-            // without introducing an artificial step on the first ToF sample.
-            tof_ground_ref_z = est_z - tof.height_m;
+            // On low-altitude ground takeoff, anchor the floor plane at z = 0
+            // so vio_z equals true AGL height_m with zero systematic offset.
+            // Mid-air / hand-held initialization preserves current z offset.
+            if (tof.height_m < 0.25 && std::abs(est_z) < 0.15) {
+                tof_ground_ref_z = 0.0;
+            } else {
+                tof_ground_ref_z = est_z - tof.height_m;
+            }
             tof_ground_anchored = true;
             tof_saw_step_jump = false;
             tof_consecutive_rejects = 0;
@@ -389,8 +394,9 @@ struct OpenvinsBackend::Impl {
             return true;
         }
 
-        // Throttle ToF checks/updates to ~10 Hz so Z never over-stiffens or yanks XY.
-        if (tof.timestamp - prev_tof_ts < 0.095) {
+        // Throttle ToF checks/updates to ~30 Hz (camera rate) now that 4x4
+        // SLAM landmark depths agree with the ToF floor plane.
+        if (tof.timestamp - prev_tof_ts < 0.030) {
             return false;
         }
 
@@ -456,6 +462,18 @@ struct OpenvinsBackend::Impl {
             // shift tof_ground_ref_z; instead apply a gentle inflated-sigma
             // (Huber-like) pull toward the anchored floor plane.
             ++tof_consecutive_rejects;
+            if (!have_step && !tof_saw_step_jump) {
+                // First valid planar ToF returning after a blackout (> 0.5 s):
+                // gently pull est_z back toward the anchored floor plane.
+                const double sigma_eff = std::max(sigma, std::abs(res(0)) * 0.75);
+                R(0, 0) = sigma_eff * sigma_eff;
+                ov_msckf::StateHelper::EKFUpdate(state, H_order, H, res, R);
+                tof_consecutive_rejects = 0;
+                tof_new_plane_confirm = 0;
+                tof_have_rejected_anchor = false;
+                last_tof_update_ts = tof.timestamp;
+                return true;
+            }
             if (have_step && step_diff < 0.04) {
                 if (tof_saw_step_jump) {
                     // Anchor rejection stability check against the height at
@@ -492,6 +510,8 @@ struct OpenvinsBackend::Impl {
             return false;
         }
 
+        const double sigma_eff = std::max(sigma, 0.45 * std::abs(res(0)));
+        R(0, 0) = sigma_eff * sigma_eff;
         ov_msckf::StateHelper::EKFUpdate(state, H_order, H, res, R);
         tof_saw_step_jump = false;
         tof_consecutive_rejects = 0;
@@ -556,8 +576,8 @@ struct OpenvinsBackend::Impl {
         const double vz_est = state->_imu->vel()(2);
         const double r_val = vz_tof - vz_est;
         const double sigma_vz = (post_shock_frames > 0 || std::abs(r_val) > 0.8)
-            ? std::max(0.12, 0.25 * std::abs(r_val))
-            : std::max(0.22, 0.40 * std::abs(r_val));
+            ? std::max(0.10, 0.25 * std::abs(r_val))
+            : std::max(0.14, 0.30 * std::abs(r_val));
 
         std::vector<std::shared_ptr<ov_type::Type>> H_order;
         H_order.push_back(state->_imu->v());
@@ -825,7 +845,7 @@ struct OpenvinsBackend::Impl {
         const bool tight_rest
             = (max_gyro <= gyro_limit) && (a_resid <= 0.30) && (a_std <= std_limit);
         const bool idle_prop_rest = (consecutive_blind_frames >= 5 || on_ground)
-            && (max_gyro < 0.12) && (a_resid < 0.45) && (a_std < 0.50);
+            && (max_gyro < 0.30) && (a_resid < 0.35) && (a_std < 0.50);
         if (!tight_rest && !idle_prop_rest) {
             return;
         }
@@ -999,12 +1019,10 @@ struct OpenvinsBackend::Impl {
             // Sustained blind dead-reckoning guard: damp runaway velocity
             // during multi-second featureless hand-carry / post-crash states.
             if (tuning.use_zupt && blind_flow_frames >= 15
-                && vio->get_features_SLAM().empty()
-                && vio->get_good_features_MSCKF().empty()
                 && (tof == nullptr || !tof->valid)
-                && state->_imu->vel().norm() > 0.20) {
+                && state->_imu->vel().norm() > 0.15) {
                 const double v_norm = state->_imu->vel().norm();
-                const double sigma_v = std::max(0.35, 0.50 * v_norm);
+                const double sigma_v = std::max(0.20, 0.35 * v_norm);
                 std::vector<std::shared_ptr<ov_type::Type>> H_order;
                 H_order.push_back(state->_imu->v());
                 Eigen::MatrixXd H = Eigen::MatrixXd::Identity(3, 3);
@@ -1225,10 +1243,12 @@ struct OpenvinsBackend::Impl {
         const Eigen::Matrix3d R_ItoG = R_GtoI.transpose();
         const Eigen::Vector3d p_IinG = state->_imu->pos();
         const Eigen::Vector3d v_IinG = state->_imu->vel();
+        const bool tof_absent = (tof == nullptr || !tof->valid);
+        const bool alt_diverged = tof_absent && (p_IinG.z() < -2.5 || p_IinG.z() > 8.0);
         if (!R_ItoG.allFinite() || !p_IinG.allFinite() || !v_IinG.allFinite()
-            || v_IinG.norm() > 8.0) {
+            || v_IinG.norm() > 6.5 || alt_diverged) {
             // Guard against catastrophic EKF divergence (e.g. post-impact gravity
-            // corruption): never publish runaway velocities as kTracking.
+            // corruption): never publish runaway velocities or altitudes as kTracking.
             build();
             out.state = State::kLost;
             return out;

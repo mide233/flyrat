@@ -132,8 +132,16 @@ VerticalKalmanOutput VerticalKalmanFilter::update(const VerticalKalmanInput& inp
                     init_height_ + init_count_);
                 std::vector<double> vios(init_vio_, init_vio_ + init_count_);
                 const double h0 = medianOf(heights);
-                z_ = medianOf(vios);
-                floor_z_ = z_ - h0;
+                const double z0 = medianOf(vios);
+                if (h0 < 0.25 && std::abs(z0) < 0.15) {
+                    // Low-altitude ground liftoff: anchor world floor at z = 0
+                    // so reported z directly equals true AGL height_m.
+                    floor_z_ = 0.0;
+                    z_ = h0;
+                } else {
+                    z_ = z0;
+                    floor_z_ = z_ - h0;
+                }
                 velocity_mps_ = 0.0;
                 const double r = config_.measurement_sigma_m
                     * config_.measurement_sigma_m;
@@ -262,6 +270,7 @@ VerticalKalmanOutput VerticalKalmanFilter::update(const VerticalKalmanInput& inp
     output.height_m = z_ - floor_z_;
     output.floor_z = floor_z_;
     output.velocity_sigma = std::sqrt(std::max(p11_, 0.0));
+    output.tof_age_s = age;
     output.initialized = true;
 
     if (age <= config_.invalid_timeout_s) {

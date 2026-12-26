@@ -73,14 +73,15 @@ Eigen::Matrix3d ypr_to_rot(double yaw, double pitch, double roll)
 // keeping IMU-measured roll_i, pitch_i fixed (exact VINS-Mono 4-DoF model).
 struct FourDofError {
     FourDofError(double dx, double dy, double dz, double dyaw,
-        double pitch_i, double roll_i, double weight_t, double weight_yaw)
+        double pitch_i, double roll_i, double weight_xy, double weight_z, double weight_yaw)
         : dx_(dx)
         , dy_(dy)
         , dz_(dz)
         , dyaw_(dyaw)
         , pitch_i_(pitch_i)
         , roll_i_(roll_i)
-        , wt_(weight_t)
+        , wxy_(weight_xy)
+        , wz_(weight_z)
         , wy_(weight_yaw)
     {
     }
@@ -116,23 +117,23 @@ struct FourDofError {
         const T rel_y = r01 * dt_x + r11 * dt_y + r21 * dt_z;
         const T rel_z = r02 * dt_x + r12 * dt_y + r22 * dt_z;
 
-        residuals[0] = T(wt_) * (rel_x - T(dx_));
-        residuals[1] = T(wt_) * (rel_y - T(dy_));
-        residuals[2] = T(wt_) * (rel_z - T(dz_));
+        residuals[0] = T(wxy_) * (rel_x - T(dx_));
+        residuals[1] = T(wxy_) * (rel_y - T(dy_));
+        residuals[2] = T(wz_) * (rel_z - T(dz_));
         residuals[3] = T(wy_) * normalize_angle((yaw_j[0] - yaw_i[0]) - T(dyaw_));
         return true;
     }
 
     static ceres::CostFunction* Create(double dx, double dy, double dz, double dyaw,
-        double pitch_i, double roll_i, double weight_t, double weight_yaw)
+        double pitch_i, double roll_i, double weight_xy, double weight_z, double weight_yaw)
     {
         return new ceres::AutoDiffCostFunction<FourDofError, 4, 1, 3, 1, 3>(
-            new FourDofError(dx, dy, dz, dyaw, pitch_i, roll_i, weight_t, weight_yaw));
+            new FourDofError(dx, dy, dz, dyaw, pitch_i, roll_i, weight_xy, weight_z, weight_yaw));
     }
 
     double dx_, dy_, dz_, dyaw_;
     double pitch_i_, roll_i_;
-    double wt_, wy_;
+    double wxy_, wz_, wy_;
 };
 
 // Grid-distributed FAST corner detector for uniform BRIEF coverage.
@@ -625,7 +626,7 @@ struct LoopMapper::Impl {
             const double rel_yaw = normalize_angle(curr.yaw_odom - prev.yaw_odom);
             ceres::CostFunction* cost = FourDofError::Create(
                 rel_t.x(), rel_t.y(), rel_t.z(), rel_yaw,
-                prev.pitch_imu, prev.roll_imu, 1.0, 1.0);
+                prev.pitch_imu, prev.roll_imu, 1.0, 2.0, 1.0);
             problem.AddResidualBlock(cost, nullptr,
                 &yaws[i - 1], trans[i - 1].data(), &yaws[i], trans[i].data());
         }
@@ -638,7 +639,7 @@ struct LoopMapper::Impl {
             const auto& old_kf = keyframes[edge.to_idx];
             ceres::CostFunction* cost = FourDofError::Create(
                 edge.dx, edge.dy, edge.dz, edge.dyaw,
-                old_kf.pitch_imu, old_kf.roll_imu, 2.0, 2.0);
+                old_kf.pitch_imu, old_kf.roll_imu, 2.0, 0.5, 2.0);
             problem.AddResidualBlock(cost, new ceres::HuberLoss(0.2),
                 &yaws[edge.to_idx], trans[edge.to_idx].data(),
                 &yaws[edge.from_idx], trans[edge.from_idx].data());

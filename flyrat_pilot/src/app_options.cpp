@@ -90,7 +90,7 @@ void printUsage(const char* program)
         << "  --max-slam N           OpenVINS max SLAM landmarks (default 15)\n"
         << "  --no-zupt              disable OpenVINS zero-velocity updates\n"
         << "  --no-tof-ekf           disable tightly-coupled ToF EKF height update\n"
-        << "  --tof-ekf-sigma M      ToF EKF update noise sigma (default 0.05)\n"
+        << "  --tof-ekf-sigma M      ToF EKF update noise sigma (default 0.035)\n"
         << "  --no-mapping           disable onboard loop closure & 2.5D elevation map\n"
         << "  --vocab PATH           DBoW2 BRIEF binary vocabulary (brief_k10L6.bin)\n"
         << "  --brief-pattern PATH   BRIEF pattern YAML (brief_pattern.yml)\n"

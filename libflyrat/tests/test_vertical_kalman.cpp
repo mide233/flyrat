@@ -253,6 +253,25 @@ int main()
         }
     }
 
+    // 10. Low-altitude ground liftoff anchors floor_z = 0.0 and single
+    //     non-planar ToF frames report finite tof_age_s (not inf).
+    {
+        flyrat::estimation::VerticalKalmanFilter filter;
+        double t = 0.0;
+        flyrat::estimation::VerticalKalmanOutput out;
+        for (int i = 0; i < 8; ++i, t += dt) {
+            out = filter.update(makeInput(t, -0.05, true, 0.09, t, true));
+        }
+        check(filter.initialized(), "ground liftoff initialized");
+        check(near(out.floor_z, 0.0, 1e-6), "ground liftoff anchors floor_z = 0.0");
+        check(near(out.z, 0.09, 0.01), "ground liftoff z tracks true AGL height_m");
+        // Single non-planar frame (tof.valid = false) must report finite age ≈ dt.
+        out = filter.update(makeInput(t, 0.09, false, 0.0, t, false));
+        check(out.vertical_valid, "single non-planar frame stays valid");
+        check(std::isfinite(out.tof_age_s) && near(out.tof_age_s, dt, 0.01),
+            "single non-planar frame reports finite tof_age_s");
+    }
+
     std::cout << "vertical kalman tests passed\n";
     return 0;
 }
