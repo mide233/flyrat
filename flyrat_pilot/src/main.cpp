@@ -387,6 +387,8 @@ int main(int argc, char** argv)
             control_config.pulse_tilt_deg = options.control_pulse_tilt;
             control_config.min_height_m = options.control_min_height;
             control_config.hover_throttle = options.hover_throttle;
+            control_config.vbat_ref_v = options.vbat_ref_v;
+            control_config.vbat_comp = options.vbat_ref_v > 0.0;
             control_config.kp_horizontal = options.control_kp_horizontal;
             control_config.ki_horizontal = options.control_ki_horizontal;
             control_config.kd_horizontal = options.control_kd_horizontal;
@@ -415,7 +417,7 @@ int main(int argc, char** argv)
                                "vz_measured,ax,ay,pitch_deg,roll_deg,throttle,"
                                "yaw_pulse,tof_valid,tof_height,hold_height,"
                                "roll_pulse,pitch_pulse,throttle_pulse,z_odom,"
-                               "hold_z,pred_horizon_ms\n"
+                               "hold_z,pred_horizon_ms,vbat_v,vbat_scale\n"
                             << std::flush;
             }
 

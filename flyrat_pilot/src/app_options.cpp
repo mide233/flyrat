@@ -35,6 +35,8 @@ void printUsage(const char* program)
         << "  --control-dry-run      compute control but do not send MSP RC\n"
         << "  --control-stage MODE   alt, forward, or full (default alt)\n"
         << "  --hover-throttle X     hover throttle 0..1 (default 0.36)\n"
+        << "  --vbat-ref V           3S ref voltage for thrust FF, 0 disables (default 11.4)\n"
+        << "  --no-reset-map-on-arm  keep pre-arm LoopMapper/vertical state on arming\n"
         << "  --max-speed MPS        horizontal speed limit (default 1.0)\n"
         << "  --max-climb MPS        vertical speed limit (default 0.8)\n"
         << "  --max-tilt DEG         tilt limit (default 20)\n"
@@ -147,6 +149,10 @@ Options parseOptions(int argc, char** argv)
             options.control_stage = value("--control-stage");
         } else if (arg == "--hover-throttle") {
             options.hover_throttle = std::stod(value("--hover-throttle"));
+        } else if (arg == "--vbat-ref") {
+            options.vbat_ref_v = std::stod(value("--vbat-ref"));
+        } else if (arg == "--no-reset-map-on-arm") {
+            options.reset_map_on_arm = false;
         } else if (arg == "--max-speed") {
             options.control_max_speed = std::stod(value("--max-speed"));
         } else if (arg == "--max-climb") {
@@ -322,6 +328,9 @@ Options parseOptions(int argc, char** argv)
     }
     if (options.hover_throttle <= 0.0 || options.hover_throttle >= 1.0) {
         throw std::runtime_error("hover throttle must be between 0 and 1");
+    }
+    if (options.vbat_ref_v < 0.0 || options.vbat_ref_v > 30.0) {
+        throw std::runtime_error("vbat-ref must be between 0 and 30 V");
     }
     if (options.control_max_speed <= 0.0 || options.control_max_climb <= 0.0) {
         throw std::runtime_error("control speed limits must be positive");

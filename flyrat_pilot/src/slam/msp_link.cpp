@@ -28,7 +28,7 @@ std::unique_ptr<flyrat::MspInteract> make_msp_link(const MspLinkContext& context
     msp_config.poll.status_hz = options.control ? 10 : 0;
     msp_config.poll.altitude_hz = 0;
     msp_config.poll.rc_hz = 0;
-    msp_config.poll.analog_hz = 0;
+    msp_config.poll.analog_hz = options.control ? 5 : 0;
     msp_config.poll.motor_hz = 0;
     msp_config.poll.gps_hz = 0;
     msp_config.poll.debug_hz = 0;
@@ -103,6 +103,17 @@ std::unique_ptr<flyrat::MspInteract> make_msp_link(const MspLinkContext& context
             state.fc_yaw_rad = sample.value.yaw_deg * kDegToRad;
             state.fc_attitude_valid = true;
             state.attitude_stamp_s
+                = std::chrono::duration<double>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count();
+        });
+    msp->set_analog_callback(
+        [control_p](const flyrat::Sample<flyrat::AnalogFrame>& sample) {
+            std::lock_guard<std::mutex> lock(control_p->mutex);
+            auto& state = control_p->state;
+            state.vbat_v = sample.value.voltage_v;
+            state.vbat_valid = sample.value.voltage_v > 0.0;
+            state.vbat_stamp_s
                 = std::chrono::duration<double>(
                       std::chrono::steady_clock::now().time_since_epoch())
                       .count();

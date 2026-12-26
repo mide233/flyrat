@@ -23,7 +23,8 @@ VerticalSample VerticalPipeline::update(double stamp_s, double vio_z,
     const Eigen::Vector3d& world_velocity, bool vio_valid,
     const std::optional<flyrat::hardware::TofFrame>& tof_frame,
     double tof_stamp_s, double tof_delay_s,
-    const Eigen::Quaterniond& body_to_world)
+    const Eigen::Quaterniond& body_to_world,
+    double accel_z, bool accel_valid)
 {
     VerticalSample sample;
 
@@ -38,12 +39,14 @@ VerticalSample VerticalPipeline::update(double stamp_s, double vio_z,
         Clock::now() - tof_start)
                         .count();
 
-    (void)world_velocity; // the vertical filter is driven by the range alone
-
     flyrat::estimation::VerticalKalmanInput vertical_input;
     vertical_input.stamp_s = stamp_s;
     vertical_input.vio_z = vio_z;
     vertical_input.vio_valid = vio_valid;
+    vertical_input.vio_vz = world_velocity.z();
+    vertical_input.vio_vz_valid = vio_valid && world_velocity.allFinite();
+    vertical_input.accel_z = accel_z;
+    vertical_input.accel_valid = accel_valid;
     vertical_input.tof = height;
     // The same range frame is passed again on cycles that had no new sample;
     // only the first sighting updates the filter.

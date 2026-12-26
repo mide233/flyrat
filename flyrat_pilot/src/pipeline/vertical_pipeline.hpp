@@ -44,7 +44,8 @@ public:
         const Eigen::Vector3d& world_velocity, bool vio_valid,
         const std::optional<flyrat::hardware::TofFrame>& tof_frame,
         double tof_stamp_s, double tof_delay_s,
-        const Eigen::Quaterniond& body_to_world);
+        const Eigen::Quaterniond& body_to_world,
+        double accel_z = 0.0, bool accel_valid = false);
 
     void reset();
 

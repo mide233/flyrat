@@ -78,6 +78,8 @@ struct Options {
     bool control_dry_run = false;
     std::string control_stage = "alt";
     double hover_throttle = 0.36;
+    double vbat_ref_v = 11.4;
+    bool reset_map_on_arm = true;
     double control_max_speed = 1.0;
     double control_max_climb = 0.8;
     double control_max_tilt = 20.0;

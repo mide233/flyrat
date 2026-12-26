@@ -58,6 +58,9 @@ struct ControlState {
     double vio_stamp_s = 0.0;
     double vio_epoch_s = 0.0;
     double vio_time_offset_s = 0.0;
+    double vbat_v = 0.0;
+    bool vbat_valid = false;
+    double vbat_stamp_s = 0.0;
 };
 
 struct ControlSnapshot {

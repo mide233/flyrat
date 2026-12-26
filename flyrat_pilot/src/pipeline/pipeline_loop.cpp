@@ -125,8 +125,53 @@ PipelineResult run_pipeline(PipelineContext& context)
     double last_cpu_s = processCpuTimeSeconds();
 
     double last_processed_wall_s = -1.0;
+    bool have_arm_state = false;
+    bool prev_armed = false;
+    double disarmed_since_s = -1.0;
 
     while (!stop) {
+        // Clean takeoff reset: clear accumulated pre-arm LoopMapper keyframes
+        // & VerticalKalman history on a debounced disarmed->armed edge while
+        // keeping OpenVINS intact so quiet-IMU gravity alignment and gyro bias
+        // are preserved.
+        if (!replaying && options.control && options.reset_map_on_arm) {
+            bool cur_armed = false;
+            double status_stamp_s = 0.0;
+            {
+                std::lock_guard<std::mutex> lock(control_snapshot.mutex);
+                cur_armed = control_snapshot.state.armed;
+                status_stamp_s = control_snapshot.state.status_stamp_s;
+            }
+            const double mono_now_s = std::chrono::duration<double>(
+                Clock::now().time_since_epoch()).count();
+            if (status_stamp_s > 0.0 && mono_now_s - status_stamp_s <= 0.5) {
+                if (!have_arm_state) {
+                    have_arm_state = true;
+                    prev_armed = cur_armed;
+                    disarmed_since_s = cur_armed ? -1.0 : mono_now_s;
+                } else {
+                    if (!cur_armed && prev_armed) {
+                        disarmed_since_s = mono_now_s;
+                    } else if (cur_armed && !prev_armed) {
+                        if (disarmed_since_s > 0.0
+                            && (mono_now_s - disarmed_since_s) >= 2.0) {
+                            if (mapper) {
+                                mapper->reset();
+                            }
+                            vertical_pipeline.reset();
+                            last_published_loops = 0;
+                            std::cerr << "flyrat_pilot: arm detected after "
+                                      << (mono_now_s - disarmed_since_s)
+                                      << " s disarmed; cleared map and "
+                                         "vertical filter (keeping VIO bias)\n";
+                        }
+                        disarmed_since_s = -1.0;
+                    }
+                    prev_armed = cur_armed;
+                }
+            }
+        }
+
         if (reset.exchange(false)) {
             odometry.reset();
             vertical_pipeline.reset();
@@ -283,10 +328,34 @@ PipelineResult run_pipeline(PipelineContext& context)
             // but keep OpenVINS 6-DoF (IMU + vision + strictly gated ToF EKF)
             // as the primary Z / Vz source so brief objects underneath and
             // 360-deg rolls/flips never yank the published vertical state.
+            // Feed frame-interval mean gravity-subtracted world vertical accel
+            // into the IMU-aided VerticalKalmanFilter (with separate floor_z
+            // tracking so obstacle overflights never spike z or vz).
+            double mean_az_world = 0.0;
+            bool vertical_accel_valid = false;
+            if (!imu.empty() && result.bias_valid) {
+                double az_sum = 0.0;
+                std::size_t az_n = 0;
+                for (const auto& s : imu) {
+                    const Eigen::Vector3d a_corr = s.accel - result.bias_accel;
+                    if (!a_corr.allFinite()) {
+                        continue;
+                    }
+                    const Eigen::Vector3d a_w = R_odom_body * a_corr;
+                    az_sum += (a_w.z() - 9.80665);
+                    ++az_n;
+                }
+                if (az_n > 0) {
+                    mean_az_world = az_sum / static_cast<double>(az_n);
+                    vertical_accel_valid = std::isfinite(mean_az_world);
+                }
+            }
+
             const VerticalSample vertical
                 = vertical_pipeline.update(result.timestamp, raw_z,
                     world_velocity, result.velocity.valid, tof_frame,
-                    tof_stamp_s, options.tof_delay_ms / 1000.0, orientation);
+                    tof_stamp_s, options.tof_delay_ms / 1000.0, orientation,
+                    mean_az_world, vertical_accel_valid);
             const double fused_z = raw_z;
             const double fused_vz = result.velocity.valid ? world_velocity.z() : 0.0;
             tof_ms = vertical.tof_ms;

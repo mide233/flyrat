@@ -17,6 +17,7 @@
 #   REMOTE_DIR             Remote install prefix (default: /home/radxa/flyrat)
 #   BUILD_DIR              Local cross build dir (default: <repo>/build/arm)
 #   FLYRAT_HOVER_THROTTLE  default: 0.36
+#   FLYRAT_VBAT_REF        default: 11.4 (0 disables voltage feedforward)
 #   FLYRAT_CONTROL_RATE    default: 50
 #   FLYRAT_TOF_COUNT       default: 2
 #   FLYRAT_FPS             default: 25
@@ -37,6 +38,7 @@ STAGE="${FLYRAT_STAGE:-alt}"
 CONTROL="${FLYRAT_CONTROL:-0}"
 RECORD="${FLYRAT_RECORD:-0}"
 HOVER="${FLYRAT_HOVER_THROTTLE:-0.36}"
+VBAT_REF="${FLYRAT_VBAT_REF:-11.4}"
 RATE="${FLYRAT_CONTROL_RATE:-50}"
 TOF_COUNT="${FLYRAT_TOF_COUNT:-2}"
 FPS="${FLYRAT_FPS:-25}"
@@ -112,6 +114,7 @@ cat >"${TMP}/pilot.env" <<EOF
 FLYRAT_CONTROL=${CONTROL}
 FLYRAT_STAGE=${STAGE}
 FLYRAT_HOVER_THROTTLE=${HOVER}
+FLYRAT_VBAT_REF=${VBAT_REF}
 FLYRAT_CONTROL_RATE=${RATE}
 FLYRAT_RECORD=${RECORD}
 FLYRAT_TOF_COUNT=${TOF_COUNT}
@@ -134,6 +137,7 @@ GPIO_CHIP="/dev/gpiochip0"
 CONTROL="\${FLYRAT_CONTROL:-${CONTROL}}"
 STAGE="\${FLYRAT_STAGE:-${STAGE}}"
 HOVER="\${FLYRAT_HOVER_THROTTLE:-${HOVER}}"
+VBAT_REF="\${FLYRAT_VBAT_REF:-${VBAT_REF}}"
 RATE="\${FLYRAT_CONTROL_RATE:-${RATE}}"
 RECORD="\${FLYRAT_RECORD:-${RECORD}}"
 TOF_COUNT="\${FLYRAT_TOF_COUNT:-${TOF_COUNT}}"
@@ -190,6 +194,7 @@ while [ "\$attempt" -le 3 ]; do
             --control
             --control-stage "\$STAGE"
             --hover-throttle "\$HOVER"
+            --vbat-ref "\$VBAT_REF"
             --control-rate "\$RATE"
             --control-log "\${BASE}/data/control/control_\${name}.csv"
         )

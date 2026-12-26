@@ -74,6 +74,10 @@ void run_control_thread(const ControlThreadContext& ctx)
         double pred_vio_stamp_s
             = snap.vio_epoch_s > 0.0 ? snap.vio_epoch_s : snap.vio_stamp_s;
         double pred_horizon_ms = 0.0;
+        double pred_horizon_s = 0.0;
+        double pred_dvz_imu = 0.0;
+        double pred_dz_imu = 0.0;
+        bool pred_used = false;
         if (ctx.options->imu_prediction && snap.vio_valid && vio_fresh
             && ctx.imu_buffer && snap.vio_epoch_s > 0.0) {
             flyrat::estimation::ImuAnchorState anchor;
@@ -108,7 +112,13 @@ void run_control_thread(const ControlThreadContext& ctx)
                     pred_yaw = pred.yaw_rad;
                     pred_att = pred.orientation;
                     pred_vio_stamp_s = pred.timestamp;
+                    pred_horizon_s = pred.horizon_s;
                     pred_horizon_ms = pred.horizon_s * 1000.0;
+                    pred_dvz_imu = pred.velocity.z() - anchor.velocity.z();
+                    pred_dz_imu = pred.position.z()
+                        - (anchor.position.z()
+                            + anchor.velocity.z() * pred.horizon_s);
+                    pred_used = true;
                 }
             }
         }
@@ -209,14 +219,23 @@ void run_control_thread(const ControlThreadContext& ctx)
         input.corrected_vz = pred_vel.z();
         input.vertical_valid = snap.vertical_valid;
         if (snap.vertical_kalman_valid) {
-            // Keep horizontal state on 200 Hz IMU-predicted OpenVINS, but
-            // drive the vertical loop with the smooth ToF VerticalKalmanFilter
-            // so vio_vz bias/sawtooth spikes never excite altitude bounce.
-            input.position_z = snap.vertical_kalman_z;
-            input.velocity_world.z() = snap.vertical_kalman_vz;
-            input.corrected_vz = snap.vertical_kalman_vz;
+            // Propagate the smooth IMU-aided VerticalKalman anchor forward
+            // with exact 200 Hz IMU vertical integration so the vertical loop
+            // gets zero camera/sample-and-hold lag alongside clean floor tracking.
+            input.position_z = snap.vertical_kalman_z
+                + (pred_used
+                        ? (snap.vertical_kalman_vz * pred_horizon_s
+                            + pred_dz_imu)
+                        : 0.0);
+            input.velocity_world.z() = snap.vertical_kalman_vz
+                + (pred_used ? pred_dvz_imu : 0.0);
+            input.corrected_vz = input.velocity_world.z();
             input.use_vertical_kalman = true;
         }
+        const bool vbat_fresh = snap.vbat_stamp_s > 0.0
+            && (now_s - snap.vbat_stamp_s) <= 2.0;
+        input.vbat_valid = snap.vbat_valid && vbat_fresh;
+        input.vbat_v = snap.vbat_v;
         input.raw_rc = snap.raw_rc;
 
         const auto output = ctx.controller->update(input);
@@ -251,7 +270,9 @@ void run_control_thread(const ControlThreadContext& ctx)
                         << output.channels[2] << ','
                         << output.position_z << ','
                         << output.hold_z << ','
-                        << pred_horizon_ms << '\n';
+                        << pred_horizon_ms << ','
+                        << output.vbat_v << ','
+                        << output.vbat_scale << '\n';
             if (++log_counter % 10 == 0) {
                 (*ctx.control_log).flush();
             }

@@ -96,8 +96,17 @@ struct VelocityControllerConfig {
     double alt_lock_vz_mps = 0.12;
     double alt_lock_timeout_s = 0.40;
 
-    // Tilt thrust compensation (1 / (cos(roll)*cos(pitch))) and bumpless entry.
+    // Tilt thrust compensation (1 / (cos(roll)*cos(pitch))), battery voltage
+    // feedforward, and bumpless entry.
     bool tilt_thrust_comp = true;
+    bool vbat_comp = true;
+    double vbat_ref_v = 11.4;
+    double vbat_exponent = 1.0;
+    double vbat_min_v = 8.5;
+    double vbat_max_v = 13.5;
+    double vbat_lpf_s = 1.0;
+    double vbat_scale_min = 0.85;
+    double vbat_scale_max = 1.25;
     bool bumpless_throttle = true;
     double bumpless_trim_cap = 0.12;
 
@@ -144,6 +153,9 @@ struct VelocityControllerInput {
     bool vertical_valid = false;
     bool use_vertical_kalman = false;
 
+    bool vbat_valid = false;
+    double vbat_v = 0.0;
+
     // Receiver-order AETR1234, 1000..2000 us.
     std::array<std::uint16_t, 16> raw_rc {};
 };
@@ -171,6 +183,8 @@ struct VelocityControllerOutput {
     double roll_deg = 0.0;
     double throttle = 0.0;
     double yaw_pulse = 1500.0;
+    double vbat_v = 0.0;
+    double vbat_scale = 1.0;
     bool tof_valid = false;
     bool hold_height = false;
 };
@@ -220,6 +234,7 @@ private:
     void enterHold(const VelocityControllerInput& input);
     void enterManual();
     void updateTofVelocity(const VelocityControllerInput& input);
+    void updateVbatScale(const VelocityControllerInput& input, double dt);
     void updateMeasurementDerivatives(const VelocityControllerInput& input,
         double vx_h, double vy_h, double vz_w);
     void resetHorizontalState();
@@ -279,6 +294,11 @@ private:
     // Bumpless hover throttle tracker during steady manual flight.
     bool learned_hover_valid_ = false;
     double learned_hover_throttle_ = 0.5;
+
+    // Filtered battery voltage feedforward state.
+    bool have_vbat_filt_ = false;
+    double vbat_filt_v_ = 0.0;
+    double vbat_scale_ = 1.0;
 
     bool have_last_raw_rc_ = false;
     std::array<std::uint16_t, 16> last_raw_rc_ { 1500, 1500, 1500, 1500,

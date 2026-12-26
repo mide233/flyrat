@@ -845,6 +845,52 @@ void testVerticalSourceHandoffBumpless()
         "vz_desired has zero step on VIO -> Kalman return");
 }
 
+void testVbatFeedforwardAndBumplessInteraction()
+{
+    VelocityControllerConfig cfg = configFor(ControlStage::kFull);
+    cfg.hover_throttle = 0.36;
+    cfg.vbat_comp = true;
+    cfg.vbat_ref_v = 11.4;
+    cfg.bumpless_throttle = true;
+    Rig rig(cfg);
+    rig.input.msp_active = false;
+
+    // 1. 0S USB bench voltage (5.0 V) is ignored -> vbat_scale stays 1.0.
+    rig.input.vbat_valid = true;
+    rig.input.vbat_v = 5.0;
+    rig.run(0.5);
+    approx(rig.last.vbat_scale, 1.0, 1e-6, "0S USB voltage ignored by vbat comp");
+
+    // 2. Sag to 10.26 V (0.9x ref -> scale 1/0.9 = 1.1111) settles smoothly via LPF.
+    rig.input.vbat_v = 10.26;
+    const auto first = rig.step();
+    approx(first.vbat_scale, 1.0 / 0.9, 1e-3,
+        "first valid 3S sample seeds LPF without lag");
+
+    // Single-tick transient sag spike to 9.0 V must be heavily smoothed by 1 s LPF.
+    rig.input.vbat_v = 9.0;
+    const auto spike = rig.step();
+    check(spike.vbat_scale < 1.12, "1 s LPF prevents transient sag spike whip");
+
+    // Settle back at 10.26 V and verify bumpless handoff subtracts scaled hover.
+    rig.input.vbat_v = 10.26;
+    rig.run(3.0);
+    rig.input.armed = true;
+    rig.input.tof_valid = true;
+    rig.input.tof_height_m = 0.80;
+    rig.input.position_z = 0.80;
+    rig.input.velocity_world.setZero();
+    // Manual hover throttle equals 0.36 * (11.4 / 10.26) = 0.400 -> 1400 us.
+    rig.input.raw_rc[2] = 1400;
+    rig.input.msp_active = true;
+    rig.run(0.60); // kManual -> kWait -> kRamp
+    check(rig.last.mode == ControlMode::kRamp, "entered kRamp with vbat comp");
+    rig.input.raw_rc[2] = 1500; // center deadband once taken over
+    rig.run(0.90); // settle into kVelocity at exact manual hover
+    approx(rig.last.throttle, 0.400, 0.015,
+        "vbat FF + bumpless handoff holds 0.400 without double-counting sag");
+}
+
 } // namespace
 
 int main()
@@ -864,11 +910,12 @@ int main()
     testClosedLoopMultiRateQuadrotorSimulation();
     testDelayedVioWithImuForwardPrediction();
     testVerticalSourceHandoffBumpless();
+    testVbatFeedforwardAndBumplessInteraction();
 
     if (g_failures > 0) {
         std::printf("%d failure(s)\n", g_failures);
         return 1;
     }
-    std::printf("All velocity controller tests passed (15/15).\n");
+    std::printf("All velocity controller tests passed (16/16).\n");
     return 0;
 }

@@ -142,6 +142,10 @@ void VelocityController::reset()
     learned_hover_valid_ = false;
     learned_hover_throttle_ = config_.hover_throttle;
 
+    have_vbat_filt_ = false;
+    vbat_filt_v_ = 0.0;
+    vbat_scale_ = 1.0;
+
     have_last_raw_rc_ = false;
     last_raw_rc_.fill(1500);
 }
@@ -232,6 +236,32 @@ void VelocityController::updateTofVelocity(const VelocityControllerInput& input)
     previous_tof_valid_ = input.tof_valid;
 }
 
+void VelocityController::updateVbatScale(
+    const VelocityControllerInput& input, double dt)
+{
+    if (!config_.vbat_comp || config_.vbat_ref_v <= 0.0) {
+        vbat_scale_ = 1.0;
+        return;
+    }
+    if (input.vbat_valid && std::isfinite(input.vbat_v)
+        && input.vbat_v >= config_.vbat_min_v
+        && input.vbat_v <= config_.vbat_max_v) {
+        if (!have_vbat_filt_) {
+            vbat_filt_v_ = input.vbat_v;
+            have_vbat_filt_ = true;
+        } else {
+            const double tau = std::max(0.0, config_.vbat_lpf_s);
+            const double alpha = tau > 0.0 ? dt / (tau + dt) : 1.0;
+            vbat_filt_v_ += alpha * (input.vbat_v - vbat_filt_v_);
+        }
+        const double ratio = config_.vbat_ref_v / std::max(vbat_filt_v_, 1e-3);
+        const double raw_scale = std::pow(ratio, config_.vbat_exponent);
+        vbat_scale_ = clampValue(
+            raw_scale, config_.vbat_scale_min, config_.vbat_scale_max);
+    }
+    // Hold the last valid vbat_scale_ across brief telemetry dropouts.
+}
+
 void VelocityController::updateMeasurementDerivatives(
     const VelocityControllerInput& input, double vx_h, double vy_h, double vz_w)
 {
@@ -319,8 +349,9 @@ double VelocityController::verticalThrottle(double ez, double dvz_filt,
     const double safe_cos = config_.tilt_thrust_comp
         ? clampValue(cos_tilt, 0.70, 1.0)
         : 1.0;
+    const double effective_hover = config_.hover_throttle * vbat_scale_;
     const double pd = config_.kp_vertical * ez - config_.kd_vertical * dvz_filt;
-    const double raw_before = (config_.hover_throttle + trim_z_) / safe_cos + pd;
+    const double raw_before = (effective_hover + trim_z_) / safe_cos + pd;
 
     if (integrate && dt > 0.0 && config_.ki_vertical > 0.0) {
         const bool sat_high = raw_before >= config_.throttle_max && ez > 0.0;
@@ -337,7 +368,7 @@ double VelocityController::verticalThrottle(double ez, double dvz_filt,
     }
 
     const double base_thrust = clampValue(
-        (config_.hover_throttle + trim_z_) / safe_cos,
+        (effective_hover + trim_z_) / safe_cos,
         config_.throttle_min, config_.throttle_max);
     return clampValue(base_thrust + pd,
         config_.throttle_min, config_.throttle_max);
@@ -615,7 +646,8 @@ VelocityController::Command VelocityController::holdCommand(
     command.vy_heading = s * input.velocity_world.x() - c * input.velocity_world.y();
 
     if (!input.tof_valid) {
-        command.throttle = clampValue(config_.hover_throttle + trim_z_,
+        command.throttle = clampValue(
+            config_.hover_throttle * vbat_scale_ + trim_z_,
             config_.throttle_min, config_.throttle_max);
         command.vz_desired = 0.0;
         command.vz_measured = 0.0;
@@ -654,6 +686,9 @@ VelocityControllerOutput VelocityController::update(
 
     const double dt = clampValue(input.dt_s, 0.001, 0.1);
     effective.dt_s = dt;
+    updateVbatScale(effective, dt);
+    output.vbat_v = have_vbat_filt_ ? vbat_filt_v_ : effective.vbat_v;
+    output.vbat_scale = vbat_scale_;
 
     if (input.msp_valid) {
         last_raw_valid_s_ = input.now_s;
@@ -758,7 +793,8 @@ VelocityControllerOutput VelocityController::update(
             if (config_.bumpless_throttle && learned_hover_valid_) {
                 const double cap = std::max(0.0, config_.bumpless_trim_cap);
                 trim_z_ = clampValue(
-                    learned_hover_throttle_ - config_.hover_throttle,
+                    learned_hover_throttle_
+                        - config_.hover_throttle * vbat_scale_,
                     -cap, cap);
             }
         }
