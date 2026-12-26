@@ -321,6 +321,8 @@ struct OpenvinsBackend::Impl {
         tof_saw_step_jump = false;
         tof_consecutive_rejects = 0;
         tof_new_plane_confirm = 0;
+        tof_rejected_anchor_h = 0.0;
+        tof_have_rejected_anchor = false;
         last_tof_update_ts = -std::numeric_limits<double>::infinity();
         have_prev_tof = false;
         prev_tof_ts = -std::numeric_limits<double>::infinity();
@@ -358,6 +360,7 @@ struct OpenvinsBackend::Impl {
             const Eigen::Vector3d bg = state->_imu->bias_g();
             if ((recent_imu.back().gyro - bg).norm() > tuning.tof_max_gyro_rad_s) {
                 tof_new_plane_confirm = 0;
+                tof_have_rejected_anchor = false;
                 have_prev_tof = false;
                 return false;
             }
@@ -403,6 +406,8 @@ struct OpenvinsBackend::Impl {
             tof_saw_step_jump = true;
             ++tof_consecutive_rejects;
             tof_new_plane_confirm = 0;
+            tof_rejected_anchor_h = tof.height_m;
+            tof_have_rejected_anchor = true;
             return false;
         }
 
@@ -436,12 +441,23 @@ struct OpenvinsBackend::Impl {
             ++tof_consecutive_rejects;
             if (have_step && step_diff < 0.04) {
                 if (tof_saw_step_jump) {
-                    ++tof_new_plane_confirm;
+                    // Anchor rejection stability check against the height at
+                    // the start of the rejection window so a ramping obstacle
+                    // edge cannot masquerade as a stable new floor plane.
+                    if (!tof_have_rejected_anchor
+                        || std::abs(tof.height_m - tof_rejected_anchor_h) > 0.08) {
+                        tof_rejected_anchor_h = tof.height_m;
+                        tof_have_rejected_anchor = true;
+                        tof_new_plane_confirm = 1;
+                    } else {
+                        ++tof_new_plane_confirm;
+                    }
                     if (tof_new_plane_confirm >= tuning.tof_reanchor_confirm_count) {
                         tof_ground_ref_z = est_z - tof.height_m;
                         tof_saw_step_jump = false;
                         tof_new_plane_confirm = 0;
                         tof_consecutive_rejects = 0;
+                        tof_have_rejected_anchor = false;
                     }
                     return false;
                 }
@@ -450,10 +466,12 @@ struct OpenvinsBackend::Impl {
                 ov_msckf::StateHelper::EKFUpdate(state, H_order, H, res, R);
                 tof_consecutive_rejects = 0;
                 tof_new_plane_confirm = 0;
+                tof_have_rejected_anchor = false;
                 last_tof_update_ts = tof.timestamp;
                 return true;
             }
             tof_new_plane_confirm = 0;
+            tof_have_rejected_anchor = false;
             return false;
         }
 
@@ -461,6 +479,7 @@ struct OpenvinsBackend::Impl {
         tof_saw_step_jump = false;
         tof_consecutive_rejects = 0;
         tof_new_plane_confirm = 0;
+        tof_have_rejected_anchor = false;
         last_tof_update_ts = tof.timestamp;
         return true;
     }
@@ -1002,6 +1021,8 @@ struct OpenvinsBackend::Impl {
     bool tof_saw_step_jump = false;
     int tof_consecutive_rejects = 0;
     int tof_new_plane_confirm = 0;
+    double tof_rejected_anchor_h = 0.0;
+    bool tof_have_rejected_anchor = false;
     double last_tof_update_ts = -std::numeric_limits<double>::infinity();
     bool have_prev_tof = false;
     double prev_tof_ts = -std::numeric_limits<double>::infinity();
